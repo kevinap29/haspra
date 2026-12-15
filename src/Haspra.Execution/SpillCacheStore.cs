@@ -33,6 +33,12 @@ public sealed partial class SpillCacheStore(
         return new SpillBudgetResult(truncatedInline, true, spillId, totalLines, totalBytes);
     }
 
+    public string TruncateInline(string text)
+    {
+        var redacted = outputRedactor.Redact(text ?? string.Empty);
+        return TruncateUtf8Safe(redacted, options.Value.SpillCache.MaxInlineBytes);
+    }
+
     public async Task<Result<SpillSliceResult>> ReadSpillSliceAsync(string spillId, int startLine, int endLine, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(spillId) || !SpillIdRegex().IsMatch(spillId))
@@ -108,19 +114,20 @@ public sealed partial class SpillCacheStore(
                 try { File.SetUnixFileMode(targetPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
             }
 
-            EnforceFifoLimit(options.Value.SpillCache.MaxFiles);
+            EnforceFifoLimit(options.Value.SpillCache.MaxFiles, targetPath);
             return spillId;
         }
         finally { _fifoLock.Release(); }
     }
 
-    private void EnforceFifoLimit(int maxFiles)
+    private void EnforceFifoLimit(int maxFiles, string? protectedFilePath = null)
     {
         try
         {
             var files = new DirectoryInfo(pathProvider.SpillsDirectory)
                 .EnumerateFiles("sp_*.txt")
-                .OrderBy(f => f.CreationTimeUtc)
+                .OrderBy(f => string.Equals(f.FullName, protectedFilePath, StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                .ThenBy(f => f.LastWriteTimeUtc)
                 .ThenBy(f => f.Name, StringComparer.Ordinal)
                 .ToList();
 

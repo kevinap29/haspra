@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Haspra.Core.Common;
 using Haspra.Host.Services;
@@ -129,7 +131,7 @@ public sealed class DualPortSecurityMiddleware(
                 }
 
                 if (!context.Request.Headers.TryGetValue("X-Haspra-Csrf", out var csrfVals) ||
-                    !string.Equals(csrfVals.ToString().Trim(), nonceProvider.CsrfNonce, StringComparison.Ordinal))
+                    !FixedTimeEqualsUtf8(csrfVals.ToString().Trim(), nonceProvider.CsrfNonce))
                 {
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     await WriteErrorAsync(context, HaspraErrorCodes.CsrfInvalid,
@@ -137,9 +139,11 @@ public sealed class DualPortSecurityMiddleware(
                     return false;
                 }
 
-                if (context.Request.ContentLength is > 0 &&
-                    (string.IsNullOrWhiteSpace(context.Request.ContentType) ||
-                     !context.Request.ContentType.Contains("application/json", StringComparison.OrdinalIgnoreCase)))
+                var hasBody = context.Request.ContentLength is > 0 || context.Request.Headers.TransferEncoding.Count > 0;
+                var hasContentType = !string.IsNullOrWhiteSpace(context.Request.ContentType);
+                if ((hasBody || hasContentType) &&
+                    (!hasContentType ||
+                     !context.Request.ContentType!.Contains("application/json", StringComparison.OrdinalIgnoreCase)))
                 {
                     context.Response.StatusCode = StatusCodes.Status415UnsupportedMediaType;
                     await WriteErrorAsync(context, HaspraErrorCodes.ValidationFailed, "Content-Type must be application/json.").ConfigureAwait(false);
@@ -149,6 +153,14 @@ public sealed class DualPortSecurityMiddleware(
         }
 
         return true;
+    }
+
+    private static bool FixedTimeEqualsUtf8(string left, string right)
+    {
+        var leftBytes = Encoding.UTF8.GetBytes(left);
+        var rightBytes = Encoding.UTF8.GetBytes(right);
+        return leftBytes.Length == rightBytes.Length &&
+               CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
 
     private static bool IsAllowedAdminOrigin(string origin, IReadOnlyList<string> allowedAdminHosts)

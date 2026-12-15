@@ -1,16 +1,21 @@
+using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Core.Features.McpTools;
 using Haspra.Core.Mediator;
 using Haspra.Execution;
+using Haspra.Security;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Haspra.Tests;
 
 public sealed class ReadOnlyToolsAndSpillTests : IDisposable
 {
+    private static readonly JsonSerializerOptions CompactJsonOptions = new(JsonSerializerDefaults.Web);
     private readonly TestWorkspaceFixture _fixture = new();
 
     [Fact]
@@ -81,9 +86,22 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
     }
 
     [Fact]
-    public async Task ReadSlices_RejectsBinaryFile_AndInvalidSpillIdTraversal()
+    public async Task GitStatusDiff_RealGitRepo_AllModes_AndFlagInjectionBlocked()
     {
-        await File.WriteAllBytesAsync(Path.Combine(_fixture.WorkspaceDir, "blob.bin"), [0x48, 0x65, 0x00, 0xFF, 0x10]);
+        RunGit(_fixture.WorkspaceDir, "init", "-b", "main");
+        RunGit(_fixture.WorkspaceDir, "config", "user.email", "test@haspra.local");
+        RunGit(_fixture.WorkspaceDir, "config", "user.name", "Haspra Test");
+
+        var readme = Path.Combine(_fixture.WorkspaceDir, "README.md");
+        await File.WriteAllTextAsync(readme, "Initial line\n");
+        RunGit(_fixture.WorkspaceDir, "add", "README.md");
+        RunGit(_fixture.WorkspaceDir, "commit", "-m", "init");
+
+        // Create unstaged modification and staged addition
+        await File.WriteAllTextAsync(readme, "Initial line\nUnstaged change\n");
+        var staged = Path.Combine(_fixture.WorkspaceDir, "staged.txt");
+        await File.WriteAllTextAsync(staged, "Staged content\n");
+        RunGit(_fixture.WorkspaceDir, "add", "staged.txt");
 
         using var sp = _fixture.BuildServices();
         await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
@@ -91,9 +109,199 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
         using var scope = sp.CreateScope();
         var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
 
-        var binRes = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("blob.bin", 1, 10)]));
-        Assert.True(binRes.IsFailure);
-        Assert.Equal(HaspraErrorCodes.BinaryFileUnsupported, binRes.Error!.ErrorCode);
+        // list_workspaces detects branch 'main' as protected
+        var wsList = await mediator.SendAsync(new ListWorkspacesQuery());
+        Assert.True(wsList.IsSuccess);
+        var ws = Assert.Single(wsList.Value!.Workspaces);
+        Assert.Equal("main", ws.CurrentBranch);
+        Assert.True(ws.IsOnProtectedBranch);
+
+        var st = await mediator.SendAsync(new GitStatusDiffQuery("demo", "status"));
+        Assert.True(st.IsSuccess);
+        Assert.Equal("main", st.Value!.Branch);
+        Assert.True(st.Value.IsOnProtectedBranch);
+        Assert.Contains("README.md", st.Value.Output);
+
+        var unstaged = await mediator.SendAsync(new GitStatusDiffQuery("demo", "diff_unstaged"));
+        Assert.True(unstaged.IsSuccess);
+        Assert.Contains("Unstaged change", unstaged.Value!.Output);
+
+        var stagedDiff = await mediator.SendAsync(new GitStatusDiffQuery("demo", "diff_staged"));
+        Assert.True(stagedDiff.IsSuccess);
+        Assert.Contains("Staged content", stagedDiff.Value!.Output);
+
+        var statDiff = await mediator.SendAsync(new GitStatusDiffQuery("demo", "diff_stat"));
+        Assert.True(statDiff.IsSuccess);
+        Assert.Contains("README.md", statDiff.Value!.Output);
+
+        // Flag injection attempt must NOT be interpreted as a git flag (-- separator protects it)
+        var flagRes = await mediator.SendAsync(new GitStatusDiffQuery("demo", "diff_unstaged", "--output=pwned.txt"));
+        Assert.True(flagRes.IsSuccess);
+        Assert.False(File.Exists(Path.Combine(_fixture.WorkspaceDir, "pwned.txt")));
+    }
+
+    [Fact]
+    public async Task CodeSearchEngine_BlocksAllSecretFiles_AndSupportsContextLines()
+    {
+        var needle = "ULTRA_UNIQUE_SECRET_NEEDLE_9981";
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "credentials.json"), $"{{\"secret\":\"{needle}\"}}");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "appsettings.Secrets.json"), $"{{\"key\":\"{needle}\"}}");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, ".env.local"), $"API_KEY={needle}");
+
+        var srcDir = Path.Combine(_fixture.WorkspaceDir, "src");
+        Directory.CreateDirectory(srcDir);
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "App.cs"), """
+            // line 1
+            // line 2
+            var target = "NORMAL_NEEDLE_1234";
+            // line 4
+            // line 5
+            """);
+
+        using var sp = _fixture.BuildServices();
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        // 1. Secret files must NEVER leak via batch_search (whether rg or fallback runs)
+        var secretRes = await mediator.SendAsync(new BatchSearchQuery("demo", [new BatchSearchQueryItem("text", needle)]));
+        Assert.True(secretRes.IsSuccess);
+        Assert.Empty(secretRes.Value!.Results[0].Matches);
+
+        // 2. Managed fallback directly tested for ContextLines > 0 & secret exclusion
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var engine = new CodeSearchEngine(new WorkspacePathGuard(paths), new NestedGitIgnoreMatcher(), NullLogger<CodeSearchEngine>.Instance);
+        var fallbackSecret = engine.ExecuteManagedFallbackSearch(
+            _fixture.WorkspaceDir, _fixture.WorkspaceDir, new CodeSearchQuery("text", needle), CancellationToken.None);
+        Assert.Empty(fallbackSecret);
+
+        var fallbackCtx = engine.ExecuteManagedFallbackSearch(
+            _fixture.WorkspaceDir, _fixture.WorkspaceDir,
+            new CodeSearchQuery("text", "NORMAL_NEEDLE_1234", ContextLines: 1),
+            CancellationToken.None);
+        Assert.Contains(fallbackCtx, l => l.Contains(":3:") && l.Contains("NORMAL_NEEDLE_1234"));
+        Assert.Contains(fallbackCtx, l => l.Contains("-2-") && l.Contains("// line 2"));
+        Assert.Contains(fallbackCtx, l => l.Contains("-4-") && l.Contains("// line 4"));
+    }
+
+    [Fact]
+    public async Task BatchSearch_QuickOutline_SpillPagination_AndSpillOfSpillPrevention()
+    {
+        var srcDir = Path.Combine(_fixture.WorkspaceDir, "src");
+        Directory.CreateDirectory(srcDir);
+
+        // Generate large file with 180 C# methods + emoji comments so BOTH BatchSearch and QuickOutline exceed 8.8 KB
+        var csBuilder = new StringBuilder();
+        csBuilder.AppendLine("namespace BigDemo;");
+        csBuilder.AppendLine("public sealed class MegaService {");
+        for (var i = 1; i <= 180; i++)
+        {
+            csBuilder.AppendLine($"    public string ComputeItemWithLongDescriptiveName_{i:000}() {{ return \"MATCH_BULK_TOKEN_{i:000}_🚀_0123456789abcdef\"; }}");
+        }
+        csBuilder.AppendLine("}");
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "MegaService.cs"), csBuilder.ToString(), Encoding.UTF8);
+
+        using var sp = _fixture.BuildServices();
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+        var pathProvider = sp.GetRequiredService<IHaspraPathProvider>();
+
+        // 1. BatchSearch multi-line spill + UTF-8 byte budget <= 8800
+        var searchRes = await mediator.SendAsync(new BatchSearchQuery(
+            "demo",
+            [new BatchSearchQueryItem("text", "MATCH_BULK_TOKEN_", MaxResults: 100)]));
+        Assert.True(searchRes.IsSuccess);
+        Assert.True(searchRes.Value!.Truncated);
+        Assert.NotNull(searchRes.Value.SpillId);
+        Assert.True(searchRes.Value.TotalLines > 1);
+        Assert.True(Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(searchRes.Value, CompactJsonOptions)) <= 8800);
+
+        var page1 = await mediator.SendAsync(new ReadSlicesQuery(SpillId: searchRes.Value.SpillId, StartLine: 1, EndLine: 5));
+        Assert.True(page1.IsSuccess);
+        Assert.False(string.IsNullOrWhiteSpace(page1.Value!.Chunks[0].Content));
+
+        // 2. QuickOutline multi-line spill + UTF-8 byte budget <= 8800
+        var outlineRes = await mediator.SendAsync(new QuickOutlineQuery("demo", ["src/MegaService.cs"]));
+        Assert.True(outlineRes.IsSuccess);
+        Assert.True(outlineRes.Value!.Truncated);
+        Assert.NotNull(outlineRes.Value.SpillId);
+        Assert.True(outlineRes.Value.TotalLines > 1);
+        Assert.True(Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(outlineRes.Value, CompactJsonOptions)) <= 8800);
+
+        // 3. Spill-of-a-spill prevention: requesting huge range from existing spillId returns SAME spillId without creating a new file
+        var spillCountBefore = Directory.GetFiles(pathProvider.SpillsDirectory, "sp_*.txt").Length;
+        var overBudgetSpillRead = await mediator.SendAsync(new ReadSlicesQuery(
+            SpillId: outlineRes.Value.SpillId, StartLine: 1, EndLine: 2000));
+        var spillCountAfter = Directory.GetFiles(pathProvider.SpillsDirectory, "sp_*.txt").Length;
+
+        Assert.True(overBudgetSpillRead.IsSuccess);
+        Assert.True(overBudgetSpillRead.Value!.Truncated);
+        Assert.Equal(outlineRes.Value.SpillId, overBudgetSpillRead.Value.SpillId);
+        Assert.Equal(spillCountBefore, spillCountAfter);
+        Assert.True(Encoding.UTF8.GetByteCount(overBudgetSpillRead.Value.Chunks[0].Content) <= 8800);
+    }
+
+    [Fact]
+    public async Task LoadSdlcContext_SupportsBothInstalledPluginLayout_AndMonorepoLayout()
+    {
+        // Installed plugin layout
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "agents"));
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "skills", "cqrs-skill"));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "agents", "dotnet-backend.md"), "# Dotnet Backend Agent");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "skills", "cqrs-skill", "SKILL.md"), "# CQRS Skill");
+
+        // Monorepo layout
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "plugins", "antigravity-sdlc", "rules"));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "plugins", "antigravity-sdlc", "rules", "MONO_RULE.md"), "# Mono Rule");
+
+        using var sp = _fixture.BuildServices();
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var agentRes = await mediator.SendAsync(new LoadSdlcContextQuery("agent", "dotnet-backend"));
+        Assert.True(agentRes.IsSuccess);
+        Assert.Equal("loaded", agentRes.Value!.Status);
+        Assert.Equal("agents/dotnet-backend.md", agentRes.Value.ResolvedRelativePath);
+
+        var skillRes = await mediator.SendAsync(new LoadSdlcContextQuery("skill", "cqrs-skill"));
+        Assert.True(skillRes.IsSuccess);
+        Assert.Equal("loaded", skillRes.Value!.Status);
+        Assert.Equal("skills/cqrs-skill/SKILL.md", skillRes.Value.ResolvedRelativePath);
+
+        var monoRuleRes = await mediator.SendAsync(new LoadSdlcContextQuery("rule", "MONO_RULE"));
+        Assert.True(monoRuleRes.IsSuccess);
+        Assert.Equal("loaded", monoRuleRes.Value!.Status);
+        Assert.Equal("plugins/antigravity-sdlc/rules/MONO_RULE.md", monoRuleRes.Value.ResolvedRelativePath);
+    }
+
+    [Fact]
+    public async Task ReadSlices_AndQuickOutline_RejectBinaryAndInvalidUtf8Files_AndTraversalIds()
+    {
+        await File.WriteAllBytesAsync(Path.Combine(_fixture.WorkspaceDir, "blob.bin"), [0x48, 0x65, 0x00, 0xFF, 0x10]);
+        await File.WriteAllBytesAsync(Path.Combine(_fixture.WorkspaceDir, "badutf8.txt"), [0xFF, 0xFE, 0x80, 0x81, 0xC0]);
+
+        using var sp = _fixture.BuildServices();
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var binRead = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("blob.bin", 1, 10)]));
+        Assert.True(binRead.IsFailure);
+        Assert.Equal(HaspraErrorCodes.BinaryFileUnsupported, binRead.Error!.ErrorCode);
+
+        var badUtf8Read = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("badutf8.txt", 1, 10)]));
+        Assert.True(badUtf8Read.IsFailure);
+        Assert.Equal(HaspraErrorCodes.BinaryFileUnsupported, badUtf8Read.Error!.ErrorCode);
+
+        var binOutline = await mediator.SendAsync(new QuickOutlineQuery("demo", ["blob.bin"]));
+        Assert.True(binOutline.IsFailure);
+        Assert.Equal(HaspraErrorCodes.BinaryFileUnsupported, binOutline.Error!.ErrorCode);
 
         var badSpill = await mediator.SendAsync(new ReadSlicesQuery(SpillId: "../secrets.dat", StartLine: 1, EndLine: 5));
         Assert.True(badSpill.IsFailure);
@@ -119,12 +327,97 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
     }
 
     [Fact]
+    public async Task SpillCacheStore_EnforcesFifo20Files_AndPurgeAll()
+    {
+        using var sp = _fixture.BuildServices(o =>
+        {
+            o.SpillCache.MaxInlineBytes = 512;
+            o.SpillCache.MaxFiles = 20;
+        });
+
+        var spillStore = sp.GetRequiredService<ISpillCacheStore>();
+        var pathProvider = sp.GetRequiredService<IHaspraPathProvider>();
+        var payload = new string('A', 1200);
+        var createdIds = new List<string>();
+        var baseUtc = DateTime.UtcNow.AddMinutes(-10);
+
+        for (var i = 0; i < 25; i++)
+        {
+            var res = await spillStore.ApplyBudgetAsync($"{payload}_{i:00}");
+            Assert.True(res.Truncated);
+            createdIds.Add(res.SpillId!);
+            // Ensure monotonic past LastWriteTimeUtc so newly written files are never older than prior ones
+            File.SetLastWriteTimeUtc(
+                Path.Combine(pathProvider.SpillsDirectory, $"{res.SpillId}.txt"),
+                baseUtc.AddSeconds(i));
+        }
+
+        var remainingFiles = Directory.GetFiles(pathProvider.SpillsDirectory, "sp_*.txt");
+        Assert.Equal(20, remainingFiles.Length);
+
+        // Oldest 5 must be evicted, newest 20 must remain
+        Assert.False(File.Exists(Path.Combine(pathProvider.SpillsDirectory, $"{createdIds[0]}.txt")));
+        Assert.True(File.Exists(Path.Combine(pathProvider.SpillsDirectory, $"{createdIds[^1]}.txt")));
+
+        spillStore.PurgeAll();
+        Assert.Empty(Directory.GetFiles(pathProvider.SpillsDirectory, "sp_*.txt"));
+    }
+
+    [Fact]
+    public async Task OutlineExtractor_ExtractsJsonArrayEndLine_AndMultiLanguageSymbols()
+    {
+        var jsonPath = Path.Combine(_fixture.WorkspaceDir, "config.json");
+        await File.WriteAllTextAsync(jsonPath, """
+            {
+              "name": "haspra",
+              "items": [
+                "alpha",
+                "beta"
+              ],
+              "nested": {
+                "enabled": true
+              }
+            }
+            """);
+
+        var extractor = new OutlineExtractor();
+        var res = await extractor.ExtractOutlineAsync(_fixture.WorkspaceDir, "config.json", jsonPath);
+        Assert.True(res.IsSuccess);
+        Assert.Equal("json", res.Value!.Language);
+
+        var itemsProp = Assert.Single(res.Value.Symbols, s => s.Name == "items");
+        Assert.Equal(3, itemsProp.StartLine);
+        Assert.Equal(6, itemsProp.EndLine);
+
+        var nestedProp = Assert.Single(res.Value.Symbols, s => s.Name == "nested");
+        Assert.Equal(7, nestedProp.StartLine);
+        Assert.Equal(9, nestedProp.EndLine);
+    }
+
+    [Fact]
     public void TruncateUtf8Safe_NeverSplitsMultiByteEmoji()
     {
         var text = string.Concat(Enumerable.Repeat("🚀", 100));
         var truncated = SpillCacheStore.TruncateUtf8Safe(text, 10);
         Assert.Equal("🚀🚀", truncated);
         Assert.Equal(8, Encoding.UTF8.GetByteCount(truncated));
+    }
+
+    private static void RunGit(string cwd, params string[] args)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "git",
+            WorkingDirectory = cwd,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var proc = Process.Start(psi)!;
+        proc.WaitForExit(10000);
+        Assert.Equal(0, proc.ExitCode);
     }
 
     public void Dispose() => _fixture.Dispose();

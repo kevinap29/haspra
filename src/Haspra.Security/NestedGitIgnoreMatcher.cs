@@ -8,6 +8,11 @@ namespace Haspra.Security;
 public sealed class NestedGitIgnoreMatcher : IGitIgnoreMatcher
 {
     private const int MaxDepth = 8;
+    private static readonly StringComparison PathComparison =
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
     private readonly ConcurrentDictionary<string, CompiledIgnoreSet> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsIgnored(string workspaceRootPath, string relativePath, bool isDirectory)
@@ -148,7 +153,7 @@ public sealed class NestedGitIgnoreMatcher : IGitIgnoreMatcher
             else
             {
                 var prefixWithSlash = ScopePrefix + "/";
-                if (!normalizedPath.StartsWith(prefixWithSlash, StringComparison.OrdinalIgnoreCase)) return false;
+                if (!normalizedPath.StartsWith(prefixWithSlash, PathComparison)) return false;
                 scopedPath = normalizedPath[prefixWithSlash.Length..];
             }
 

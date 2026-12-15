@@ -5,6 +5,8 @@ namespace Haspra.Execution;
 
 public sealed class GitContextService : IGitContextService
 {
+    private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(15);
+
     public async Task<GitBranchInfo> GetBranchInfoAsync(
         string workspaceRootPath, IReadOnlyList<string> protectedBranches, CancellationToken ct = default)
     {
@@ -66,18 +68,37 @@ public sealed class GitContextService : IGitContextService
     {
         var psi = new ProcessStartInfo
         {
-            FileName = "git", WorkingDirectory = workingDirectory, UseShellExecute = false,
-            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, CreateNoWindow = true
+            FileName = "git",
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            CreateNoWindow = true
         };
+
+        ProcessEnvironmentSanitizer.Sanitize(psi);
         foreach (var arg in arguments) psi.ArgumentList.Add(arg);
 
         using var proc = Process.Start(psi);
         if (proc is null) return (-1, string.Empty, "Failed to start git process.");
 
         proc.StandardInput.Close();
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-        return (proc.ExitCode, await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false));
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(GitTimeout);
+
+        try
+        {
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            return (proc.ExitCode, await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false));
+        }
+        catch (OperationCanceledException)
+        {
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            return (-1, string.Empty, "git read-only command timed out or was cancelled.");
+        }
     }
 }

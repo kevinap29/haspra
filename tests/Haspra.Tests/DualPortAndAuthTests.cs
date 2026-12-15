@@ -1,11 +1,15 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 using Haspra.Core.Common;
+using Haspra.Core.Data;
 using Haspra.Host.Authentication;
 using Haspra.Host.Services;
 using Haspra.Security;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -13,13 +17,63 @@ namespace Haspra.Tests;
 
 public sealed class DualPortAndAuthTests : IDisposable
 {
+    private readonly string _tempRoot;
     private readonly string _tempDataDir;
+    private readonly string _tempWorkspaceDir;
+    private readonly string _tempSdlcDir;
     private readonly WebApplicationFactory<Program> _factory;
 
     public DualPortAndAuthTests()
     {
-        _tempDataDir = Path.Combine(Path.GetTempPath(), "haspra-host-test-" + Guid.NewGuid().ToString("N")[..10]);
+        _tempRoot = Path.Combine(Path.GetTempPath(), "haspra-host-test-" + Guid.NewGuid().ToString("N")[..10]);
+        _tempDataDir = Path.Combine(_tempRoot, "data");
+        _tempWorkspaceDir = Path.Combine(_tempRoot, "workspace");
+        _tempSdlcDir = Path.Combine(_tempRoot, "sdlc");
+
         Directory.CreateDirectory(_tempDataDir);
+        Directory.CreateDirectory(_tempWorkspaceDir);
+        Directory.CreateDirectory(Path.Combine(_tempWorkspaceDir, "src"));
+        Directory.CreateDirectory(Path.Combine(_tempSdlcDir, "rules"));
+
+        File.WriteAllText(Path.Combine(_tempWorkspaceDir, "src", "Hello.cs"), """
+            namespace E2E;
+            public sealed class EchoService
+            {
+                public string Ping() => "pong";
+            }
+            """);
+        File.WriteAllText(Path.Combine(_tempWorkspaceDir, ".env"), "SECRET=do-not-read");
+        File.WriteAllText(Path.Combine(_tempSdlcDir, "rules", "SAMPLE_RULE.md"), "# Sample Rule\nFollow DB-first.");
+
+        // Initialize workspace as a real Git repository so git_status_diff works E2E
+        RunGit(_tempWorkspaceDir, "init", "-b", "feature/e2e");
+        RunGit(_tempWorkspaceDir, "config", "user.email", "e2e@haspra.local");
+        RunGit(_tempWorkspaceDir, "config", "user.name", "Haspra E2E");
+        RunGit(_tempWorkspaceDir, "add", "src/Hello.cs");
+        RunGit(_tempWorkspaceDir, "commit", "-m", "initial");
+
+        // Write flat config.json before starting WebApplicationFactory
+        var cfg = new HaspraOptions
+        {
+            AllowedOrigins = ["https://trusted.example"],
+            SdlcBundlePath = _tempSdlcDir,
+            Workspaces =
+            [
+                new WorkspaceSeedOptions
+                {
+                    Alias = "demo",
+                    RootPath = _tempWorkspaceDir,
+                    Enabled = true,
+                    Policy = "AskApprove",
+                    AutoApproveOverride = "FollowGlobal",
+                    ProtectedBranches = ["main", "master", "production"]
+                }
+            ]
+        };
+        File.WriteAllText(
+            Path.Combine(_tempDataDir, "config.json"),
+            JsonSerializer.Serialize(cfg, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+
         Environment.SetEnvironmentVariable("HASPRA_DATA_DIR", _tempDataDir);
         _factory = new WebApplicationFactory<Program>();
     }
@@ -37,6 +91,10 @@ public sealed class DualPortAndAuthTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, pr.StatusCode);
         Assert.Contains("authorization_servers", await pr.Content.ReadAsStringAsync());
 
+        var prMcp = await client.GetAsync("http://127.0.0.1:5100/.well-known/oauth-protected-resource/mcp");
+        Assert.Equal(HttpStatusCode.OK, prMcp.StatusCode);
+        Assert.Contains("authorization_servers", await prMcp.Content.ReadAsStringAsync());
+
         var asMeta = await client.GetAsync("http://127.0.0.1:5100/.well-known/oauth-authorization-server");
         Assert.Equal(HttpStatusCode.OK, asMeta.StatusCode);
         var asBody = await asMeta.Content.ReadAsStringAsync();
@@ -48,28 +106,25 @@ public sealed class DualPortAndAuthTests : IDisposable
     }
 
     [Fact]
-    public async Task McpPort_Bearer401_Rfc9728Header_RateLimit429_AndDualAuth()
+    public async Task McpPort_Bearer401_Rfc9728Header_RateLimit429_CfIpWithXff_AndDualAuth()
     {
         var client = _factory.CreateClient();
         _factory.Services.GetRequiredService<AuthFailureRateLimiter>().Reset();
 
-        using var unauthReq = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/mcp")
-        {
-            Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"ping"}""", Encoding.UTF8, "application/json")
-        };
+        // 1. Missing token with BOTH X-Forwarded-For and CF-Connecting-IP -> 401 + RFC 9728 header
+        using var unauthReq = BuildMcpRequest("""{"jsonrpc":"2.0","id":1,"method":"ping"}""");
+        unauthReq.Headers.Add("X-Forwarded-For", "198.51.100.55");
         unauthReq.Headers.Add("CF-Connecting-IP", "203.0.113.10");
         var unauthRes = await client.SendAsync(unauthReq);
         Assert.Equal(HttpStatusCode.Unauthorized, unauthRes.StatusCode);
         Assert.Contains("resource_metadata=", unauthRes.Headers.WwwAuthenticate.ToString());
 
+        // 2. 10 more failures from same CF-Connecting-IP (even with changing X-Forwarded-For) -> 11th triggers 429
         HttpResponseMessage? lastRes = null;
         for (var i = 0; i < 10; i++)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/mcp")
-            {
-                Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"ping"}""", Encoding.UTF8, "application/json")
-            };
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "haspra_live_invalid");
+            using var req = BuildMcpRequest("""{"jsonrpc":"2.0","id":1,"method":"ping"}""", bearerToken: "haspra_live_invalid");
+            req.Headers.Add("X-Forwarded-For", $"198.51.100.{60 + i}");
             req.Headers.Add("CF-Connecting-IP", "203.0.113.10");
             lastRes = await client.SendAsync(req);
         }
@@ -77,33 +132,152 @@ public sealed class DualPortAndAuthTests : IDisposable
         Assert.Equal(HttpStatusCode.TooManyRequests, lastRes!.StatusCode);
         Assert.Equal("60", lastRes.Headers.GetValues("Retry-After").First());
 
-        using var badOriginReq = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/mcp")
-        {
-            Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"ping"}""", Encoding.UTF8, "application/json")
-        };
-        badOriginReq.Headers.Add("Origin", "https://evil.example");
+        // 3. Unregistered Origin -> 403
+        using var badOriginReq = BuildMcpRequest("""{"jsonrpc":"2.0","id":1,"method":"ping"}""", origin: "https://evil.example");
         Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(badOriginReq)).StatusCode);
 
+        // 4. Dual-Auth: Static PAT (haspra_live_*) + registered Origin -> 200 OK
         var authSvc = _factory.Services.GetRequiredService<BearerTokenAuthService>();
+        var staticPat = BearerTokenAuthService.GenerateToken("haspra_live_", 32);
+        await authSvc.RotateStaticTokenForTestingAsync(staticPat, keepPreviousWithGrace: false);
+
+        using var patReq = BuildMcpRequest("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", bearerToken: staticPat, origin: "https://trusted.example");
+        patReq.Headers.Add("CF-Connecting-IP", "198.51.100.7");
+        var patRes = await client.SendAsync(patReq);
+        Assert.Equal(HttpStatusCode.OK, patRes.StatusCode);
+
+        // 5. Dual-Auth: OAuth Access Token (haspra_at_*) + absent Origin -> 200 OK
         var oauthAt = BearerTokenAuthService.GenerateToken("haspra_at_", 32);
         var oauthRt = BearerTokenAuthService.GenerateToken("haspra_rt_", 32);
         await authSvc.AddOAuthSessionForTestingOrFlowAsync(oauthAt, oauthRt, "gemini.google.com");
 
-        using var okReq = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/mcp")
+        using var oauthReq = BuildMcpRequest("""{"jsonrpc":"2.0","id":2,"method":"tools/list"}""", bearerToken: oauthAt);
+        oauthReq.Headers.Add("CF-Connecting-IP", "198.51.100.8");
+        var oauthRes = await client.SendAsync(oauthReq);
+        Assert.Equal(HttpStatusCode.OK, oauthRes.StatusCode);
+        var toolsDoc = await ParseMcpJsonRpcAsync(oauthRes);
+        var toolsArray = toolsDoc.RootElement.GetProperty("result").GetProperty("tools");
+        Assert.Equal(6, toolsArray.GetArrayLength());
+
+        // Every tool must expose rich JSON schema generated by ModelContextProtocol.AspNetCore
+        foreach (var tool in toolsArray.EnumerateArray())
         {
-            Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", Encoding.UTF8, "application/json")
-        };
-        okReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", oauthAt);
-        okReq.Headers.Add("CF-Connecting-IP", "198.51.100.7");
-        var okRes = await client.SendAsync(okReq);
-        Assert.Equal(HttpStatusCode.OK, okRes.StatusCode);
-        var toolsJson = await okRes.Content.ReadAsStringAsync();
-        Assert.Contains("list_workspaces", toolsJson);
-        Assert.Contains("load_sdlc_context", toolsJson);
+            Assert.True(tool.TryGetProperty("name", out _));
+            Assert.True(tool.TryGetProperty("description", out _));
+            Assert.True(tool.TryGetProperty("inputSchema", out var schema));
+            Assert.Equal("object", schema.GetProperty("type").GetString());
+        }
     }
 
     [Fact]
-    public async Task AdminPort_RejectsDnsRebinding_CrossSite_MissingCsrf_AndEmitsZeroCors()
+    public async Task McpPort_EndToEnd_CallsAll6ReadOnlyTools_RecordsAudit_AndReturnsStructuredIsError()
+    {
+        var client = _factory.CreateClient();
+        var authSvc = _factory.Services.GetRequiredService<BearerTokenAuthService>();
+        var pat = BearerTokenAuthService.GenerateToken("haspra_live_", 32);
+        await authSvc.RotateStaticTokenForTestingAsync(pat, keepPreviousWithGrace: false);
+
+        // 1. initialize
+        using var initRes = await client.SendAsync(BuildMcpRequest(
+            """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"xunit","version":"1.0"}}}""",
+            bearerToken: pat));
+        Assert.Equal(HttpStatusCode.OK, initRes.StatusCode);
+        using var initDoc = await ParseMcpJsonRpcAsync(initRes);
+        Assert.Equal("haspra", initDoc.RootElement.GetProperty("result").GetProperty("serverInfo").GetProperty("name").GetString());
+
+        // 2. Call all 6 read-only tools over HTTP POST /mcp
+        var (wsErr, wsText) = await CallMcpToolAsync(client, pat, "list_workspaces", new { });
+        Assert.False(wsErr);
+        Assert.Contains("\"alias\":\"demo\"", wsText);
+        Assert.Contains("\"currentBranch\":\"feature/e2e\"", wsText);
+
+        var (searchErr, searchText) = await CallMcpToolAsync(client, pat, "batch_search", new
+        {
+            workspace = "demo",
+            queries = new[] { new { type = "text", pattern = "EchoService" } }
+        });
+        Assert.False(searchErr);
+        Assert.Contains("EchoService", searchText);
+
+        var (outlineErr, outlineText) = await CallMcpToolAsync(client, pat, "quick_outline", new
+        {
+            workspace = "demo",
+            paths = new[] { "src/Hello.cs" }
+        });
+        Assert.False(outlineErr);
+        Assert.Contains("EchoService", outlineText);
+        Assert.Contains("Ping", outlineText);
+
+        var (sliceErr, sliceText) = await CallMcpToolAsync(client, pat, "read_slices", new
+        {
+            workspace = "demo",
+            slices = new[] { new { path = "src/Hello.cs", startLine = 1, endLine = 5 } }
+        });
+        Assert.False(sliceErr);
+        Assert.Contains("pong", sliceText);
+
+        var (gitErr, gitText) = await CallMcpToolAsync(client, pat, "git_status_diff", new
+        {
+            workspace = "demo",
+            mode = "status"
+        });
+        Assert.False(gitErr);
+        Assert.Contains("feature/e2e", gitText);
+
+        var (sdlcErr, sdlcText) = await CallMcpToolAsync(client, pat, "load_sdlc_context", new
+        {
+            category = "rule",
+            name = "SAMPLE_RULE"
+        });
+        Assert.False(sdlcErr);
+        Assert.Contains("Follow DB-first", sdlcText);
+
+        // 3. Structured error via CallToolResult { IsError = true } for Gate 2 SECRET_DENIED
+        var (secretErr, secretText) = await CallMcpToolAsync(client, pat, "read_slices", new
+        {
+            workspace = "demo",
+            slices = new[] { new { path = ".env", startLine = 1, endLine = 5 } }
+        });
+        Assert.True(secretErr);
+        using (var errJson = JsonDocument.Parse(secretText))
+        {
+            Assert.Equal(HaspraErrorCodes.SecretDenied, errJson.RootElement.GetProperty("errorCode").GetString());
+            Assert.Equal(2, errJson.RootElement.GetProperty("gate").GetInt32());
+        }
+
+        // 4. Pause switch via Admin API (:5101) -> MCP tool returns structured HASPRA_PAUSED
+        var csrfNonce = _factory.Services.GetRequiredService<AdminNonceProvider>().CsrfNonce;
+        using var pauseReq = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5101/admin/api/controls/pause")
+        {
+            Content = new StringContent("""{"paused":true}""", Encoding.UTF8, "application/json")
+        };
+        pauseReq.Headers.Add("X-Haspra-Csrf", csrfNonce);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(pauseReq)).StatusCode);
+
+        var (pausedErr, pausedText) = await CallMcpToolAsync(client, pat, "list_workspaces", new { });
+        Assert.True(pausedErr);
+        using (var errJson = JsonDocument.Parse(pausedText))
+        {
+            Assert.Equal(HaspraErrorCodes.HaspraPaused, errJson.RootElement.GetProperty("errorCode").GetString());
+            Assert.Equal(1, errJson.RootElement.GetProperty("gate").GetInt32());
+        }
+
+        // 5. Verify SQLite audit_entries recorded all 6 ALLOWED tools + BLOCKED calls
+        var dbFactory = _factory.Services.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var entries = await db.AuditEntries.AsNoTracking().ToListAsync();
+        Assert.Contains(entries, e => e.Tool == "list_workspaces" && e.Decision == "ALLOWED");
+        Assert.Contains(entries, e => e.Tool == "batch_search" && e.Decision == "ALLOWED");
+        Assert.Contains(entries, e => e.Tool == "quick_outline" && e.Decision == "ALLOWED");
+        Assert.Contains(entries, e => e.Tool == "read_slices" && e.Decision == "ALLOWED");
+        Assert.Contains(entries, e => e.Tool == "git_status_diff" && e.Decision == "ALLOWED");
+        Assert.Contains(entries, e => e.Tool == "load_sdlc_context" && e.Decision == "ALLOWED");
+        Assert.Contains(entries, e => e.Tool == "read_slices" && e.Decision == "BLOCKED" && e.ErrorCode == HaspraErrorCodes.SecretDenied);
+        Assert.Contains(entries, e => e.Tool == "list_workspaces" && e.Decision == "BLOCKED" && e.ErrorCode == HaspraErrorCodes.HaspraPaused);
+    }
+
+    [Fact]
+    public async Task AdminPort_RejectsDnsRebinding_CrossSite_CrossOrigin_MissingCsrf_BadContentType_AndEmitsZeroCors()
     {
         var client = _factory.CreateClient();
         var nonce = _factory.Services.GetRequiredService<AdminNonceProvider>().CsrfNonce;
@@ -112,6 +286,9 @@ public sealed class DualPortAndAuthTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, okGetRes.StatusCode);
         Assert.False(okGetRes.Headers.Contains("Access-Control-Allow-Origin"));
         Assert.Equal("nosniff", okGetRes.Headers.GetValues("X-Content-Type-Options").First());
+        Assert.True(okGetRes.Headers.CacheControl?.NoStore);
+        Assert.Equal("no-referrer", okGetRes.Headers.GetValues("Referrer-Policy").First());
+        Assert.Contains("frame-ancestors 'none'", okGetRes.Headers.GetValues("Content-Security-Policy").First());
 
         using var evilHost = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:5101/admin/api/health");
         evilHost.Headers.Host = "evil.attacker.test:5101";
@@ -121,6 +298,14 @@ public sealed class DualPortAndAuthTests : IDisposable
         crossSite.Headers.Add("Sec-Fetch-Site", "cross-site");
         Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(crossSite)).StatusCode);
 
+        using var crossOriginPost = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5101/admin/api/controls/pause")
+        {
+            Content = new StringContent("""{"paused":true}""", Encoding.UTF8, "application/json")
+        };
+        crossOriginPost.Headers.Add("Origin", "https://evil.example");
+        crossOriginPost.Headers.Add("X-Haspra-Csrf", nonce);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(crossOriginPost)).StatusCode);
+
         using var noCsrf = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5101/admin/api/controls/pause")
         {
             Content = new StringContent("""{"paused":true}""", Encoding.UTF8, "application/json")
@@ -129,18 +314,116 @@ public sealed class DualPortAndAuthTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, noCsrfRes.StatusCode);
         Assert.Contains(HaspraErrorCodes.CsrfInvalid, await noCsrfRes.Content.ReadAsStringAsync());
 
+        // Non-JSON fixed-length Content-Type -> 415
+        using var badCt = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5101/admin/api/controls/pause")
+        {
+            Content = new StringContent("""{"paused":true}""", Encoding.UTF8, "text/plain")
+        };
+        badCt.Headers.Add("X-Haspra-Csrf", nonce);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, (await client.SendAsync(badCt)).StatusCode);
+
+        // Non-JSON chunked Transfer-Encoding (no Content-Length) -> 415
+        using var chunkedBadCt = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5101/admin/api/controls/pause")
+        {
+            Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes("""{"paused":true}""")))
+        };
+        chunkedBadCt.Content.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
+        chunkedBadCt.Headers.TransferEncodingChunked = true;
+        chunkedBadCt.Headers.Add("X-Haspra-Csrf", nonce);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, (await client.SendAsync(chunkedBadCt)).StatusCode);
+
         using var withCsrf = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5101/admin/api/controls/pause")
         {
             Content = new StringContent("""{"paused":false}""", Encoding.UTF8, "application/json")
         };
         withCsrf.Headers.Add("X-Haspra-Csrf", nonce);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(withCsrf)).StatusCode);
+        Assert.False(_factory.Services.GetRequiredService<ISystemControlState>().IsPaused);
+    }
+
+    private static HttpRequestMessage BuildMcpRequest(string jsonBody, string? bearerToken = null, string? origin = null)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/mcp")
+        {
+            Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
+        };
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        if (!string.IsNullOrWhiteSpace(bearerToken))
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        if (!string.IsNullOrWhiteSpace(origin))
+            req.Headers.Add("Origin", origin);
+        return req;
+    }
+
+    private static async Task<(bool IsError, string Text)> CallMcpToolAsync(
+        HttpClient client, string bearerToken, string toolName, object arguments)
+    {
+        var rpcPayload = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id = Guid.NewGuid().ToString("N")[..8],
+            method = "tools/call",
+            @params = new { name = toolName, arguments }
+        });
+
+        using var req = BuildMcpRequest(rpcPayload, bearerToken: bearerToken);
+        using var res = await client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        using var doc = await ParseMcpJsonRpcAsync(res);
+        var result = doc.RootElement.GetProperty("result");
+        var isError = result.TryGetProperty("isError", out var errEl) && errEl.ValueKind == JsonValueKind.True;
+        var text = result.GetProperty("content")[0].GetProperty("text").GetString() ?? string.Empty;
+        return (isError, text);
+    }
+
+    private static async Task<JsonDocument> ParseMcpJsonRpcAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        var mediaType = response.Content.Headers.ContentType?.MediaType;
+        if (string.Equals(mediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase) ||
+            body.Contains("\ndata:", StringComparison.Ordinal) ||
+            body.StartsWith("data:", StringComparison.Ordinal))
+        {
+            foreach (var rawLine in body.Split('\n'))
+            {
+                var line = rawLine.TrimEnd('\r');
+                if (line.StartsWith("data:", StringComparison.Ordinal))
+                {
+                    var json = line["data:".Length..].Trim();
+                    if (!string.IsNullOrEmpty(json))
+                    {
+                        return JsonDocument.Parse(json);
+                    }
+                }
+            }
+        }
+
+        return JsonDocument.Parse(body);
+    }
+
+    private static void RunGit(string cwd, params string[] args)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "git",
+            WorkingDirectory = cwd,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var proc = Process.Start(psi)!;
+        proc.WaitForExit(10000);
+        Assert.Equal(0, proc.ExitCode);
     }
 
     public void Dispose()
     {
         _factory.Dispose();
         Environment.SetEnvironmentVariable("HASPRA_DATA_DIR", null);
-        try { if (Directory.Exists(_tempDataDir)) Directory.Delete(_tempDataDir, recursive: true); } catch { }
+        try { if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, recursive: true); } catch { }
     }
 }

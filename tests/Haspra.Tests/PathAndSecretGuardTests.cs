@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Haspra.Core.Common;
 using Haspra.Security;
 using Xunit;
@@ -43,9 +44,14 @@ public sealed class PathAndSecretGuardTests : IDisposable
     [InlineData(".ENV.production")]
     [InlineData("certs/server.KEY")]
     [InlineData("certs/ca.pem")]
+    [InlineData("certs/bundle.pfx")]
+    [InlineData("certs/client.P12")]
+    [InlineData("certs/trust.jks")]
+    [InlineData("vault/passwords.kdbx")]
     [InlineData("keys/id_rsa")]
     [InlineData("keys/id_ed25519.pub")]
     [InlineData("appsettings.Secrets.json")]
+    [InlineData("Appsettings.Secrets.Json")]
     [InlineData("secrets.dat")]
     [InlineData("credentials.json")]
     [InlineData("rclone.conf")]
@@ -59,16 +65,82 @@ public sealed class PathAndSecretGuardTests : IDisposable
     }
 
     [Fact]
-    public void ValidateWorkspaceRootPath_BlocksSelfDataDirAndDriveRoot()
+    public void ResolveAndValidatePath_BlocksRealDotGitWorktreeFileOnDisk()
     {
-        var selfResult = _guard.ValidateWorkspaceRootPath(_paths.DataDirectory);
-        Assert.False(selfResult.IsAllowed);
-        Assert.Equal(HaspraErrorCodes.PathEscape, selfResult.Error!.ErrorCode);
+        var worktreeDotGit = Path.Combine(_fixture.WorkspaceDir, ".git");
+        File.WriteAllText(worktreeDotGit, "gitdir: ../.git/worktrees/feature");
 
+        var result = _guard.ResolveAndValidatePath(_fixture.WorkspaceDir, ".git", allowNonExistentTarget: false);
+        Assert.False(result.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.SecretDenied, result.Error!.ErrorCode);
+    }
+
+    [Fact]
+    public void ResolveAndValidatePath_BlocksIntermediateDirectorySymlinkOrJunctionEscape_ExistingAndCreate()
+    {
+        var outsideDir = Path.Combine(_fixture.TempRoot, "outside-secret");
+        Directory.CreateDirectory(outsideDir);
+        File.WriteAllText(Path.Combine(outsideDir, "secret.txt"), "top-secret");
+
+        var linkDir = Path.Combine(_fixture.WorkspaceDir, "linked_out");
+        CreateDirectoryLinkOrJunction(linkDir, outsideDir);
+
+        // 1. Existing file inside linked external directory -> PATH_ESCAPE
+        var existingRes = _guard.ResolveAndValidatePath(_fixture.WorkspaceDir, "linked_out/secret.txt", allowNonExistentTarget: false);
+        Assert.False(existingRes.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.PathEscape, existingRes.Error!.ErrorCode);
+
+        // 2. Non-existent create target under linked external directory -> PATH_ESCAPE
+        var createRes = _guard.ResolveAndValidatePath(_fixture.WorkspaceDir, "linked_out/sub/newfile.txt", allowNonExistentTarget: true);
+        Assert.False(createRes.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.PathEscape, createRes.Error!.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("/var/folders/x", "/private/var/folders/x")]
+    [InlineData("/tmp/demo", "/private/tmp/demo")]
+    [InlineData("/Var/folders/x", "/private/var/folders/x")]
+    [InlineData("/TMP/demo", "/private/tmp/demo")]
+    [InlineData("/var", "/private/var")]
+    [InlineData("/tmp", "/private/tmp")]
+    public void CanonicalizeMacOsSystemPrefix_NormalizesVarAndTmpCaseInsensitively(string input, string expected)
+    {
+        var actual = WorkspacePathGuard.CanonicalizeMacOsSystemPrefix(input, isMacOs: true);
+        Assert.Equal(expected, actual);
+
+        // No-op when not macOS
+        Assert.Equal(input, WorkspacePathGuard.CanonicalizeMacOsSystemPrefix(input, isMacOs: false));
+    }
+
+    [Fact]
+    public void ValidateWorkspaceRootPath_BlocksSelfDataDirAncestorSensitiveDirsAndSystemDirs()
+    {
+        // Self data & cache dirs
+        Assert.False(_guard.ValidateWorkspaceRootPath(_paths.DataDirectory).IsAllowed);
+        Assert.False(_guard.ValidateWorkspaceRootPath(_paths.CacheDirectory).IsAllowed);
+
+        // Bidirectional: parent enclosing DataDirectory must also be rejected!
+        var parentEnclosingData = _guard.ValidateWorkspaceRootPath(_fixture.TempRoot);
+        Assert.False(parentEnclosingData.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.PathEscape, parentEnclosingData.Error!.ErrorCode);
+
+        // User sensitive dirs (~/.ssh, ~/.gnupg, ~/.aws, and user home enclosing them)
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(home))
+        {
+            Assert.False(_guard.ValidateWorkspaceRootPath(home).IsAllowed);
+            Assert.False(_guard.ValidateWorkspaceRootPath(Path.Combine(home, ".ssh")).IsAllowed);
+            Assert.False(_guard.ValidateWorkspaceRootPath(Path.Combine(home, ".gnupg")).IsAllowed);
+            Assert.False(_guard.ValidateWorkspaceRootPath(Path.Combine(home, ".aws")).IsAllowed);
+        }
+
+        // Drive root / filesystem root
         var rootCandidate = OperatingSystem.IsWindows() ? @"C:\" : "/";
-        var rootResult = _guard.ValidateWorkspaceRootPath(rootCandidate);
-        Assert.False(rootResult.IsAllowed);
-        Assert.Equal(HaspraErrorCodes.PathEscape, rootResult.Error!.ErrorCode);
+        Assert.False(_guard.ValidateWorkspaceRootPath(rootCandidate).IsAllowed);
+
+        // OS system dir
+        var sysDir = OperatingSystem.IsWindows() ? @"C:\Windows" : "/etc";
+        Assert.False(_guard.ValidateWorkspaceRootPath(sysDir).IsAllowed);
     }
 
     [Fact]
@@ -92,12 +164,14 @@ public sealed class PathAndSecretGuardTests : IDisposable
     }
 
     [Fact]
-    public void OutputRedactor_ScrubsTokensBearerAndPrivateKeys()
+    public void OutputRedactor_ScrubsAllTokenTypesBearerAndPrivateKeys()
     {
         var redactor = new OutputRedactor();
         var raw = """
-            Token: haspra_live_AbCdEf1234567890_xyz
-            OAuth: haspra_at_99887766554433221100
+            PAT: haspra_live_AbCdEf1234567890_xyz
+            Access: haspra_at_99887766554433221100
+            Refresh: haspra_rt_11223344556677889900
+            Secret: haspra_secret_SuperSecretClientValue_42
             Authorization: Bearer secret-jwt-token-here
             -----BEGIN RSA PRIVATE KEY-----
             MIIEowIBAAKCAQEA1234567890
@@ -107,9 +181,40 @@ public sealed class PathAndSecretGuardTests : IDisposable
         var redacted = redactor.Redact(raw);
         Assert.DoesNotContain("haspra_live_", redacted);
         Assert.DoesNotContain("haspra_at_", redacted);
+        Assert.DoesNotContain("haspra_rt_", redacted);
+        Assert.DoesNotContain("haspra_secret_", redacted);
         Assert.DoesNotContain("secret-jwt-token-here", redacted);
         Assert.DoesNotContain("MIIEowIBAAKCAQEA1234567890", redacted);
         Assert.Contains("[REDACTED]", redacted);
+    }
+
+    private static void CreateDirectoryLinkOrJunction(string linkPath, string targetDir)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, targetDir);
+        }
+        catch when (OperatingSystem.IsWindows())
+        {
+            // Fallback to NTFS Directory Junction (does not require Administrator / Developer Mode on Windows)
+            var psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add("mklink");
+            psi.ArgumentList.Add("/J");
+            psi.ArgumentList.Add(linkPath);
+            psi.ArgumentList.Add(targetDir);
+
+            using var proc = Process.Start(psi)!;
+            proc.WaitForExit(5000);
+            Assert.Equal(0, proc.ExitCode);
+        }
     }
 
     public void Dispose() => _fixture.Dispose();

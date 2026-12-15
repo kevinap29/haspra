@@ -2,6 +2,7 @@ using FluentValidation;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Core.Features.McpTools;
+using Haspra.Core.Features.Security;
 using Haspra.Core.Mediator;
 using Haspra.Core.Mediator.Behaviors;
 using Microsoft.EntityFrameworkCore;
@@ -16,6 +17,7 @@ public static class CoreServiceCollectionExtensions
     {
         services.AddSingleton<IValidateOptions<HaspraOptions>, HaspraOptionsValidator>();
         services.AddSingleton<ISystemControlState, SystemControlState>();
+        services.AddScoped<IHaspraRequestContext, HaspraRequestContext>();
 
         services.AddSingleton<SqlitePragmaConnectionInterceptor>();
         services.AddDbContextFactory<HaspraDbContext>((sp, builder) =>
@@ -23,11 +25,13 @@ public static class CoreServiceCollectionExtensions
             var paths = sp.GetRequiredService<IHaspraPathProvider>();
             paths.EnsureDirectoriesExist();
             var interceptor = sp.GetRequiredService<SqlitePragmaConnectionInterceptor>();
-            builder.UseSqlite($"Data Source={paths.DatabaseFilePath};Mode=ReadWriteCreate;Cache=Shared")
+            builder.UseSqlite($"Data Source={paths.DatabaseFilePath};Mode=ReadWriteCreate;Pooling=True")
                    .AddInterceptors(interceptor);
         });
         services.AddSingleton<DbFirstSchemaInitializer>();
 
+        // Pipeline execution order:
+        // LoggingBehavior (outer) -> AuditBehavior (records ALLOWED/BLOCKED on unwind) -> ValidationBehavior -> SecurityGateBehavior -> Handler
         services.AddScoped<IMediator, HaspraMediator>();
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(AuditBehavior<,>));
@@ -42,6 +46,7 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<IRequestHandler<ReadSlicesQuery, Result<ReadSlicesOutput>>, ReadSlicesHandler>();
         services.AddScoped<IRequestHandler<GitStatusDiffQuery, Result<GitStatusDiffOutput>>, GitStatusDiffHandler>();
         services.AddScoped<IRequestHandler<LoadSdlcContextQuery, Result<LoadSdlcContextOutput>>, LoadSdlcContextHandler>();
+        services.AddScoped<IRequestHandler<SetPausedCommand, Result<SetPausedOutput>>, SetPausedHandler>();
 
         return services;
     }

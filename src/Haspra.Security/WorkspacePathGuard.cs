@@ -4,6 +4,8 @@ namespace Haspra.Security;
 
 public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWorkspacePathGuard
 {
+    private const int MaxSymlinkHops = 32;
+
     private static readonly string[] SecretPatterns =
     [
         ".git", ".env*", "*.key", "*.pem", "*.pfx", "*.p12", "*.jks", "*.kdbx",
@@ -32,18 +34,21 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         if (HasWindowsAdsOrInvalidSegments(trimmed, isRootPath: true))
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, "Workspace root path contains forbidden NTFS ADS, device name, or trailing dot/space.", false));
 
-        string fullRoot;
-        try { fullRoot = CanonicalizeExistingOrAncestorPath(Path.GetFullPath(trimmed)); }
+        string? fullRoot;
+        try { fullRoot = ResolveCanonicalTargetSegmentBySegment(Path.GetFullPath(trimmed)); }
         catch (Exception ex)
         {
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Invalid workspace root path: {ex.Message}", false));
         }
 
+        if (fullRoot is null)
+            return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Workspace root contains a broken or cyclic symlink: '{trimmed}'.", false));
+
         if (IsRawDriveOrFilesystemRoot(fullRoot))
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, "Raw drive root or filesystem root cannot be registered as a workspace.", false));
 
         if (IsProtectedSystemOrSelfDirectory(fullRoot))
-            return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Workspace root '{trimmed}' points to a protected system or Haspra self-data directory.", false));
+            return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Workspace root '{trimmed}' points to or encloses a protected system or Haspra self-data directory.", false));
 
         return PathGuardResult.Allowed(fullRoot, ".");
     }
@@ -78,7 +83,9 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         if (!IsSubPathOrEqual(canonicalRoot, combined))
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Resolved path escapes workspace root: '{relativePath}'.", false));
 
-        var canonicalTarget = ResolveCanonicalTargetWithAncestorWalk(combined, allowNonExistentTarget);
+        // Top-down segment-by-segment symlink/junction resolution catches intermediate directory symlinks,
+        // dangling symlinks, symlink loops, and non-existent create targets under external junctions.
+        var canonicalTarget = ResolveCanonicalTargetSegmentBySegment(combined);
         if (canonicalTarget is null || !IsSubPathOrEqual(canonicalRoot, canonicalTarget))
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Symlink or ancestor target escapes workspace root: '{relativePath}'.", false));
 
@@ -125,13 +132,16 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
                ext.Equals(".kdbx", StringComparison.OrdinalIgnoreCase);
     }
 
-    public static string CanonicalizeMacOsSystemPrefix(string path)
+    public static string CanonicalizeMacOsSystemPrefix(string path) =>
+        CanonicalizeMacOsSystemPrefix(path, OperatingSystem.IsMacOS());
+
+    public static string CanonicalizeMacOsSystemPrefix(string path, bool isMacOs)
     {
-        if (!OperatingSystem.IsMacOS()) return path;
-        if (path.Equals("/var", StringComparison.Ordinal) || path.StartsWith("/var/", StringComparison.Ordinal))
-            return "/private" + path;
-        if (path.Equals("/tmp", StringComparison.Ordinal) || path.StartsWith("/tmp/", StringComparison.Ordinal))
-            return "/private" + path;
+        if (!isMacOs || string.IsNullOrEmpty(path)) return path;
+        if (path.Equals("/var", StringComparison.OrdinalIgnoreCase)) return "/private/var";
+        if (path.StartsWith("/var/", StringComparison.OrdinalIgnoreCase)) return "/private/var/" + path[5..];
+        if (path.Equals("/tmp", StringComparison.OrdinalIgnoreCase)) return "/private/tmp";
+        if (path.StartsWith("/tmp/", StringComparison.OrdinalIgnoreCase)) return "/private/tmp/" + path[5..];
         return path;
     }
 
@@ -172,7 +182,7 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
 
     private bool IsProtectedSystemOrSelfDirectory(string canonicalFullPath)
     {
-        var protectedDirs = new List<string>
+        var userSensitiveDirs = new List<string>
         {
             CanonicalizeExistingOrAncestorPath(pathProvider.DataDirectory),
             CanonicalizeExistingOrAncestorPath(pathProvider.CacheDirectory)
@@ -181,82 +191,181 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (!string.IsNullOrWhiteSpace(home))
         {
-            protectedDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".ssh")));
-            protectedDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".gnupg")));
-            protectedDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".aws")));
+            userSensitiveDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".ssh")));
+            userSensitiveDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".gnupg")));
+            userSensitiveDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".aws")));
         }
 
+        // Bidirectional protection: workspace cannot be INSIDE a sensitive dir NOR be an ANCESTOR enclosing it
+        foreach (var dir in userSensitiveDirs)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) continue;
+            if (IsSubPathOrEqual(dir, canonicalFullPath) || IsSubPathOrEqual(canonicalFullPath, dir))
+                return true;
+        }
+
+        var osSystemDirs = new List<string>();
         if (OperatingSystem.IsWindows())
         {
-            protectedDirs.Add(@"C:\Windows");
+            osSystemDirs.Add(@"C:\Windows");
             var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            if (!string.IsNullOrWhiteSpace(winDir)) protectedDirs.Add(winDir);
+            if (!string.IsNullOrWhiteSpace(winDir)) osSystemDirs.Add(winDir);
         }
         else
         {
-            protectedDirs.Add("/etc");
-            protectedDirs.Add("/proc");
-            protectedDirs.Add("/sys");
-            protectedDirs.Add("/dev");
-            protectedDirs.Add("/private/etc");
+            osSystemDirs.Add("/etc");
+            osSystemDirs.Add("/proc");
+            osSystemDirs.Add("/sys");
+            osSystemDirs.Add("/dev");
+            osSystemDirs.Add("/private/etc");
         }
 
-        return protectedDirs.Any(dir => !string.IsNullOrWhiteSpace(dir) && IsSubPathOrEqual(dir, canonicalFullPath));
+        return osSystemDirs.Any(dir => !string.IsNullOrWhiteSpace(dir) && IsSubPathOrEqual(dir, canonicalFullPath));
     }
 
     private static string CanonicalizeExistingOrAncestorPath(string fullPath)
     {
-        var resolved = ResolveCanonicalTargetWithAncestorWalk(fullPath, allowNonExistentTarget: true) ?? fullPath;
+        var resolved = ResolveCanonicalTargetSegmentBySegment(Path.GetFullPath(fullPath)) ?? Path.GetFullPath(fullPath);
         return CanonicalizeMacOsSystemPrefix(resolved);
     }
 
-    private static string? ResolveCanonicalTargetWithAncestorWalk(string fullPath, bool allowNonExistentTarget)
+    private static string? ResolveCanonicalTargetSegmentBySegment(string fullPath)
     {
-        var current = Path.GetFullPath(fullPath);
-        var trailingSegments = new Stack<string>();
+        var current = CanonicalizeMacOsSystemPrefix(Path.GetFullPath(fullPath));
+        var hops = 0;
 
-        while (!string.IsNullOrEmpty(current))
+        while (hops <= MaxSymlinkHops)
         {
-            if (File.Exists(current))
+            var root = Path.GetPathRoot(current);
+            if (string.IsNullOrEmpty(root))
             {
-                var target = new FileInfo(current).ResolveLinkTarget(returnFinalTarget: true);
-                var baseResolved = target is not null ? Path.GetFullPath(target.FullName) : current;
-                return CombineTrailing(CanonicalizeMacOsSystemPrefix(baseResolved), trailingSegments);
+                return null;
             }
 
-            if (Directory.Exists(current))
-            {
-                var target = new DirectoryInfo(current).ResolveLinkTarget(returnFinalTarget: true);
-                var baseResolved = target is not null ? Path.GetFullPath(target.FullName) : current;
-                return CombineTrailing(CanonicalizeMacOsSystemPrefix(baseResolved), trailingSegments);
-            }
+            var remainder = current[root.Length..];
+            var segments = remainder.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+            var walked = root;
+            var restarted = false;
 
-            try
+            for (var i = 0; i < segments.Length; i++)
             {
-                var linkInfo = new FileInfo(current);
-                if (linkInfo.LinkTarget is not null)
+                var candidate = Path.Combine(walked, segments[i]);
+                var linkResolution = TryResolveSingleSegmentLink(candidate);
+
+                if (linkResolution.IsBrokenLink)
                 {
-                    var finalLink = linkInfo.ResolveLinkTarget(returnFinalTarget: true);
-                    if (finalLink is not null)
-                        return CombineTrailing(CanonicalizeMacOsSystemPrefix(Path.GetFullPath(finalLink.FullName)), trailingSegments);
                     return null;
                 }
-            }
-            catch { }
 
-            var parent = Path.GetDirectoryName(current);
-            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal)) break;
-            trailingSegments.Push(Path.GetFileName(current));
-            current = parent;
+                if (linkResolution.WasLink)
+                {
+                    hops++;
+                    if (hops > MaxSymlinkHops)
+                    {
+                        return null;
+                    }
+
+                    var resolvedBase = CanonicalizeMacOsSystemPrefix(Path.GetFullPath(linkResolution.ResolvedTarget!));
+                    current = CombineRemaining(resolvedBase, segments, i + 1);
+                    restarted = true;
+                    break;
+                }
+
+                if (!linkResolution.Exists)
+                {
+                    // All existing ancestor segments have already been resolved top-down;
+                    // append remaining non-existent segments safely.
+                    var combined = CombineRemaining(CanonicalizeMacOsSystemPrefix(walked), segments, i);
+                    return CanonicalizeMacOsSystemPrefix(combined);
+                }
+
+                walked = CanonicalizeMacOsSystemPrefix(candidate);
+            }
+
+            if (!restarted)
+            {
+                return CanonicalizeMacOsSystemPrefix(Path.GetFullPath(walked));
+            }
         }
 
-        return allowNonExistentTarget ? CanonicalizeMacOsSystemPrefix(fullPath) : null;
+        return null;
     }
 
-    private static string CombineTrailing(string basePath, Stack<string> trailing)
+    private readonly record struct SegmentLinkResolution(bool Exists, bool WasLink, bool IsBrokenLink, string? ResolvedTarget);
+
+    private static SegmentLinkResolution TryResolveSingleSegmentLink(string candidate)
+    {
+        try
+        {
+            var dirInfo = new DirectoryInfo(candidate);
+            var fileInfo = new FileInfo(candidate);
+
+            var isDir = dirInfo.Exists;
+            var isFile = !isDir && fileInfo.Exists;
+
+            // Detect symlink or NTFS junction (including dangling symlinks where Exists == false)
+            string? linkTarget = null;
+            if (isDir)
+            {
+                linkTarget = dirInfo.LinkTarget;
+            }
+            else if (isFile)
+            {
+                linkTarget = fileInfo.LinkTarget;
+            }
+            else
+            {
+                linkTarget = fileInfo.LinkTarget ?? dirInfo.LinkTarget;
+            }
+
+            var isReparsePoint = false;
+            if (isDir || isFile)
+            {
+                isReparsePoint = (File.GetAttributes(candidate) & FileAttributes.ReparsePoint) != 0;
+            }
+
+            if (linkTarget is not null || isReparsePoint)
+            {
+                FileSystemInfo fsi = isDir ? dirInfo : fileInfo;
+                var resolved = fsi.ResolveLinkTarget(returnFinalTarget: true);
+                if (resolved is null)
+                {
+                    // On Windows, some non-symlink reparse points (e.g., OneDrive cloud placeholder files)
+                    // have ReparsePoint set but LinkTarget == null. Only treat as broken if LinkTarget != null.
+                    if (linkTarget is not null)
+                    {
+                        return new SegmentLinkResolution(false, true, true, null);
+                    }
+
+                    return new SegmentLinkResolution(isDir || isFile, false, false, null);
+                }
+
+                var finalFull = Path.GetFullPath(resolved.FullName);
+                // If target doesn't exist, check if it's a dangling link
+                if (!File.Exists(finalFull) && !Directory.Exists(finalFull) && linkTarget is not null)
+                {
+                    // Still return the resolved target path so caller can check if it escapes workspace root!
+                    return new SegmentLinkResolution(false, true, false, finalFull);
+                }
+
+                return new SegmentLinkResolution(true, true, false, finalFull);
+            }
+
+            return new SegmentLinkResolution(isDir || isFile, false, false, null);
+        }
+        catch
+        {
+            return new SegmentLinkResolution(false, true, true, null);
+        }
+    }
+
+    private static string CombineRemaining(string basePath, string[] segments, int startIndex)
     {
         var result = basePath;
-        while (trailing.Count > 0) result = Path.Combine(result, trailing.Pop());
+        for (var j = startIndex; j < segments.Length; j++)
+        {
+            result = Path.Combine(result, segments[j]);
+        }
         return Path.GetFullPath(result);
     }
 

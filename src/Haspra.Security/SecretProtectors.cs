@@ -4,6 +4,56 @@ using Haspra.Core.Common;
 
 namespace Haspra.Security;
 
+internal static class ProtectedFileIoHelper
+{
+    private const int MaxAttempts = 8;
+
+    public static async Task MoveOverwriteWithRetryAsync(string tempPath, string destPath, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(tempPath, destPath, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException) && attempt < MaxAttempts && File.Exists(tempPath))
+            {
+                await Task.Delay(attempt * 15, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    public static async Task<byte[]?> ReadAllBytesSharedAsync(string path, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                await using var fs = new FileStream(
+                    path,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete,
+                    bufferSize: 4096,
+                    useAsync: true);
+                using var ms = new MemoryStream(fs.CanSeek ? (int)Math.Min(fs.Length, int.MaxValue) : 4096);
+                await fs.CopyToAsync(ms, ct).ConfigureAwait(false);
+                return ms.ToArray();
+            }
+            catch (FileNotFoundException)
+            {
+                return null;
+            }
+            catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException) && attempt < MaxAttempts)
+            {
+                await Task.Delay(attempt * 15, ct).ConfigureAwait(false);
+            }
+        }
+    }
+}
+
 [SupportedOSPlatform("windows")]
 public sealed class WindowsDpapiSecretProtector : ISecretProtector
 {
@@ -27,7 +77,7 @@ public sealed class WindowsDpapiSecretProtector : ISecretProtector
         try
         {
             await File.WriteAllBytesAsync(tempPath, encrypted, ct).ConfigureAwait(false);
-            File.Move(tempPath, path, overwrite: true);
+            await ProtectedFileIoHelper.MoveOverwriteWithRetryAsync(tempPath, path, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -38,9 +88,8 @@ public sealed class WindowsDpapiSecretProtector : ISecretProtector
 
     public async Task<byte[]?> ReadProtectedFileAsync(string path, CancellationToken ct = default)
     {
-        if (!File.Exists(path)) return null;
-        var raw = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
-        return Unprotect(raw);
+        var raw = await ProtectedFileIoHelper.ReadAllBytesSharedAsync(path, ct).ConfigureAwait(false);
+        return raw is null ? null : Unprotect(raw);
     }
 }
 
@@ -73,7 +122,7 @@ public sealed class UnixFileModeSecretProtector : ISecretProtector
             {
                 try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
             }
-            File.Move(tempPath, path, overwrite: true);
+            await ProtectedFileIoHelper.MoveOverwriteWithRetryAsync(tempPath, path, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -82,9 +131,6 @@ public sealed class UnixFileModeSecretProtector : ISecretProtector
         }
     }
 
-    public async Task<byte[]?> ReadProtectedFileAsync(string path, CancellationToken ct = default)
-    {
-        if (!File.Exists(path)) return null;
-        return await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
-    }
+    public Task<byte[]?> ReadProtectedFileAsync(string path, CancellationToken ct = default) =>
+        ProtectedFileIoHelper.ReadAllBytesSharedAsync(path, ct);
 }

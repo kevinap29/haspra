@@ -50,25 +50,31 @@ public sealed class BearerTokenAuthService(
     ILogger<BearerTokenAuthService> logger) : IBearerTokenAuthService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly SemaphoreSlim _ioLock = new(1, 1);
+    private readonly object _cacheSync = new();
     private SecretsDocument? _cached;
     private DateTime _cachedLastWriteUtc;
 
     public async Task<SecretBootstrapResult> EnsureInitializedAsync(CancellationToken ct = default)
     {
-        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             pathProvider.EnsureDirectoriesExist();
             if (File.Exists(pathProvider.SecretsFilePath))
             {
                 await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
-                return new SecretBootstrapResult(false, _cached!.OAuthClientId, null, null);
+                string clientId;
+                lock (_cacheSync)
+                {
+                    clientId = _cached!.OAuthClientId;
+                }
+                return new SecretBootstrapResult(false, clientId, null, null);
             }
 
             var now = DateTime.UtcNow;
             var pat = GenerateToken("haspra_live_", 32);
-            var clientId = GenerateToken("haspra_client_", 16);
+            var clientIdNew = GenerateToken("haspra_client_", 16);
             var clientSecret = GenerateToken("haspra_secret_", 32);
 
             var doc = new SecretsDocument
@@ -76,7 +82,7 @@ public sealed class BearerTokenAuthService(
                 ActiveTokenHash = ComputeSha256Hex(pat),
                 ActiveTokenFingerprint = ComputeFingerprint(pat),
                 CreatedUtc = now,
-                OAuthClientId = clientId,
+                OAuthClientId = clientIdNew,
                 ActiveClientSecretHash = ComputeSha256Hex(clientSecret),
                 ActiveClientSecretFingerprint = ComputeFingerprint(clientSecret),
                 ClientSecretCreatedUtc = now,
@@ -86,11 +92,11 @@ public sealed class BearerTokenAuthService(
             await SaveToDiskLockedAsync(doc, ct).ConfigureAwait(false);
             logger.LogInformation("Bootstrapped new Haspra secrets store at {Path}", pathProvider.SecretsFilePath);
 
-            return new SecretBootstrapResult(true, clientId, clientSecret, pat);
+            return new SecretBootstrapResult(true, clientIdNew, clientSecret, pat);
         }
         finally
         {
-            _lock.Release();
+            _ioLock.Release();
         }
     }
 
@@ -118,8 +124,7 @@ public sealed class BearerTokenAuthService(
     public async Task<TokenStatusDto> GetStatusAsync(CancellationToken ct = default)
     {
         await ReloadIfChangedAsync(ct).ConfigureAwait(false);
-        await _lock.WaitAsync(ct).ConfigureAwait(false);
-        try
+        lock (_cacheSync)
         {
             var doc = _cached ?? throw new InvalidOperationException("Secrets store has not been initialized.");
             var now = DateTime.UtcNow;
@@ -143,10 +148,6 @@ public sealed class BearerTokenAuthService(
                     PreviousClientSecretFingerprint: doc.PreviousClientSecretExpiresUtc > now ? doc.PreviousClientSecretFingerprint : null,
                     PreviousClientSecretExpiresUtc: doc.PreviousClientSecretExpiresUtc > now ? doc.PreviousClientSecretExpiresUtc : null));
         }
-        finally
-        {
-            _lock.Release();
-        }
     }
 
     public async Task ReloadIfChangedAsync(CancellationToken ct = default)
@@ -154,18 +155,26 @@ public sealed class BearerTokenAuthService(
         if (!File.Exists(pathProvider.SecretsFilePath)) return;
 
         var lastWrite = File.GetLastWriteTimeUtc(pathProvider.SecretsFilePath);
-        if (_cached is not null && lastWrite == _cachedLastWriteUtc) return;
+        lock (_cacheSync)
+        {
+            if (_cached is not null && lastWrite == _cachedLastWriteUtc) return;
+        }
 
-        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             lastWrite = File.GetLastWriteTimeUtc(pathProvider.SecretsFilePath);
-            if (_cached is null || lastWrite != _cachedLastWriteUtc)
+            bool needsLoad;
+            lock (_cacheSync)
+            {
+                needsLoad = _cached is null || lastWrite != _cachedLastWriteUtc;
+            }
+            if (needsLoad)
                 await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
         }
         finally
         {
-            _lock.Release();
+            _ioLock.Release();
         }
     }
 
@@ -175,77 +184,132 @@ public sealed class BearerTokenAuthService(
         string redirectHost,
         CancellationToken ct = default)
     {
-        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
 
+            SecretsDocument snapshot;
             var now = DateTime.UtcNow;
-            _cached!.OAuthSessions.Add(new OAuthSessionRecord
+            lock (_cacheSync)
             {
-                SessionId = Guid.NewGuid().ToString("N"),
-                AccessTokenHash = ComputeSha256Hex(plaintextAccessToken),
-                AccessTokenFingerprint = ComputeFingerprint(plaintextAccessToken),
-                AccessTokenExpiresUtc = now.AddHours(options.Value.OAuth.AccessTokenTtlHours),
-                RefreshTokenHash = ComputeSha256Hex(plaintextRefreshToken),
-                RefreshTokenExpiresUtc = now.AddDays(options.Value.OAuth.RefreshTokenTtlDays),
-                CreatedUtc = now,
-                RedirectHost = redirectHost
-            });
+                var updatedSessions = new List<OAuthSessionRecord>(_cached!.OAuthSessions)
+                {
+                    new()
+                    {
+                        SessionId = Guid.NewGuid().ToString("N"),
+                        AccessTokenHash = ComputeSha256Hex(plaintextAccessToken),
+                        AccessTokenFingerprint = ComputeFingerprint(plaintextAccessToken),
+                        AccessTokenExpiresUtc = now.AddHours(options.Value.OAuth.AccessTokenTtlHours),
+                        RefreshTokenHash = ComputeSha256Hex(plaintextRefreshToken),
+                        RefreshTokenExpiresUtc = now.AddDays(options.Value.OAuth.RefreshTokenTtlDays),
+                        CreatedUtc = now,
+                        RedirectHost = redirectHost
+                    }
+                };
+                _cached.OAuthSessions = updatedSessions;
+                snapshot = _cached;
+            }
 
-            await SaveToDiskLockedAsync(_cached, ct).ConfigureAwait(false);
+            await SaveToDiskLockedAsync(snapshot, ct).ConfigureAwait(false);
         }
         finally
         {
-            _lock.Release();
+            _ioLock.Release();
+        }
+    }
+
+    public async Task RotateStaticTokenForTestingAsync(
+        string newPlaintextPat,
+        bool keepPreviousWithGrace,
+        TimeSpan? gracePeriod = null,
+        CancellationToken ct = default)
+    {
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+
+            SecretsDocument snapshot;
+            var now = DateTime.UtcNow;
+            lock (_cacheSync)
+            {
+                var doc = _cached!;
+                if (keepPreviousWithGrace)
+                {
+                    doc.PreviousTokenHash = doc.ActiveTokenHash;
+                    doc.PreviousTokenFingerprint = doc.ActiveTokenFingerprint;
+                    doc.PreviousTokenExpiresUtc = now.Add(gracePeriod ?? TimeSpan.FromMinutes(10));
+                }
+                else
+                {
+                    doc.PreviousTokenHash = null;
+                    doc.PreviousTokenFingerprint = null;
+                    doc.PreviousTokenExpiresUtc = null;
+                }
+
+                doc.ActiveTokenHash = ComputeSha256Hex(newPlaintextPat);
+                doc.ActiveTokenFingerprint = ComputeFingerprint(newPlaintextPat);
+                doc.CreatedUtc = now;
+                snapshot = doc;
+            }
+
+            await SaveToDiskLockedAsync(snapshot, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ioLock.Release();
         }
     }
 
     private async Task ForceReloadAsync(CancellationToken ct)
     {
         if (!File.Exists(pathProvider.SecretsFilePath)) return;
-        await _lock.WaitAsync(ct).ConfigureAwait(false);
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try { await LoadFromDiskLockedAsync(ct).ConfigureAwait(false); }
-        finally { _lock.Release(); }
+        finally { _ioLock.Release(); }
     }
 
     private TokenAuthResult MatchTokenInCache(byte[] candidateHashBytes, bool isOAuth)
     {
-        var doc = _cached;
-        if (doc is null) return new TokenAuthResult(false, HaspraTokenKind.None, null, "Secrets store not initialized.");
-
-        var now = DateTime.UtcNow;
-        if (!isOAuth)
+        lock (_cacheSync)
         {
-            if (HexHashEquals(candidateHashBytes, doc.ActiveTokenHash))
+            var doc = _cached;
+            if (doc is null) return new TokenAuthResult(false, HaspraTokenKind.None, null, "Secrets store not initialized.");
+
+            var now = DateTime.UtcNow;
+            if (!isOAuth)
             {
-                doc.LastUsedUtc = now;
-                return new TokenAuthResult(true, HaspraTokenKind.StaticPat, doc.ActiveTokenFingerprint);
+                if (HexHashEquals(candidateHashBytes, doc.ActiveTokenHash))
+                {
+                    doc.LastUsedUtc = now;
+                    return new TokenAuthResult(true, HaspraTokenKind.StaticPat, doc.ActiveTokenFingerprint);
+                }
+
+                if (!string.IsNullOrWhiteSpace(doc.PreviousTokenHash) &&
+                    doc.PreviousTokenExpiresUtc.HasValue &&
+                    doc.PreviousTokenExpiresUtc.Value > now &&
+                    HexHashEquals(candidateHashBytes, doc.PreviousTokenHash))
+                {
+                    doc.LastUsedUtc = now;
+                    return new TokenAuthResult(true, HaspraTokenKind.StaticPat, doc.PreviousTokenFingerprint);
+                }
+
+                return new TokenAuthResult(false, HaspraTokenKind.None, null, "Invalid static bearer token.");
             }
 
-            if (!string.IsNullOrWhiteSpace(doc.PreviousTokenHash) &&
-                doc.PreviousTokenExpiresUtc.HasValue &&
-                doc.PreviousTokenExpiresUtc.Value > now &&
-                HexHashEquals(candidateHashBytes, doc.PreviousTokenHash))
+            foreach (var session in doc.OAuthSessions)
             {
-                doc.LastUsedUtc = now;
-                return new TokenAuthResult(true, HaspraTokenKind.StaticPat, doc.PreviousTokenFingerprint);
+                if (session.AccessTokenExpiresUtc > now && HexHashEquals(candidateHashBytes, session.AccessTokenHash))
+                {
+                    session.LastUsedUtc = now;
+                    doc.LastOAuthUsedUtc = now;
+                    return new TokenAuthResult(true, HaspraTokenKind.OAuthAccessToken, session.AccessTokenFingerprint);
+                }
             }
 
-            return new TokenAuthResult(false, HaspraTokenKind.None, null, "Invalid static bearer token.");
+            return new TokenAuthResult(false, HaspraTokenKind.None, null, "Invalid or expired OAuth access token.");
         }
-
-        foreach (var session in doc.OAuthSessions)
-        {
-            if (session.AccessTokenExpiresUtc > now && HexHashEquals(candidateHashBytes, session.AccessTokenHash))
-            {
-                session.LastUsedUtc = now;
-                doc.LastOAuthUsedUtc = now;
-                return new TokenAuthResult(true, HaspraTokenKind.OAuthAccessToken, session.AccessTokenFingerprint);
-            }
-        }
-
-        return new TokenAuthResult(false, HaspraTokenKind.None, null, "Invalid or expired OAuth access token.");
     }
 
     private async Task LoadFromDiskLockedAsync(CancellationToken ct)
@@ -260,8 +324,12 @@ public sealed class BearerTokenAuthService(
             if (doc is null || string.IsNullOrWhiteSpace(doc.ActiveTokenHash) || string.IsNullOrWhiteSpace(doc.OAuthClientId))
                 throw new SecretsCorruptException("secrets.dat has invalid schema. Run 'haspra token rotate --mode revoke_now' to recover.");
 
-            _cached = doc;
-            _cachedLastWriteUtc = File.GetLastWriteTimeUtc(pathProvider.SecretsFilePath);
+            var writeTime = File.GetLastWriteTimeUtc(pathProvider.SecretsFilePath);
+            lock (_cacheSync)
+            {
+                _cached = doc;
+                _cachedLastWriteUtc = writeTime;
+            }
         }
         catch (SecretsCorruptException) { throw; }
         catch (Exception ex)
@@ -273,10 +341,19 @@ public sealed class BearerTokenAuthService(
 
     private async Task SaveToDiskLockedAsync(SecretsDocument doc, CancellationToken ct)
     {
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(doc, JsonOptions);
+        byte[] bytes;
+        lock (_cacheSync)
+        {
+            bytes = JsonSerializer.SerializeToUtf8Bytes(doc, JsonOptions);
+        }
+
         await secretProtector.WriteProtectedFileAsync(pathProvider.SecretsFilePath, bytes, ct).ConfigureAwait(false);
-        _cached = doc;
-        _cachedLastWriteUtc = File.GetLastWriteTimeUtc(pathProvider.SecretsFilePath);
+        var writeTime = File.GetLastWriteTimeUtc(pathProvider.SecretsFilePath);
+        lock (_cacheSync)
+        {
+            _cached = doc;
+            _cachedLastWriteUtc = writeTime;
+        }
     }
 
     public static string GenerateToken(string prefix, int randomByteLength)

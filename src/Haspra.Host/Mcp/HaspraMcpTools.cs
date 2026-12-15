@@ -1,129 +1,167 @@
+using System.ComponentModel;
 using System.Text.Json;
 using Haspra.Core.Common;
 using Haspra.Core.Features.McpTools;
 using Haspra.Core.Mediator;
-using Haspra.Host.Authentication;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 namespace Haspra.Host.Mcp;
 
-public sealed record McpTextContentBlock(string Type, string Text);
+public sealed record BatchSearchQueryArg(
+    [property: Description("Query type: 'text', 'regex', or 'glob'.")] string Type,
+    [property: Description("Search pattern or glob expression.")] string Pattern,
+    [property: Description("Optional relative subdirectory or file path inside the workspace.")] string? Path = null,
+    [property: Description("Case-sensitive match (default true).")] bool CaseSensitive = true,
+    [property: Description("Context lines around matches (0..10, default 0).")] int ContextLines = 0,
+    [property: Description("Maximum results to return (1..100, default 40).")] int MaxResults = 40,
+    [property: Description("Output mode: 'content', 'files_with_matches', or 'count' (default 'content').")] string OutputMode = "content");
 
-public sealed record McpCallToolResult(IReadOnlyList<McpTextContentBlock> Content, bool IsError);
+public sealed record FileSliceArg(
+    [property: Description("Relative file path inside the workspace.")] string Path,
+    [property: Description("1-based inclusive start line.")] int StartLine,
+    [property: Description("1-based inclusive end line.")] int EndLine);
 
-public sealed class HaspraMcpTools(IMediator mediator)
+[McpServerToolType]
+public sealed class HaspraMcpTools(
+    IMediator mediator,
+    IOutputRedactor outputRedactor,
+    ILogger<HaspraMcpTools> logger)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-    public async Task<McpCallToolResult> CallToolAsync(string toolName, JsonElement arguments, CancellationToken ct)
+    [McpServerTool(Name = "list_workspaces")]
+    [Description("List enabled workspaces with policy, autoApproveOverride, current Git branch, and protected branch status.")]
+    public Task<CallToolResult> ListWorkspacesAsync(CancellationToken ct = default) =>
+        ExecuteToolAsync(
+            "list_workspaces",
+            () => mediator.SendAsync(new ListWorkspacesQuery(), ct));
+
+    [McpServerTool(Name = "batch_search")]
+    [Description("Run 1..20 text, regex, or glob queries across a workspace respecting nested .gitignore and Gate 2 Hard Secret Denylist within an 8.8 KB UTF-8 budget.")]
+    public Task<CallToolResult> BatchSearchAsync(
+        [Description("Registered workspace alias.")] string workspace,
+        [Description("1 to 20 search queries (text, regex, or glob).")] IReadOnlyList<BatchSearchQueryArg> queries,
+        CancellationToken ct = default) =>
+        ExecuteToolAsync(
+            "batch_search",
+            () =>
+            {
+                var mapped = (queries ?? [])
+                    .Select(q => new BatchSearchQueryItem(
+                        Type: q.Type,
+                        Pattern: q.Pattern,
+                        Path: q.Path,
+                        CaseSensitive: q.CaseSensitive,
+                        ContextLines: q.ContextLines,
+                        MaxResults: q.MaxResults,
+                        OutputMode: q.OutputMode))
+                    .ToList();
+                return mediator.SendAsync(new BatchSearchQuery(workspace, mapped), ct);
+            });
+
+    [McpServerTool(Name = "quick_outline")]
+    [Description("Extract lightweight symbol outlines [startLine, endLine] for 1..30 workspace files within an 8.8 KB UTF-8 budget.")]
+    public Task<CallToolResult> QuickOutlineAsync(
+        [Description("Registered workspace alias.")] string workspace,
+        [Description("1 to 30 relative file paths inside the workspace.")] IReadOnlyList<string> paths,
+        CancellationToken ct = default) =>
+        ExecuteToolAsync(
+            "quick_outline",
+            () => mediator.SendAsync(new QuickOutlineQuery(workspace, paths ?? []), ct));
+
+    [McpServerTool(Name = "read_slices")]
+    [Description("Read specific line ranges from 1..20 workspace files OR paginate an existing spillId within an 8.8 KB UTF-8 budget (slices XOR spillId).")]
+    public Task<CallToolResult> ReadSlicesAsync(
+        [Description("Registered workspace alias (required when reading file slices).")] string? workspace = null,
+        [Description("1 to 20 file line-range slices (mutually exclusive with spillId).")] IReadOnlyList<FileSliceArg>? slices = null,
+        [Description("Spill cache ID (sp_YYYYMMDD_xxxxxxxx) to paginate (mutually exclusive with slices).")] string? spillId = null,
+        [Description("1-based start line when paginating spillId.")] int? startLine = null,
+        [Description("1-based inclusive end line when paginating spillId.")] int? endLine = null,
+        CancellationToken ct = default) =>
+        ExecuteToolAsync(
+            "read_slices",
+            () =>
+            {
+                var mappedSlices = slices?
+                    .Select(s => new FileSliceRequest(s.Path, s.StartLine, s.EndLine))
+                    .ToList();
+                return mediator.SendAsync(new ReadSlicesQuery(workspace, mappedSlices, spillId, startLine, endLine), ct);
+            });
+
+    [McpServerTool(Name = "git_status_diff")]
+    [Description("Run read-only git status or diff (status, diff_unstaged, diff_staged, diff_stat) on a workspace.")]
+    public Task<CallToolResult> GitStatusDiffAsync(
+        [Description("Registered workspace alias.")] string workspace,
+        [Description("Read-only mode: status, diff_unstaged, diff_staged, or diff_stat (default 'status').")] string mode = "status",
+        [Description("Optional relative file or directory path inside the workspace.")] string? path = null,
+        CancellationToken ct = default) =>
+        ExecuteToolAsync(
+            "git_status_diff",
+            () => mediator.SendAsync(new GitStatusDiffQuery(workspace, mode, path), ct));
+
+    [McpServerTool(Name = "load_sdlc_context")]
+    [Description("Load SDLC agent, rule, or skill markdown from configured SdlcBundlePath (returns silent_skip when unset).")]
+    public Task<CallToolResult> LoadSdlcContextAsync(
+        [Description("SDLC category: 'agent', 'rule', or 'skill'.")] string category,
+        [Description("Artifact name matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$.")] string name,
+        CancellationToken ct = default) =>
+        ExecuteToolAsync(
+            "load_sdlc_context",
+            () => mediator.SendAsync(new LoadSdlcContextQuery(category, name), ct));
+
+    private async Task<CallToolResult> ExecuteToolAsync<T>(
+        string toolName,
+        Func<Task<Result<T>>> action)
     {
         try
         {
-            return toolName switch
-            {
-                "list_workspaces" => ToToolResult(await mediator.SendAsync(new ListWorkspacesQuery(), ct).ConfigureAwait(false)),
-                "batch_search" => ToToolResult(await mediator.SendAsync(DeserializeOrThrow<BatchSearchQuery>(arguments), ct).ConfigureAwait(false)),
-                "quick_outline" => ToToolResult(await mediator.SendAsync(DeserializeOrThrow<QuickOutlineQuery>(arguments), ct).ConfigureAwait(false)),
-                "read_slices" => ToToolResult(await mediator.SendAsync(DeserializeOrThrow<ReadSlicesQuery>(arguments), ct).ConfigureAwait(false)),
-                "git_status_diff" => ToToolResult(await mediator.SendAsync(DeserializeOrThrow<GitStatusDiffQuery>(arguments), ct).ConfigureAwait(false)),
-                "load_sdlc_context" => ToToolResult(await mediator.SendAsync(DeserializeOrThrow<LoadSdlcContextQuery>(arguments), ct).ConfigureAwait(false)),
-                _ => ErrorResult(new HaspraError(HaspraErrorCodes.ValidationFailed, 1, $"Unknown MCP tool '{toolName}'.", false))
-            };
+            var result = await action().ConfigureAwait(false);
+            return ToCallToolResult(result);
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return ErrorResult(new HaspraError(HaspraErrorCodes.ValidationFailed, 1, $"Invalid tool arguments JSON: {ex.Message}", false));
+            var safeMsg = outputRedactor.Redact(ex.Message);
+            logger.LogError(ex, "Unhandled exception while executing MCP tool {Tool}: {SafeMessage}", toolName, safeMsg);
+            return ErrorResult(new HaspraError(
+                HaspraErrorCodes.InternalError,
+                Gate: 5,
+                Message: "An unexpected internal error occurred while executing the tool.",
+                Retryable: false));
         }
     }
 
-    public static object[] GetToolDefinitions() =>
-    [
-        new { name = "list_workspaces", description = "List enabled workspaces with policy, autoApproveOverride, current Git branch, and protected branch status.", inputSchema = new { type = "object", properties = new { } } },
-        new { name = "batch_search", description = "Run 1..20 text, regex, or glob queries across a workspace respecting nested .gitignore and secret denylist.", inputSchema = new { type = "object", required = new[] { "workspace", "queries" }, properties = new { workspace = new { type = "string" }, queries = new { type = "array" } } } },
-        new { name = "quick_outline", description = "Extract lightweight symbol outline [startLine, endLine] for 1..30 workspace files.", inputSchema = new { type = "object", required = new[] { "workspace", "paths" }, properties = new { workspace = new { type = "string" }, paths = new { type = "array" } } } },
-        new { name = "read_slices", description = "Read specific line ranges from workspace files OR paginate a spillId within the 8.8 KB UTF-8 budget.", inputSchema = new { type = "object", properties = new { workspace = new { type = "string" }, slices = new { type = "array" }, spillId = new { type = "string" }, startLine = new { type = "integer" }, endLine = new { type = "integer" } } } },
-        new { name = "git_status_diff", description = "Run read-only git status or diff (unstaged, staged, stat) on a workspace.", inputSchema = new { type = "object", required = new[] { "workspace" }, properties = new { workspace = new { type = "string" }, mode = new { type = "string" }, path = new { type = "string" } } } },
-        new { name = "load_sdlc_context", description = "Load SDLC agent, rule, or skill markdown from configured SdlcBundlePath (silent_skip when unset).", inputSchema = new { type = "object", required = new[] { "category", "name" }, properties = new { category = new { type = "string" }, name = new { type = "string" } } } }
-    ];
-
-    private static T DeserializeOrThrow<T>(JsonElement element)
+    private static CallToolResult ToCallToolResult<T>(Result<T> result)
     {
-        if (element.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
-            throw new JsonException("Missing arguments object.");
-        return element.Deserialize<T>(JsonOptions) ?? throw new JsonException($"Could not deserialize arguments to {typeof(T).Name}.");
+        if (result.IsFailure)
+        {
+            return ErrorResult(result.Error!);
+        }
+
+        var json = JsonSerializer.Serialize(result.Value, JsonOptions);
+        return new CallToolResult
+        {
+            IsError = false,
+            Content = [new TextContentBlock { Text = json }]
+        };
     }
 
-    private static McpCallToolResult ToToolResult<T>(Result<T> result) =>
-        result.IsFailure
-            ? ErrorResult(result.Error!)
-            : new McpCallToolResult([new McpTextContentBlock("text", JsonSerializer.Serialize(result.Value, JsonOptions))], IsError: false);
-
-    private static McpCallToolResult ErrorResult(HaspraError error) =>
-        new([new McpTextContentBlock("text", JsonSerializer.Serialize(new
+    private static CallToolResult ErrorResult(HaspraError error)
+    {
+        var payload = JsonSerializer.Serialize(new
         {
             errorCode = error.ErrorCode,
             gate = error.Gate,
             message = error.Message,
             retryable = error.Retryable,
             validationErrors = error.ValidationErrors
-        }, JsonOptions))], IsError: true);
-}
+        }, JsonOptions);
 
-public static class McpStreamableHttpEndpoints
-{
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-
-    public static IEndpointRouteBuilder MapHaspraMcpEndpoint(this IEndpointRouteBuilder app)
-    {
-        var group = app.MapGroup("/mcp")
-            .RequireAuthorization(HaspraMcpBearerAuthenticationOptions.SchemeName);
-
-        group.MapPost("", async (HttpContext ctx, HaspraMcpTools tools, CancellationToken ct) =>
+        return new CallToolResult
         {
-            using var doc = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ct).ConfigureAwait(false);
-            var root = doc.RootElement;
-            var id = root.TryGetProperty("id", out var idEl) ? idEl.Clone() : (JsonElement?)null;
-            var method = root.TryGetProperty("method", out var mEl) ? mEl.GetString() : null;
-
-            if (string.IsNullOrWhiteSpace(method))
-                return Results.Json(new { jsonrpc = "2.0", id, error = new { code = -32600, message = "Invalid JSON-RPC request: missing method." } }, JsonOptions);
-
-            if (method == "initialize")
-                return Results.Json(new { jsonrpc = "2.0", id, result = new { protocolVersion = "2025-03-26", capabilities = new { tools = new { listChanged = false } }, serverInfo = new { name = "haspra", version = "1.0.0" } } }, JsonOptions);
-
-            if (method == "notifications/initialized")
-                return Results.StatusCode(StatusCodes.Status202Accepted);
-
-            if (method == "ping")
-                return Results.Json(new { jsonrpc = "2.0", id, result = new { } }, JsonOptions);
-
-            if (method == "tools/list")
-                return Results.Json(new { jsonrpc = "2.0", id, result = new { tools = HaspraMcpTools.GetToolDefinitions() } }, JsonOptions);
-
-            if (method == "tools/call")
-            {
-                if (!root.TryGetProperty("params", out var paramsEl) ||
-                    !paramsEl.TryGetProperty("name", out var nameEl) ||
-                    string.IsNullOrWhiteSpace(nameEl.GetString()))
-                    return Results.Json(new { jsonrpc = "2.0", id, error = new { code = -32602, message = "Missing tool name in params." } }, JsonOptions);
-
-                var argsEl = paramsEl.TryGetProperty("arguments", out var aEl) ? aEl : default;
-                var callResult = await tools.CallToolAsync(nameEl.GetString()!, argsEl, ct).ConfigureAwait(false);
-                return Results.Json(new { jsonrpc = "2.0", id, result = new { content = callResult.Content, isError = callResult.IsError } }, JsonOptions);
-            }
-
-            return Results.Json(new { jsonrpc = "2.0", id, error = new { code = -32601, message = $"Method not found: {method}" } }, JsonOptions);
-        });
-
-        group.MapGet("", async (HttpContext ctx, CancellationToken ct) =>
-        {
-            ctx.Response.Headers.ContentType = "text/event-stream";
-            ctx.Response.Headers.CacheControl = "no-store";
-            await ctx.Response.WriteAsync(": haspra-mcp-stateless-ready\n\n", ct).ConfigureAwait(false);
-            await ctx.Response.Body.FlushAsync(ct).ConfigureAwait(false);
-        });
-
-        group.MapDelete("", () => Results.Ok(new { status = "closed" }));
-
-        return app;
+            IsError = true,
+            Content = [new TextContentBlock { Text = payload }]
+        };
     }
 }

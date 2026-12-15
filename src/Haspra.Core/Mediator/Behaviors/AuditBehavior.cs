@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Haspra.Core.Mediator.Behaviors;
 
 public sealed class AuditBehavior<TRequest, TResponse>(
+    IHaspraRequestContext requestContext,
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     IOutputRedactor outputRedactor,
     IHaspraEventBroadcaster broadcaster,
@@ -32,7 +33,7 @@ public sealed class AuditBehavior<TRequest, TResponse>(
         var response = await next().ConfigureAwait(false);
         sw.Stop();
 
-        var requestId = Guid.NewGuid().ToString("N")[..12];
+        var requestId = requestContext.RequestId;
         var isSuccess = response is not IHaspraResult res || res.IsSuccess;
         var error = (response as IHaspraResult)?.Error;
 
@@ -43,20 +44,23 @@ public sealed class AuditBehavior<TRequest, TResponse>(
             : $"{mcpRequest.ToolName} blocked: {error?.Message ?? "Failed"}";
 
         var redactedSummary = outputRedactor.Redact(rawSummary);
-        var detailsObj = new
-        {
-            decisionReason = outputRedactor.Redact(isSuccess ? "Read-only auto-allowed" : (error?.Message ?? "Blocked")),
-            touchedFiles = mcpRequest.TargetRelativePaths.Select(outputRedactor.Redact).ToArray()
-        };
-        var detailsJson = outputRedactor.Redact(JsonSerializer.Serialize(detailsObj, JsonOptions));
+        var detailsDto = new AuditEntryDetailsDto(
+            DecisionReason: outputRedactor.Redact(isSuccess ? "Read-only auto-allowed" : (error?.Message ?? "Blocked")),
+            TouchedFiles: mcpRequest.TargetRelativePaths.Select(outputRedactor.Redact).ToArray());
+
+        var detailsJson = outputRedactor.Redact(JsonSerializer.Serialize(detailsDto, JsonOptions));
+
+        var id = Guid.NewGuid().ToString("N");
+        var timestampUtc = DateTime.UtcNow.ToString("O");
+        var workspace = string.IsNullOrWhiteSpace(mcpRequest.WorkspaceAlias) ? "global" : mcpRequest.WorkspaceAlias;
 
         var entry = new AuditEntryEntity
         {
-            Id = Guid.NewGuid().ToString("N"),
-            TimestampUtc = DateTime.UtcNow.ToString("O"),
+            Id = id,
+            TimestampUtc = timestampUtc,
             RequestId = requestId,
             Tool = mcpRequest.ToolName,
-            Workspace = string.IsNullOrWhiteSpace(mcpRequest.WorkspaceAlias) ? "global" : mcpRequest.WorkspaceAlias,
+            Workspace = workspace,
             Decision = decision,
             Gate = gate,
             ErrorCode = error?.ErrorCode,
@@ -65,12 +69,25 @@ public sealed class AuditBehavior<TRequest, TResponse>(
             DetailsJson = detailsJson
         };
 
+        var broadcastDto = new AuditEntryDto(
+            Id: id,
+            TimestampUtc: timestampUtc,
+            RequestId: requestId,
+            Tool: mcpRequest.ToolName,
+            Workspace: workspace,
+            Decision: decision,
+            Gate: gate,
+            ErrorCode: error?.ErrorCode,
+            DurationMs: sw.ElapsedMilliseconds,
+            Summary: redactedSummary,
+            Details: detailsDto);
+
         try
         {
             await using var db = await dbContextFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
             db.AuditEntries.Add(entry);
             await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
-            await broadcaster.PublishAsync("audit_entry", entry, CancellationToken.None).ConfigureAwait(false);
+            await broadcaster.PublishAsync("audit_entry", broadcastDto, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

@@ -1,5 +1,37 @@
 namespace Haspra.Core.Common;
 
+public interface IHaspraRequestContext
+{
+    string RequestId { get; }
+}
+
+public sealed class HaspraRequestContext : IHaspraRequestContext
+{
+    public string RequestId { get; } = Guid.NewGuid().ToString("N")[..12];
+}
+
+public sealed record AuditEntryDetailsDto(
+    string DecisionReason,
+    IReadOnlyList<string>? TouchedFiles = null,
+    long? OutputBytes = null,
+    long? OutputCapBytes = null,
+    string? SpillId = null,
+    string? RejectReason = null,
+    string? Command = null);
+
+public sealed record AuditEntryDto(
+    string Id,
+    string TimestampUtc,
+    string RequestId,
+    string Tool,
+    string Workspace,
+    string Decision,
+    int Gate,
+    string? ErrorCode,
+    long DurationMs,
+    string Summary,
+    AuditEntryDetailsDto Details);
+
 public interface IHaspraPathProvider
 {
     string DataDirectory { get; }
@@ -173,6 +205,7 @@ public sealed record SpillSliceResult(
 public interface ISpillCacheStore
 {
     Task<SpillBudgetResult> ApplyBudgetAsync(string fullText, CancellationToken ct = default);
+    string TruncateInline(string text);
     Task<Result<SpillSliceResult>> ReadSpillSliceAsync(string spillId, int startLine, int endLine, CancellationToken ct = default);
     void PurgeAll();
 }

@@ -11,6 +11,7 @@ namespace Haspra.Core.Data;
 public sealed class DbFirstSchemaInitializer(
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     IHaspraPathProvider pathProvider,
+    IWorkspacePathGuard pathGuard,
     IOptions<HaspraOptions> options,
     ILogger<DbFirstSchemaInitializer> logger)
 {
@@ -28,7 +29,7 @@ public sealed class DbFirstSchemaInitializer(
                 .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Where(s => !string.IsNullOrWhiteSpace(s));
 
-            await using var conn = db.Database.GetDbConnection();
+            var conn = db.Database.GetDbConnection();
             foreach (var stmt in statements)
             {
                 await using var cmd = conn.CreateCommand();
@@ -63,6 +64,13 @@ public sealed class DbFirstSchemaInitializer(
         var now = DateTime.UtcNow.ToString("O");
         foreach (var seed in seeds)
         {
+            var guard = pathGuard.ValidateWorkspaceRootPath(seed.RootPath);
+            if (!guard.IsAllowed)
+            {
+                throw new InvalidOperationException(
+                    $"Workspace seed '{seed.Alias}' failed Gate 2 path validation ({guard.Error?.ErrorCode}): {guard.Error?.Message}");
+            }
+
             db.Workspaces.Add(new WorkspaceEntity
             {
                 Alias = seed.Alias,

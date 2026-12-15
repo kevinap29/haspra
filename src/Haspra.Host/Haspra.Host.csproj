@@ -15,6 +15,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="1.*" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Haspra.Core\Haspra.Core.csproj" />
     <ProjectReference Include="..\Haspra.Security\Haspra.Security.csproj" />
     <ProjectReference Include="..\Haspra.Execution\Haspra.Execution.csproj" />

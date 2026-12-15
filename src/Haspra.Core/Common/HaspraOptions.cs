@@ -81,93 +81,91 @@ public sealed partial class HaspraOptionsValidator : IValidateOptions<HaspraOpti
         var failures = new List<string>();
 
         if (options.McpPort is < 1 or > 65535)
-        {
             failures.Add("McpPort must be between 1 and 65535.");
-        }
 
         if (options.AdminPort is < 1 or > 65535)
-        {
             failures.Add("AdminPort must be between 1 and 65535.");
-        }
 
         if (options.McpPort == options.AdminPort)
-        {
             failures.Add("McpPort and AdminPort must be distinct.");
-        }
 
         if (string.IsNullOrWhiteSpace(options.PublicMcpUrl) ||
             !Uri.TryCreate(options.PublicMcpUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-        {
             failures.Add("PublicMcpUrl must be a valid absolute http/https URI.");
-        }
+
+        if (options.AllowedAdminHosts is null || options.AllowedAdminHosts.Count == 0 ||
+            options.AllowedAdminHosts.All(string.IsNullOrWhiteSpace))
+            failures.Add("AllowedAdminHosts must contain at least one loopback host:port entry.");
 
         if (options.ApprovalTimeoutSeconds is < 5 or > 600)
-        {
             failures.Add("ApprovalTimeoutSeconds must be between 5 and 600.");
-        }
 
         if (options.MaxPendingApprovals is < 1 or > 200)
-        {
             failures.Add("MaxPendingApprovals must be between 1 and 200.");
-        }
 
         if (options.MaxRequestBodyBytes is < 1024 or > 50 * 1024 * 1024)
-        {
             failures.Add("MaxRequestBodyBytes must be between 1 KiB and 50 MiB.");
-        }
 
         if (options.SpillCache.MaxInlineBytes is < 512 or > 65536)
-        {
             failures.Add("SpillCache.MaxInlineBytes must be between 512 and 65536.");
-        }
 
         if (options.SpillCache.MaxFileBytes is < 1024 or > 50 * 1024 * 1024)
-        {
             failures.Add("SpillCache.MaxFileBytes must be between 1 KiB and 50 MiB.");
-        }
 
         if (options.SpillCache.MaxFiles is < 1 or > 500)
-        {
             failures.Add("SpillCache.MaxFiles must be between 1 and 500.");
-        }
 
         if (options.OAuth.AccessTokenTtlHours is < 1 or > 720)
-        {
             failures.Add("OAuth.AccessTokenTtlHours must be between 1 and 720.");
-        }
 
         if (options.OAuth.RefreshTokenTtlDays is < 1 or > 365)
-        {
             failures.Add("OAuth.RefreshTokenTtlDays must be between 1 and 365.");
-        }
+
+        if (options.OAuth.AuthorizeTimeoutSeconds is < 10 or > 600)
+            failures.Add("OAuth.AuthorizeTimeoutSeconds must be between 10 and 600.");
+
+        if (options.OAuth.MaxPendingOAuthApprovals is < 1 or > 50)
+            failures.Add("OAuth.MaxPendingOAuthApprovals must be between 1 and 50.");
+
+        if (options.RunChecks.DefaultTimeoutSeconds is < 5 or > 600)
+            failures.Add("RunChecks.DefaultTimeoutSeconds must be between 5 and 600.");
+
+        if (options.RunChecks.MaxTimeoutSeconds < options.RunChecks.DefaultTimeoutSeconds ||
+            options.RunChecks.MaxTimeoutSeconds > 3600)
+            failures.Add("RunChecks.MaxTimeoutSeconds must be >= RunChecks.DefaultTimeoutSeconds and <= 3600.");
+
+        if (options.RunChecks.MaxConcurrentProcesses is < 1 or > 20)
+            failures.Add("RunChecks.MaxConcurrentProcesses must be between 1 and 20.");
+
+        if (options.RunChecks.MaxCapturedOutputBytes < 1024)
+            failures.Add("RunChecks.MaxCapturedOutputBytes must be >= 1024.");
+
+        if (options.RunChecks.SseTailLines is < 1 or > 1000)
+            failures.Add("RunChecks.SseTailLines must be between 1 and 1000.");
+
+        if (options.LoopBreaker.MaxMutationsPerMinute is < 1 or > 1000)
+            failures.Add("LoopBreaker.MaxMutationsPerMinute must be between 1 and 1000.");
+
+        if (options.LoopBreaker.MaxConsecutiveFailures is < 1 or > 100)
+            failures.Add("LoopBreaker.MaxConsecutiveFailures must be between 1 and 100.");
 
         var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var ws in options.Workspaces)
         {
             if (string.IsNullOrWhiteSpace(ws.Alias) || !AliasRegex().IsMatch(ws.Alias))
-            {
                 failures.Add($"Workspace alias '{ws.Alias}' must match ^[a-z0-9][a-z0-9-]{{1,31}}$.");
-            }
             else if (!aliases.Add(ws.Alias))
-            {
                 failures.Add($"Duplicate workspace alias '{ws.Alias}'.");
-            }
 
             if (string.IsNullOrWhiteSpace(ws.RootPath))
-            {
                 failures.Add($"Workspace '{ws.Alias}' must define RootPath.");
-            }
 
             if (ws.Policy is not ("AskApprove" or "ReadOnly"))
-            {
                 failures.Add($"Workspace '{ws.Alias}' has invalid Policy '{ws.Policy}'.");
-            }
 
             if (ws.AutoApproveOverride is not ("FollowGlobal" or "AlwaysAsk" or "Safe"))
-            {
                 failures.Add($"Workspace '{ws.Alias}' has invalid AutoApproveOverride '{ws.AutoApproveOverride}'.");
-            }
         }
 
         return failures.Count > 0

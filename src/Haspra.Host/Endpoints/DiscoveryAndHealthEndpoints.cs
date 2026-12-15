@@ -1,4 +1,6 @@
 using Haspra.Core.Common;
+using Haspra.Core.Features.Security;
+using Haspra.Core.Mediator;
 using Haspra.Host.Services;
 using Microsoft.Extensions.Options;
 
@@ -43,13 +45,15 @@ public static class DiscoveryAndHealthEndpoints
             });
         }).AllowAnonymous();
 
-        app.MapGet("/admin/api/health", (AdminNonceProvider nonce) =>
+        app.MapGet("/admin/api/health", (AdminNonceProvider _) =>
             Results.Ok(new { status = "ok", phase = 1, csrfHeader = "X-Haspra-Csrf" })).AllowAnonymous();
 
-        app.MapPost("/admin/api/controls/pause", (PauseToggleRequest body, ISystemControlState control) =>
+        app.MapPost("/admin/api/controls/pause", async (PauseToggleRequest body, IMediator mediator, CancellationToken ct) =>
         {
-            control.SetPaused(body.Paused);
-            return Results.Ok(new { isPaused = control.IsPaused });
+            var result = await mediator.SendAsync(new SetPausedCommand(body.Paused), ct).ConfigureAwait(false);
+            return result.IsSuccess
+                ? Results.Ok(new { isPaused = result.Value!.IsPaused })
+                : Results.BadRequest(new { errorCode = result.Error!.ErrorCode, message = result.Error.Message });
         }).AllowAnonymous();
 
         return app;

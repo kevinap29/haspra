@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace Haspra.Core.Mediator.Behaviors;
 
 public sealed class LoggingBehavior<TRequest, TResponse>(
+    IHaspraRequestContext requestContext,
     ILogger<LoggingBehavior<TRequest, TResponse>> logger)
     : IPipelineBehavior<TRequest, TResponse>
     where TRequest : IRequest<TResponse>
@@ -14,7 +15,7 @@ public sealed class LoggingBehavior<TRequest, TResponse>(
         RequestHandlerDelegate<TResponse> next,
         CancellationToken ct = default)
     {
-        var requestId = Guid.NewGuid().ToString("N")[..12];
+        var requestId = requestContext.RequestId;
         var sliceName = typeof(TRequest).Name;
         var sw = Stopwatch.StartNew();
 

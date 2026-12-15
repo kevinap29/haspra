@@ -129,13 +129,40 @@ public sealed partial class OutlineExtractor : IOutlineExtractor
                 var m = JsonKeyRegex().Match(line);
                 if (m.Success)
                 {
-                    var end = line.Contains('{') || line.Contains('[') ? FindBraceBlockEnd(lines, i) : i;
+                    var end = line.Contains('{') || line.Contains('[') ? FindJsonBlockEnd(lines, i) : i;
                     results.Add(new OutlineSymbolDto(m.Groups[1].Value, "property", i + 1, end + 1));
                 }
             }
             foreach (var ch in line) { if (ch is '{' or '[') depth++; else if (ch is '}' or ']') depth = Math.Max(0, depth - 1); }
         }
         return results;
+    }
+
+    private static int FindJsonBlockEnd(string[] lines, int startIdx)
+    {
+        var depth = 0;
+        var seenOpen = false;
+        var inString = false;
+        var escaped = false;
+
+        for (var i = startIdx; i < lines.Length; i++)
+        {
+            foreach (var ch in lines[i])
+            {
+                if (escaped) { escaped = false; continue; }
+                if (ch == '\\' && inString) { escaped = true; continue; }
+                if (ch == '"') { inString = !inString; continue; }
+                if (inString) continue;
+
+                if (ch is '{' or '[') { depth++; seenOpen = true; }
+                else if (ch is '}' or ']')
+                {
+                    depth--;
+                    if (seenOpen && depth <= 0) return i;
+                }
+            }
+        }
+        return startIdx;
     }
 
     private static List<OutlineSymbolDto> ExtractYaml(string[] lines)

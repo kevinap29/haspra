@@ -5,6 +5,7 @@ using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Core.Mediator;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Haspra.Core.Features.McpTools;
 
@@ -81,11 +82,14 @@ public sealed class ReadSlicesHandler(
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     IWorkspacePathGuard pathGuard,
     ISpillCacheStore spillCacheStore,
-    IOutputRedactor outputRedactor)
+    IOutputRedactor outputRedactor,
+    IOptions<HaspraOptions> options)
     : IRequestHandler<ReadSlicesQuery, Result<ReadSlicesOutput>>
 {
     public async Task<Result<ReadSlicesOutput>> HandleAsync(ReadSlicesQuery request, CancellationToken ct = default)
     {
+        var maxInlineBytes = options.Value.SpillCache.MaxInlineBytes;
+
         if (!string.IsNullOrWhiteSpace(request.SpillId))
         {
             var start = request.StartLine ?? 1;
@@ -98,21 +102,27 @@ public sealed class ReadSlicesHandler(
 
             var slice = spillRes.Value!;
             var redacted = outputRedactor.Redact(slice.Content);
-            var budget = await spillCacheStore.ApplyBudgetAsync(redacted, ct).ConfigureAwait(false);
+            var totalBytes = Encoding.UTF8.GetByteCount(redacted);
+            var isTruncated = totalBytes > maxInlineBytes;
+            // Prevent spill-of-a-spill: truncate inline without creating a new spill file!
+            var inlineContent = isTruncated ? spillCacheStore.TruncateInline(redacted) : redacted;
+
             var chunk = new ReadSliceChunkDto(
                 Source: $"spill:{slice.SpillId}",
                 StartLine: slice.StartLine,
                 EndLine: slice.EndLine,
                 TotalLines: slice.TotalLines,
-                Content: budget.InlineText);
+                Content: inlineContent);
 
             return Result<ReadSlicesOutput>.Success(new ReadSlicesOutput(
                 Chunks: [chunk],
-                Truncated: budget.Truncated,
-                SpillId: budget.Truncated ? budget.SpillId : null,
-                TotalLines: budget.Truncated ? budget.TotalLines : null,
-                TotalBytes: budget.Truncated ? budget.TotalBytes : null,
-                Hint: budget.Truncated ? "Use read_slices with spillId + startLine/endLine" : null));
+                Truncated: isTruncated,
+                SpillId: isTruncated ? slice.SpillId : null,
+                TotalLines: isTruncated ? slice.TotalLines : null,
+                TotalBytes: isTruncated ? totalBytes : null,
+                Hint: isTruncated
+                    ? "Requested range exceeded 8.8 KB UTF-8 budget; request a smaller startLine..endLine range with the same spillId"
+                    : null));
         }
 
         await using var db = await dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
@@ -139,22 +149,16 @@ public sealed class ReadSlicesHandler(
                 return Result<ReadSlicesOutput>.Failure(HaspraErrorCodes.FileNotFound, 5, $"File not found: '{sliceReq.Path}'.");
             }
 
-            if (await IsBinaryFileAsync(fullPath, ct).ConfigureAwait(false))
+            if (await BinaryFileDetector.IsBinaryOrInvalidUtf8Async(fullPath, ct).ConfigureAwait(false))
             {
                 return Result<ReadSlicesOutput>.Failure(
                     HaspraErrorCodes.BinaryFileUnsupported,
                     gate: 2,
-                    message: $"Binary file is unsupported: '{sliceReq.Path}'.");
+                    message: $"Binary or non-UTF-8 file is unsupported: '{sliceReq.Path}'.");
             }
 
-            var allLines = await File.ReadAllLinesAsync(fullPath, ct).ConfigureAwait(false);
-            var totalLines = allLines.Length;
-            var clampedStart = Math.Clamp(sliceReq.StartLine, 1, Math.Max(1, totalLines));
-            var clampedEnd = Math.Clamp(sliceReq.EndLine, clampedStart, Math.Max(1, totalLines));
-
-            var selected = totalLines == 0
-                ? string.Empty
-                : string.Join("\n", allLines.Skip(clampedStart - 1).Take(clampedEnd - clampedStart + 1));
+            var (selected, clampedStart, clampedEnd, totalLines) =
+                await ReadLineRangeStreamingAsync(fullPath, sliceReq.StartLine, sliceReq.EndLine, ct).ConfigureAwait(false);
 
             var redacted = outputRedactor.Redact(selected);
             chunks.Add(new ReadSliceChunkDto(
@@ -191,18 +195,34 @@ public sealed class ReadSlicesHandler(
             Hint: "Use read_slices with spillId + startLine/endLine"));
     }
 
-    private static async Task<bool> IsBinaryFileAsync(string path, CancellationToken ct)
+    private static async Task<(string Content, int ClampedStart, int ClampedEnd, int TotalLines)> ReadLineRangeStreamingAsync(
+        string fullPath,
+        int startLine,
+        int endLine,
+        CancellationToken ct)
     {
-        var buffer = new byte[8192];
-        await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, useAsync: true);
-        var read = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
-        for (var i = 0; i < read; i++)
+        var selectedLines = new List<string>();
+        var totalLines = 0;
+
+        await using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 8192, useAsync: true);
+        using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+
+        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
         {
-            if (buffer[i] == 0x00)
+            totalLines++;
+            if (totalLines >= startLine && totalLines <= endLine)
             {
-                return true;
+                selectedLines.Add(line);
             }
         }
-        return false;
+
+        if (totalLines == 0)
+        {
+            return (string.Empty, 1, 1, 0);
+        }
+
+        var clampedStart = Math.Clamp(startLine, 1, totalLines);
+        var clampedEnd = Math.Clamp(endLine, clampedStart, totalLines);
+        return (string.Join("\n", selectedLines), clampedStart, clampedEnd, totalLines);
     }
 }

@@ -1,9 +1,11 @@
+using System.Text;
 using System.Text.Json;
 using FluentValidation;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Core.Mediator;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Haspra.Core.Features.McpTools;
 
@@ -43,10 +45,12 @@ public sealed class QuickOutlineHandler(
     IWorkspacePathGuard pathGuard,
     IOutlineExtractor outlineExtractor,
     ISpillCacheStore spillCacheStore,
-    IOutputRedactor outputRedactor)
+    IOutputRedactor outputRedactor,
+    IOptions<HaspraOptions> options)
     : IRequestHandler<QuickOutlineQuery, Result<QuickOutlineOutput>>
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions CompactJsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public async Task<Result<QuickOutlineOutput>> HandleAsync(QuickOutlineQuery request, CancellationToken ct = default)
     {
@@ -74,6 +78,14 @@ public sealed class QuickOutlineHandler(
                     message: $"File not found: '{relPath}'.");
             }
 
+            if (await BinaryFileDetector.IsBinaryOrInvalidUtf8Async(guard.ResolvedFullPath!, ct).ConfigureAwait(false))
+            {
+                return Result<QuickOutlineOutput>.Failure(
+                    HaspraErrorCodes.BinaryFileUnsupported,
+                    gate: 2,
+                    message: $"Binary or non-UTF-8 file is unsupported: '{relPath}'.");
+            }
+
             var outlineRes = await outlineExtractor
                 .ExtractOutlineAsync(ws.RootPath, guard.NormalizedRelativePath!, guard.ResolvedFullPath!, ct)
                 .ConfigureAwait(false);
@@ -83,29 +95,49 @@ public sealed class QuickOutlineHandler(
                 return Result<QuickOutlineOutput>.Failure(outlineRes.Error!);
             }
 
-            files.Add(outlineRes.Value!);
+            var rawFile = outlineRes.Value!;
+            var redactedSymbols = rawFile.Symbols
+                .Select(s => new OutlineSymbolDto(outputRedactor.Redact(s.Name), s.Kind, s.StartLine, s.EndLine))
+                .ToList();
+            files.Add(new OutlineFileDto(outputRedactor.Redact(rawFile.Path), rawFile.Language, redactedSymbols));
         }
 
-        var serialized = outputRedactor.Redact(JsonSerializer.Serialize(files, JsonOptions));
-        var budget = await spillCacheStore.ApplyBudgetAsync(serialized, ct).ConfigureAwait(false);
-
-        if (!budget.Truncated)
+        var maxInlineBytes = options.Value.SpillCache.MaxInlineBytes;
+        var compactBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(files, CompactJsonOptions));
+        if (compactBytes <= maxInlineBytes)
         {
             return Result<QuickOutlineOutput>.Success(new QuickOutlineOutput(files, false));
         }
 
+        var indentedForSpill = outputRedactor.Redact(JsonSerializer.Serialize(files, IndentedJsonOptions));
+        var budget = await spillCacheStore.ApplyBudgetAsync(indentedForSpill, ct).ConfigureAwait(false);
+
+        var envelopeBudget = Math.Max(512, maxInlineBytes - 320);
         var trimmed = new List<OutlineFileDto>();
-        var approxUsed = 0;
-        var maxChars = Math.Max(512, budget.InlineText.Length - 256);
         foreach (var file in files)
         {
-            var chunkLen = JsonSerializer.Serialize(file, JsonOptions).Length;
-            if (approxUsed + chunkLen > maxChars && trimmed.Count > 0)
+            trimmed.Add(file);
+            if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(trimmed, CompactJsonOptions)) > envelopeBudget)
             {
+                trimmed.RemoveAt(trimmed.Count - 1);
+                // If even the first file exceeds budget, trim its symbol list to fit within UTF-8 byte budget
+                if (trimmed.Count == 0)
+                {
+                    var partialSymbols = new List<OutlineSymbolDto>();
+                    foreach (var sym in file.Symbols)
+                    {
+                        partialSymbols.Add(sym);
+                        var probe = new[] { new OutlineFileDto(file.Path, file.Language, partialSymbols) };
+                        if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(probe, CompactJsonOptions)) > envelopeBudget)
+                        {
+                            partialSymbols.RemoveAt(partialSymbols.Count - 1);
+                            break;
+                        }
+                    }
+                    trimmed.Add(new OutlineFileDto(file.Path, file.Language, partialSymbols));
+                }
                 break;
             }
-            trimmed.Add(file);
-            approxUsed += chunkLen;
         }
 
         return Result<QuickOutlineOutput>.Success(new QuickOutlineOutput(

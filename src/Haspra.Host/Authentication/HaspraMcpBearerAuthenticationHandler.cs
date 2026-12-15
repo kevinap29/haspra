@@ -27,6 +27,7 @@ public sealed class HaspraMcpBearerAuthenticationHandler(
     IDbContextFactory<HaspraDbContext> dbContextFactory)
     : AuthenticationHandler<HaspraMcpBearerAuthenticationOptions>(schemeOptions, loggerFactory, encoder)
 {
+    public const string DirectPeerIsLoopbackItemKey = "Haspra.DirectPeerIsLoopback";
     private const string RateLimitedItemKey = "Haspra.AuthRateLimited";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -135,9 +136,11 @@ public sealed class HaspraMcpBearerAuthenticationHandler(
     public static string ResolveRealClientIp(HttpContext context)
     {
         var remoteIp = context.Connection.RemoteIpAddress;
-        var isFromLoopback = remoteIp is null || IPAddress.IsLoopback(remoteIp);
+        var isDirectPeerLoopback = context.Items.TryGetValue(DirectPeerIsLoopbackItemKey, out var flag) && flag is bool b
+            ? b
+            : (remoteIp is null || IPAddress.IsLoopback(remoteIp));
 
-        if (isFromLoopback && context.Request.Headers.TryGetValue("CF-Connecting-IP", out var cfIp))
+        if (isDirectPeerLoopback && context.Request.Headers.TryGetValue("CF-Connecting-IP", out var cfIp))
         {
             var val = cfIp.ToString().Trim();
             if (!string.IsNullOrWhiteSpace(val)) return val;

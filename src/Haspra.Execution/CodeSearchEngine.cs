@@ -6,12 +6,19 @@ using Microsoft.Extensions.Logging;
 
 namespace Haspra.Execution;
 
-public sealed class CodeSearchEngine(
+public sealed partial class CodeSearchEngine(
     IWorkspacePathGuard pathGuard,
     IGitIgnoreMatcher gitIgnoreMatcher,
     ILogger<CodeSearchEngine> logger) : ICodeSearchEngine
 {
     private static readonly Lazy<string?> RipgrepPath = new(FindRipgrepBinary);
+    private static readonly TimeSpan RipgrepTimeout = TimeSpan.FromSeconds(30);
+
+    [GeneratedRegex(@"^(?<path>.+?)(?::\d+:|-\d+-)", RegexOptions.Compiled)]
+    private static partial Regex RgContentLineRegex();
+
+    [GeneratedRegex(@"^(?<path>.+?):\d+$", RegexOptions.Compiled)]
+    private static partial Regex RgCountLineRegex();
 
     public async Task<Result<IReadOnlyList<CodeSearchQueryResult>>> SearchAsync(
         string workspaceRootPath,
@@ -70,48 +77,123 @@ public sealed class CodeSearchEngine(
         return matches;
     }
 
-    private async Task<List<string>?> TryRipgrepSearchAsync(string rgExe, string workspaceRoot, string searchRoot, CodeSearchQuery query, CancellationToken ct)
+    private async Task<List<string>?> TryRipgrepSearchAsync(
+        string rgExe,
+        string workspaceRoot,
+        string searchRoot,
+        CodeSearchQuery query,
+        CancellationToken ct)
     {
         try
         {
             var psi = new ProcessStartInfo
             {
-                FileName = rgExe, WorkingDirectory = workspaceRoot, UseShellExecute = false,
-                RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true
+                FileName = rgExe,
+                WorkingDirectory = workspaceRoot,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+                CreateNoWindow = true
             };
+
+            ProcessEnvironmentSanitizer.Sanitize(psi);
 
             psi.ArgumentList.Add("--no-follow");
             psi.ArgumentList.Add("--line-number");
             psi.ArgumentList.Add("--no-heading");
             psi.ArgumentList.Add("--color=never");
-            foreach (var g in new[] { "!.git/**", "!.env*", "!*.key", "!*.pem", "!secrets.dat" })
+
+            // Case-insensitive exclusion of the ENTIRE Gate 2 Hard Secret Denylist
+            foreach (var pattern in pathGuard.HardSecretDenylistPatterns)
             {
-                psi.ArgumentList.Add("-g");
-                psi.ArgumentList.Add(g);
+                psi.ArgumentList.Add("--iglob");
+                psi.ArgumentList.Add($"!{pattern}");
+                psi.ArgumentList.Add("--iglob");
+                psi.ArgumentList.Add($"!**/{pattern}");
+                if (pattern.Equals(".git", StringComparison.OrdinalIgnoreCase))
+                {
+                    psi.ArgumentList.Add("--iglob");
+                    psi.ArgumentList.Add("!.git/**");
+                    psi.ArgumentList.Add("--iglob");
+                    psi.ArgumentList.Add("!**/.git/**");
+                }
             }
 
             if (query.Type == "text") psi.ArgumentList.Add("--fixed-strings");
             if (!query.CaseSensitive) psi.ArgumentList.Add("--ignore-case");
-            if (query.ContextLines > 0 && query.OutputMode == "content") { psi.ArgumentList.Add("-C"); psi.ArgumentList.Add(query.ContextLines.ToString()); }
+            if (query.ContextLines > 0 && query.OutputMode == "content")
+            {
+                psi.ArgumentList.Add("-C");
+                psi.ArgumentList.Add(query.ContextLines.ToString());
+            }
+
             if (query.OutputMode == "files_with_matches") psi.ArgumentList.Add("--files-with-matches");
             else if (query.OutputMode == "count") psi.ArgumentList.Add("--count");
 
+            // Pass relative target path (e.g. ".") so rg outputs workspace-relative paths without Windows drive colons
+            var relSearchTarget = Path.GetRelativePath(workspaceRoot, searchRoot).Replace('\\', '/');
+            if (string.IsNullOrWhiteSpace(relSearchTarget)) relSearchTarget = ".";
+
             psi.ArgumentList.Add("--");
             psi.ArgumentList.Add(query.Pattern);
-            psi.ArgumentList.Add(searchRoot);
+            psi.ArgumentList.Add(relSearchTarget);
 
             using var proc = Process.Start(psi);
             if (proc is null) return null;
+            proc.StandardInput.Close();
 
-            var output = await proc.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
-            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(RipgrepTimeout);
+
+            string output;
+            try
+            {
+                var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+                var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                output = await stdoutTask.ConfigureAwait(false);
+                _ = await stderrTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                return null;
+            }
+
             if (proc.ExitCode > 1) return null;
 
-            return output.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .Select(l => l.TrimEnd('\r'))
-                .Where(l => !IsSecretLineMatch(workspaceRoot, l))
-                .Take(query.MaxResults)
-                .ToList();
+            var filtered = new List<string>();
+            foreach (var rawLine in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var line = rawLine.TrimEnd('\r');
+                if (line == "--")
+                {
+                    if (filtered.Count > 0 && filtered[^1] != "--")
+                    {
+                        filtered.Add(line);
+                    }
+                    continue;
+                }
+
+                if (IsSecretLineMatch(workspaceRoot, line, query.OutputMode))
+                {
+                    continue;
+                }
+
+                filtered.Add(NormalizeRgRelativeLine(line));
+                if (filtered.Count >= query.MaxResults)
+                {
+                    break;
+                }
+            }
+
+            if (filtered.Count > 0 && filtered[^1] == "--")
+            {
+                filtered.RemoveAt(filtered.Count - 1);
+            }
+
+            return filtered;
         }
         catch (Exception ex)
         {
@@ -120,17 +202,63 @@ public sealed class CodeSearchEngine(
         }
     }
 
-    private bool IsSecretLineMatch(string workspaceRoot, string rgLine)
+    internal bool IsSecretLineMatch(string workspaceRoot, string rgLine, string outputMode)
     {
-        var colonIdx = rgLine.IndexOf(':');
-        var candidatePath = colonIdx > 0 ? rgLine[..colonIdx] : rgLine;
-        var rel = candidatePath.StartsWith(workspaceRoot, StringComparison.OrdinalIgnoreCase)
-            ? Path.GetRelativePath(workspaceRoot, candidatePath).Replace('\\', '/')
-            : candidatePath.Replace('\\', '/');
-        return pathGuard.IsSecretPath(rel);
+        if (string.IsNullOrWhiteSpace(rgLine) || rgLine == "--")
+        {
+            return false;
+        }
+
+        string candidatePath;
+        if (outputMode == "files_with_matches")
+        {
+            candidatePath = rgLine.Trim();
+        }
+        else if (outputMode == "count")
+        {
+            var m = RgCountLineRegex().Match(rgLine);
+            candidatePath = m.Success ? m.Groups["path"].Value : rgLine;
+        }
+        else
+        {
+            var m = RgContentLineRegex().Match(rgLine);
+            candidatePath = m.Success ? m.Groups["path"].Value : rgLine;
+        }
+
+        var normalized = NormalizeCandidatePath(workspaceRoot, candidatePath);
+        return pathGuard.IsSecretPath(normalized);
     }
 
-    private List<string> ExecuteManagedFallbackSearch(string workspaceRoot, string searchRoot, CodeSearchQuery query, CancellationToken ct)
+    private static string NormalizeCandidatePath(string workspaceRoot, string candidatePath)
+    {
+        var trimmed = candidatePath.Trim();
+        if (trimmed.StartsWith(workspaceRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = Path.GetRelativePath(workspaceRoot, trimmed);
+        }
+
+        trimmed = trimmed.Replace('\\', '/');
+        while (trimmed.StartsWith("./", StringComparison.Ordinal))
+        {
+            trimmed = trimmed[2..];
+        }
+        return trimmed;
+    }
+
+    private static string NormalizeRgRelativeLine(string line)
+    {
+        if (line.StartsWith("./", StringComparison.Ordinal) || line.StartsWith(@".\", StringComparison.Ordinal))
+        {
+            return line[2..].Replace('\\', '/');
+        }
+        return line;
+    }
+
+    internal List<string> ExecuteManagedFallbackSearch(
+        string workspaceRoot,
+        string searchRoot,
+        CodeSearchQuery query,
+        CancellationToken ct)
     {
         Regex? regex = query.Type == "regex"
             ? new Regex(query.Pattern, query.CaseSensitive ? RegexOptions.Compiled : RegexOptions.Compiled | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2))
@@ -139,31 +267,74 @@ public sealed class CodeSearchEngine(
         var comparison = query.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         var files = EnumerateSafeFiles(workspaceRoot, searchRoot).ToList();
         var bag = new ConcurrentBag<string>();
+        var contextLines = Math.Clamp(query.ContextLines, 0, 10);
 
-        Parallel.ForEach(files, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) }, (file, loopState) =>
-        {
-            if (bag.Count >= query.MaxResults) { loopState.Stop(); return; }
-            if (IsBinaryFile(file)) return;
-
-            string[] lines;
-            try { lines = File.ReadAllLines(file); } catch { return; }
-
-            var rel = Path.GetRelativePath(workspaceRoot, file).Replace('\\', '/');
-            var fileMatchCount = 0;
-            for (var lineIdx = 0; lineIdx < lines.Length; lineIdx++)
+        Parallel.ForEach(
+            files,
+            new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) },
+            (file, loopState) =>
             {
-                var line = lines[lineIdx];
-                if (!(regex is not null ? regex.IsMatch(line) : line.Contains(query.Pattern, comparison))) continue;
-                fileMatchCount++;
-                if (query.OutputMode == "files_with_matches") { bag.Add(rel); return; }
-                if (query.OutputMode == "content")
+                if (bag.Count >= query.MaxResults) { loopState.Stop(); return; }
+                if (IsBinaryFile(file)) return;
+
+                string[] lines;
+                try { lines = File.ReadAllLines(file); } catch { return; }
+
+                var rel = Path.GetRelativePath(workspaceRoot, file).Replace('\\', '/');
+                var matchIndices = new List<int>();
+
+                for (var lineIdx = 0; lineIdx < lines.Length; lineIdx++)
                 {
-                    bag.Add($"{rel}:{lineIdx + 1}:{line}");
-                    if (bag.Count >= query.MaxResults) { loopState.Stop(); return; }
+                    var line = lines[lineIdx];
+                    if (regex is not null ? regex.IsMatch(line) : line.Contains(query.Pattern, comparison))
+                    {
+                        matchIndices.Add(lineIdx);
+                        if (query.OutputMode == "files_with_matches")
+                        {
+                            bag.Add(rel);
+                            return;
+                        }
+                    }
                 }
-            }
-            if (query.OutputMode == "count" && fileMatchCount > 0) bag.Add($"{rel}:{fileMatchCount}");
-        });
+
+                if (matchIndices.Count == 0) return;
+
+                if (query.OutputMode == "count")
+                {
+                    bag.Add($"{rel}:{matchIndices.Count}");
+                    return;
+                }
+
+                if (contextLines == 0)
+                {
+                    foreach (var idx in matchIndices)
+                    {
+                        bag.Add($"{rel}:{idx + 1}:{lines[idx]}");
+                        if (bag.Count >= query.MaxResults) { loopState.Stop(); return; }
+                    }
+                }
+                else
+                {
+                    var matchSet = new HashSet<int>(matchIndices);
+                    var emitted = new SortedSet<int>();
+                    foreach (var idx in matchIndices)
+                    {
+                        var start = Math.Max(0, idx - contextLines);
+                        var end = Math.Min(lines.Length - 1, idx + contextLines);
+                        for (var k = start; k <= end; k++)
+                        {
+                            emitted.Add(k);
+                        }
+                    }
+
+                    foreach (var k in emitted)
+                    {
+                        var sep = matchSet.Contains(k) ? ':' : '-';
+                        bag.Add($"{rel}{sep}{k + 1}{sep}{lines[k]}");
+                        if (bag.Count >= query.MaxResults) { loopState.Stop(); return; }
+                    }
+                }
+            });
 
         return bag.OrderBy(s => s, StringComparer.Ordinal).Take(query.MaxResults).ToList();
     }

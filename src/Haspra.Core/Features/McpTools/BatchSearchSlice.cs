@@ -1,9 +1,11 @@
+using System.Text;
 using System.Text.Json;
 using FluentValidation;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Core.Mediator;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Haspra.Core.Features.McpTools;
 
@@ -72,10 +74,12 @@ public sealed class BatchSearchHandler(
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     ICodeSearchEngine searchEngine,
     ISpillCacheStore spillCacheStore,
-    IOutputRedactor outputRedactor)
+    IOutputRedactor outputRedactor,
+    IOptions<HaspraOptions> options)
     : IRequestHandler<BatchSearchQuery, Result<BatchSearchOutput>>
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions CompactJsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions IndentedJsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public async Task<Result<BatchSearchOutput>> HandleAsync(BatchSearchQuery request, CancellationToken ct = default)
     {
@@ -106,29 +110,35 @@ public sealed class BatchSearchHandler(
             r.Matches.Select(outputRedactor.Redact).ToList(),
             r.MatchCount)).ToList();
 
-        var serialized = JsonSerializer.Serialize(redactedResults, JsonOptions);
-        var budget = await spillCacheStore.ApplyBudgetAsync(serialized, ct).ConfigureAwait(false);
-
-        if (!budget.Truncated)
+        var compactBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(redactedResults, CompactJsonOptions));
+        var maxInlineBytes = options.Value.SpillCache.MaxInlineBytes;
+        if (compactBytes <= maxInlineBytes)
         {
             return Result<BatchSearchOutput>.Success(new BatchSearchOutput(redactedResults, false));
         }
 
-        var trimmedResults = new List<BatchSearchResultItemDto>();
-        var remainingBudget = Math.Max(512, budget.InlineText.Length - 256);
-        var used = 0;
+        // Write multi-line indented JSON to spill file so read_slices(spillId, startLine, endLine) can paginate cleanly
+        var indentedForSpill = JsonSerializer.Serialize(redactedResults, IndentedJsonOptions);
+        var budget = await spillCacheStore.ApplyBudgetAsync(indentedForSpill, ct).ConfigureAwait(false);
+
+        var envelopeBudget = Math.Max(512, maxInlineBytes - 320);
+        var trimmedResults = new List<BatchSearchResultItemDto>(redactedResults.Count);
 
         foreach (var item in redactedResults)
         {
             var fittedMatches = new List<string>();
             foreach (var match in item.Matches)
             {
-                if (used + match.Length + 4 > remainingBudget)
+                fittedMatches.Add(match);
+                var candidate = new List<BatchSearchResultItemDto>(trimmedResults)
                 {
+                    new(item.QueryIndex, fittedMatches, item.MatchCount)
+                };
+                if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(candidate, CompactJsonOptions)) > envelopeBudget)
+                {
+                    fittedMatches.RemoveAt(fittedMatches.Count - 1);
                     break;
                 }
-                fittedMatches.Add(match);
-                used += match.Length + 4;
             }
             trimmedResults.Add(new BatchSearchResultItemDto(item.QueryIndex, fittedMatches, item.MatchCount));
         }

@@ -2,11 +2,11 @@
   "profiles": {
     "Haspra.Host": {
       "commandName": "Project",
-      "launchBrowser": true,
+      "launchBrowser": false,
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       },
-      "applicationUrl": "https://localhost:59662;http://localhost:59663"
+      "applicationUrl": "http://127.0.0.1:5100;http://127.0.0.1:5101"
     }
   }
 }
