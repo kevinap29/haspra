@@ -60,6 +60,7 @@ builder.Services.AddSingleton<AuthFailureRateLimiter>();
 builder.Services.AddSingleton<IHaspraEventBroadcaster, NoOpEventBroadcaster>();
 builder.Services.AddScoped<HaspraMcpTools>();
 builder.Services.AddHostedService<SpillPurgeHostedService>();
+builder.Services.AddHostedService<SecretsFileWatcherHostedService>();
 
 builder.Services
     .AddMcpServer(options =>
@@ -174,6 +175,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapHaspraDiscoveryAndHealth();
+app.MapHaspraOAuthEndpoints();
 app.MapMcp("/mcp").RequireAuthorization(HaspraMcpBearerAuthenticationOptions.SchemeName);
 
 try

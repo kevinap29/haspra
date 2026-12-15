@@ -130,6 +130,49 @@ public static class CliCommandHandler
             return 0;
         }
 
+        if (cmd == "token")
+        {
+            if (args.Length < 2 || !string.Equals(args[1].Trim(), "rotate", StringComparison.OrdinalIgnoreCase))
+            {
+                errWriter.WriteLine("Usage: haspra token rotate --mode grace_10m|revoke_now");
+                return 1;
+            }
+
+            string? mode = null;
+            for (var i = 2; i < args.Length; i++)
+            {
+                var arg = args[i].Trim();
+                if (string.Equals(arg, "--mode", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    mode = args[++i].Trim().ToLowerInvariant();
+                }
+                else if (arg.StartsWith("--mode=", StringComparison.OrdinalIgnoreCase))
+                {
+                    mode = arg["--mode=".Length..].Trim().ToLowerInvariant();
+                }
+            }
+
+            if (mode is not ("grace_10m" or "revoke_now"))
+            {
+                errWriter.WriteLine("Invalid or missing --mode. Usage: haspra token rotate --mode grace_10m|revoke_now");
+                return 1;
+            }
+
+            var rotated = await authService.RotateStaticTokenAsync(mode, ct).ConfigureAwait(false);
+            outWriter.WriteLine("============================================================");
+            outWriter.WriteLine("HASPRA STATIC TOKEN ROTATED (SHOWN ONCE - SAVE SECURELY!)");
+            outWriter.WriteLine("============================================================");
+            outWriter.WriteLine($"Mode              : {mode}");
+            outWriter.WriteLine($"Static Bearer PAT : {rotated.PlaintextToken}");
+            outWriter.WriteLine($"Fingerprint       : {rotated.TokenStatus.ActiveFingerprint}");
+            if (rotated.TokenStatus.PreviousExpiresUtc.HasValue)
+            {
+                outWriter.WriteLine($"Previous Expires  : {rotated.TokenStatus.PreviousExpiresUtc.Value:O}");
+            }
+            outWriter.WriteLine("============================================================");
+            return 0;
+        }
+
         return null;
     }
 

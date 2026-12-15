@@ -23,6 +23,8 @@ public static class SecurityServiceCollectionExtensions
         services.AddSingleton<IGitIgnoreMatcher, NestedGitIgnoreMatcher>();
         services.AddSingleton<IOutputRedactor, OutputRedactor>();
         services.AddSingleton<ISdlcGuardrailBridge, SdlcGuardrailBridge>();
+        services.AddSingleton<OAuth21Service>();
+        services.AddSingleton<IOAuth21Service>(sp => sp.GetRequiredService<OAuth21Service>());
 
         return services;
     }

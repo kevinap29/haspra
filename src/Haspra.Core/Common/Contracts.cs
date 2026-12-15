@@ -109,12 +109,56 @@ public sealed record TokenStatusDto(
     DateTime? PreviousExpiresUtc,
     OAuthTokenStatusDto OAuth);
 
+public sealed record StaticTokenRotationResult(
+    string PlaintextToken,
+    string McpEndpointUrl,
+    TokenStatusDto TokenStatus);
+
+public sealed record OAuthClientSecretRotationResult(
+    string ClientId,
+    string PlaintextClientSecret,
+    string McpEndpointUrl,
+    TokenStatusDto TokenStatus);
+
+public sealed record OAuthSessionsRevocationResult(
+    int RevokedCount,
+    TokenStatusDto TokenStatus);
+
+public sealed record OAuthClientValidationResult(
+    bool IsValid,
+    string? ErrorReason = null);
+
+public sealed record OAuthSessionIssuanceResult(
+    string SessionId,
+    string AccessToken,
+    string RefreshToken,
+    int ExpiresInSeconds,
+    TokenStatusDto TokenStatus);
+
+public sealed record OAuthRefreshResult(
+    bool Succeeded,
+    bool ReplayDetected,
+    string? ErrorCode,
+    string? ErrorDescription,
+    OAuthSessionIssuanceResult? Issuance = null,
+    TokenStatusDto? TokenStatus = null);
+
 public interface IBearerTokenAuthService
 {
     Task<SecretBootstrapResult> EnsureInitializedAsync(CancellationToken ct = default);
     Task<TokenAuthResult> ValidateBearerTokenAsync(string rawToken, CancellationToken ct = default);
     Task<TokenStatusDto> GetStatusAsync(CancellationToken ct = default);
     Task ReloadIfChangedAsync(CancellationToken ct = default);
+    Task<bool> ReloadIfChangedAndCheckUpdatedAsync(CancellationToken ct = default);
+    Task<StaticTokenRotationResult> RotateStaticTokenAsync(string mode, CancellationToken ct = default);
+    Task<TokenStatusDto> RevokePreviousStaticTokenAsync(CancellationToken ct = default);
+    Task<OAuthClientSecretRotationResult> RotateOAuthClientSecretAsync(string mode, CancellationToken ct = default);
+    Task<TokenStatusDto> RevokePreviousOAuthClientSecretAsync(CancellationToken ct = default);
+    Task<OAuthSessionsRevocationResult> RevokeAllOAuthSessionsAsync(CancellationToken ct = default);
+    Task<OAuthClientValidationResult> ValidateOAuthClientAsync(string clientId, string? clientSecret, bool requireSecret, CancellationToken ct = default);
+    Task<OAuthSessionIssuanceResult> IssueOAuthSessionAsync(string redirectHost, CancellationToken ct = default);
+    Task<OAuthRefreshResult> RefreshOAuthSessionAsync(string rawRefreshToken, CancellationToken ct = default);
+    Task<bool> RevokeOAuthTokenAsync(string rawToken, CancellationToken ct = default);
 }
 
 public sealed record PathGuardResult(
@@ -588,4 +632,71 @@ public interface ILoopBreaker
     void ResetOnModeChange();
 
     Task<SystemModeDto> DismissAsync(CancellationToken ct = default);
+}
+
+public sealed record OAuthAuthorizeRequest(
+    string? ResponseType,
+    string? ClientId,
+    string? RedirectUri,
+    string? Scope,
+    string? State,
+    string? CodeChallenge,
+    string? CodeChallengeMethod,
+    string SourceIp,
+    bool IsSecureTransport,
+    string? CspScriptNonce = null);
+
+public sealed record OAuthAuthorizeStartResult(
+    int HttpStatusCode,
+    string? ReqId,
+    string? PollCookieToken,
+    string? HtmlBody,
+    string? RedirectUrl,
+    string? ErrorCode,
+    string? ErrorDescription,
+    int? RetryAfterSeconds = null);
+
+public sealed record OAuthAuthorizeStatusResult(
+    int HttpStatusCode,
+    string Status,
+    string? RedirectUrl = null,
+    int? ExpiresInSeconds = null,
+    string? Message = null);
+
+public sealed record OAuthTokenRequest(
+    string? GrantType,
+    string? ClientId,
+    string? ClientSecret,
+    string? Code,
+    string? RedirectUri,
+    string? CodeVerifier,
+    string? RefreshToken);
+
+public sealed record OAuthTokenResponseResult(
+    int HttpStatusCode,
+    string? AccessToken = null,
+    string? TokenType = null,
+    int? ExpiresIn = null,
+    string? RefreshToken = null,
+    string? Scope = null,
+    string? Error = null,
+    string? ErrorDescription = null);
+
+public sealed record OAuthRevokeRequest(
+    string? ClientId,
+    string? ClientSecret,
+    string? Token,
+    string? TokenTypeHint);
+
+public sealed record OAuthRevokeResponseResult(
+    int HttpStatusCode,
+    string? Error = null,
+    string? ErrorDescription = null);
+
+public interface IOAuth21Service
+{
+    Task<OAuthAuthorizeStartResult> StartAuthorizeAsync(OAuthAuthorizeRequest request, CancellationToken ct = default);
+    Task<OAuthAuthorizeStatusResult> GetAuthorizeStatusAsync(string reqId, string? pollCookieToken, CancellationToken ct = default);
+    Task<OAuthTokenResponseResult> ExchangeTokenAsync(OAuthTokenRequest request, CancellationToken ct = default);
+    Task<OAuthRevokeResponseResult> RevokeTokenAsync(OAuthRevokeRequest request, CancellationToken ct = default);
 }

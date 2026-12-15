@@ -41,6 +41,7 @@ public sealed class OAuthSessionRecord
     public DateTime CreatedUtc { get; set; }
     public DateTime? LastUsedUtc { get; set; }
     public string RedirectHost { get; set; } = string.Empty;
+    public List<string> RotatedRefreshTokenHashes { get; set; } = [];
 }
 
 public sealed class BearerTokenAuthService(
@@ -150,14 +151,17 @@ public sealed class BearerTokenAuthService(
         }
     }
 
-    public async Task ReloadIfChangedAsync(CancellationToken ct = default)
+    public Task ReloadIfChangedAsync(CancellationToken ct = default) =>
+        ReloadIfChangedAndCheckUpdatedAsync(ct);
+
+    public async Task<bool> ReloadIfChangedAndCheckUpdatedAsync(CancellationToken ct = default)
     {
-        if (!File.Exists(pathProvider.SecretsFilePath)) return;
+        if (!File.Exists(pathProvider.SecretsFilePath)) return false;
 
         var lastWrite = File.GetLastWriteTimeUtc(pathProvider.SecretsFilePath);
         lock (_cacheSync)
         {
-            if (_cached is not null && lastWrite == _cachedLastWriteUtc) return;
+            if (_cached is not null && lastWrite == _cachedLastWriteUtc) return false;
         }
 
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
@@ -170,7 +174,460 @@ public sealed class BearerTokenAuthService(
                 needsLoad = _cached is null || lastWrite != _cachedLastWriteUtc;
             }
             if (needsLoad)
+            {
                 await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+                return true;
+            }
+            return false;
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    public async Task<StaticTokenRotationResult> RotateStaticTokenAsync(string mode, CancellationToken ct = default)
+    {
+        var normalizedMode = NormalizeRotationMode(mode);
+        var keepPrevious = normalizedMode == "grace_10m";
+
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            pathProvider.EnsureDirectoriesExist();
+            var now = DateTime.UtcNow;
+            var newPat = GenerateToken("haspra_live_", 32);
+            SecretsDocument doc;
+
+            if (File.Exists(pathProvider.SecretsFilePath))
+            {
+                try
+                {
+                    await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+                    lock (_cacheSync) { doc = _cached!; }
+                }
+                catch (SecretsCorruptException) when (!keepPrevious)
+                {
+                    // Explicit recovery path documented in spec: 'haspra token rotate --mode revoke_now'
+                    var clientIdNew = GenerateToken("haspra_client_", 16);
+                    var clientSecretNew = GenerateToken("haspra_secret_", 32);
+                    doc = new SecretsDocument
+                    {
+                        OAuthClientId = clientIdNew,
+                        ActiveClientSecretHash = ComputeSha256Hex(clientSecretNew),
+                        ActiveClientSecretFingerprint = ComputeFingerprint(clientSecretNew),
+                        ClientSecretCreatedUtc = now,
+                        OAuthSessions = []
+                    };
+                }
+            }
+            else
+            {
+                var clientIdNew = GenerateToken("haspra_client_", 16);
+                var clientSecretNew = GenerateToken("haspra_secret_", 32);
+                doc = new SecretsDocument
+                {
+                    OAuthClientId = clientIdNew,
+                    ActiveClientSecretHash = ComputeSha256Hex(clientSecretNew),
+                    ActiveClientSecretFingerprint = ComputeFingerprint(clientSecretNew),
+                    ClientSecretCreatedUtc = now,
+                    OAuthSessions = []
+                };
+            }
+
+            lock (_cacheSync)
+            {
+                if (keepPrevious && !string.IsNullOrWhiteSpace(doc.ActiveTokenHash))
+                {
+                    doc.PreviousTokenHash = doc.ActiveTokenHash;
+                    doc.PreviousTokenFingerprint = doc.ActiveTokenFingerprint;
+                    doc.PreviousTokenExpiresUtc = now.AddMinutes(10);
+                }
+                else
+                {
+                    doc.PreviousTokenHash = null;
+                    doc.PreviousTokenFingerprint = null;
+                    doc.PreviousTokenExpiresUtc = null;
+                }
+
+                doc.ActiveTokenHash = ComputeSha256Hex(newPat);
+                doc.ActiveTokenFingerprint = ComputeFingerprint(newPat);
+                doc.CreatedUtc = now;
+            }
+
+            await SaveToDiskLockedAsync(doc, ct).ConfigureAwait(false);
+            var status = BuildTokenStatusSnapshot();
+            return new StaticTokenRotationResult(newPat, options.Value.PublicMcpUrl, status);
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    public async Task<TokenStatusDto> RevokePreviousStaticTokenAsync(CancellationToken ct = default)
+    {
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+
+            SecretsDocument snapshot;
+            lock (_cacheSync)
+            {
+                var doc = _cached!;
+                doc.PreviousTokenHash = null;
+                doc.PreviousTokenFingerprint = null;
+                doc.PreviousTokenExpiresUtc = null;
+                snapshot = doc;
+            }
+
+            await SaveToDiskLockedAsync(snapshot, ct).ConfigureAwait(false);
+            return BuildTokenStatusSnapshot();
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    public async Task<OAuthClientSecretRotationResult> RotateOAuthClientSecretAsync(string mode, CancellationToken ct = default)
+    {
+        var normalizedMode = NormalizeRotationMode(mode);
+        var keepPrevious = normalizedMode == "grace_10m";
+
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+
+            var now = DateTime.UtcNow;
+            var newSecret = GenerateToken("haspra_secret_", 32);
+            SecretsDocument snapshot;
+            string clientId;
+
+            lock (_cacheSync)
+            {
+                var doc = _cached!;
+                if (keepPrevious && !string.IsNullOrWhiteSpace(doc.ActiveClientSecretHash))
+                {
+                    doc.PreviousClientSecretHash = doc.ActiveClientSecretHash;
+                    doc.PreviousClientSecretFingerprint = doc.ActiveClientSecretFingerprint;
+                    doc.PreviousClientSecretExpiresUtc = now.AddMinutes(10);
+                }
+                else
+                {
+                    doc.PreviousClientSecretHash = null;
+                    doc.PreviousClientSecretFingerprint = null;
+                    doc.PreviousClientSecretExpiresUtc = null;
+                }
+
+                doc.ActiveClientSecretHash = ComputeSha256Hex(newSecret);
+                doc.ActiveClientSecretFingerprint = ComputeFingerprint(newSecret);
+                doc.ClientSecretCreatedUtc = now;
+                clientId = doc.OAuthClientId;
+                snapshot = doc;
+            }
+
+            await SaveToDiskLockedAsync(snapshot, ct).ConfigureAwait(false);
+            var status = BuildTokenStatusSnapshot();
+            return new OAuthClientSecretRotationResult(clientId, newSecret, options.Value.PublicMcpUrl, status);
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    public async Task<TokenStatusDto> RevokePreviousOAuthClientSecretAsync(CancellationToken ct = default)
+    {
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+
+            SecretsDocument snapshot;
+            lock (_cacheSync)
+            {
+                var doc = _cached!;
+                doc.PreviousClientSecretHash = null;
+                doc.PreviousClientSecretFingerprint = null;
+                doc.PreviousClientSecretExpiresUtc = null;
+                snapshot = doc;
+            }
+
+            await SaveToDiskLockedAsync(snapshot, ct).ConfigureAwait(false);
+            return BuildTokenStatusSnapshot();
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    public async Task<OAuthSessionsRevocationResult> RevokeAllOAuthSessionsAsync(CancellationToken ct = default)
+    {
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+
+            int revokedCount;
+            SecretsDocument snapshot;
+            lock (_cacheSync)
+            {
+                var doc = _cached!;
+                revokedCount = doc.OAuthSessions.Count;
+                doc.OAuthSessions = [];
+                snapshot = doc;
+            }
+
+            await SaveToDiskLockedAsync(snapshot, ct).ConfigureAwait(false);
+            return new OAuthSessionsRevocationResult(revokedCount, BuildTokenStatusSnapshot());
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    public async Task<OAuthClientValidationResult> ValidateOAuthClientAsync(
+        string clientId,
+        string? clientSecret,
+        bool requireSecret,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+            return new OAuthClientValidationResult(false, "Missing client_id.");
+
+        if (requireSecret && string.IsNullOrWhiteSpace(clientSecret))
+            return new OAuthClientValidationResult(false, "Missing client_secret.");
+
+        await ReloadIfChangedAsync(ct).ConfigureAwait(false);
+        var check = MatchOAuthClientInCache(clientId.Trim(), clientSecret?.Trim(), requireSecret);
+        if (check.IsValid) return check;
+
+        await ForceReloadAsync(ct).ConfigureAwait(false);
+        return MatchOAuthClientInCache(clientId.Trim(), clientSecret?.Trim(), requireSecret);
+    }
+
+    public async Task<OAuthSessionIssuanceResult> IssueOAuthSessionAsync(string redirectHost, CancellationToken ct = default)
+    {
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+
+            var now = DateTime.UtcNow;
+            var accessToken = GenerateToken("haspra_at_", 32);
+            var refreshToken = GenerateToken("haspra_rt_", 32);
+            var accessTtlHours = options.Value.OAuth.AccessTokenTtlHours;
+            var refreshTtlDays = options.Value.OAuth.RefreshTokenTtlDays;
+            var sessionId = Guid.NewGuid().ToString("N");
+
+            SecretsDocument snapshot;
+            lock (_cacheSync)
+            {
+                var doc = _cached!;
+                var pruned = doc.OAuthSessions
+                    .Where(s => s.RefreshTokenExpiresUtc > now)
+                    .ToList();
+
+                pruned.Add(new OAuthSessionRecord
+                {
+                    SessionId = sessionId,
+                    AccessTokenHash = ComputeSha256Hex(accessToken),
+                    AccessTokenFingerprint = ComputeFingerprint(accessToken),
+                    AccessTokenExpiresUtc = now.AddHours(accessTtlHours),
+                    RefreshTokenHash = ComputeSha256Hex(refreshToken),
+                    RefreshTokenExpiresUtc = now.AddDays(refreshTtlDays),
+                    CreatedUtc = now,
+                    LastUsedUtc = now,
+                    RedirectHost = redirectHost,
+                    RotatedRefreshTokenHashes = []
+                });
+
+                doc.OAuthSessions = pruned;
+                doc.LastOAuthUsedUtc = now;
+                snapshot = doc;
+            }
+
+            await SaveToDiskLockedAsync(snapshot, ct).ConfigureAwait(false);
+            return new OAuthSessionIssuanceResult(
+                SessionId: sessionId,
+                AccessToken: accessToken,
+                RefreshToken: refreshToken,
+                ExpiresInSeconds: accessTtlHours * 3600,
+                TokenStatus: BuildTokenStatusSnapshot());
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    public async Task<OAuthRefreshResult> RefreshOAuthSessionAsync(string rawRefreshToken, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(rawRefreshToken) ||
+            !rawRefreshToken.Trim().StartsWith("haspra_rt_", StringComparison.Ordinal))
+        {
+            return new OAuthRefreshResult(false, false, "invalid_grant", "Invalid refresh token.");
+        }
+
+        var token = rawRefreshToken.Trim();
+        var candidateBytes = ComputeSha256Bytes(token);
+
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+
+            var now = DateTime.UtcNow;
+            var accessTtlHours = options.Value.OAuth.AccessTokenTtlHours;
+            var refreshTtlDays = options.Value.OAuth.RefreshTokenTtlDays;
+
+            bool replayDetected = false;
+            bool dirty = false;
+            OAuthSessionIssuanceResult? issuance = null;
+            string? errCode = null;
+            string? errDesc = null;
+            SecretsDocument snapshot;
+
+            lock (_cacheSync)
+            {
+                var doc = _cached!;
+                snapshot = doc;
+
+                // 1. Replay detection: check if candidate matches ANY previously-rotated refresh token
+                OAuthSessionRecord? replayedSession = null;
+                foreach (var session in doc.OAuthSessions)
+                {
+                    if (session.RotatedRefreshTokenHashes is not null &&
+                        session.RotatedRefreshTokenHashes.Any(h => HexHashEquals(candidateBytes, h)))
+                    {
+                        replayedSession = session;
+                        break;
+                    }
+                }
+
+                if (replayedSession is not null)
+                {
+                    doc.OAuthSessions = doc.OAuthSessions
+                        .Where(s => s.SessionId != replayedSession.SessionId)
+                        .ToList();
+                    replayDetected = true;
+                    dirty = true;
+                    errCode = "invalid_grant";
+                    errDesc = "Refresh token replay detected; OAuth session revoked.";
+                }
+                else
+                {
+                    // 2. Active refresh token lookup
+                    var activeSession = doc.OAuthSessions.FirstOrDefault(s =>
+                        HexHashEquals(candidateBytes, s.RefreshTokenHash));
+
+                    if (activeSession is null)
+                    {
+                        errCode = "invalid_grant";
+                        errDesc = "Invalid or unknown refresh token.";
+                    }
+                    else if (activeSession.RefreshTokenExpiresUtc <= now)
+                    {
+                        doc.OAuthSessions = doc.OAuthSessions
+                            .Where(s => s.SessionId != activeSession.SessionId)
+                            .ToList();
+                        dirty = true;
+                        errCode = "invalid_grant";
+                        errDesc = "Refresh token has expired.";
+                    }
+                    else
+                    {
+                        // Rotate BOTH access_token (24h) and refresh_token (30d) atomically
+                        var newAccess = GenerateToken("haspra_at_", 32);
+                        var newRefresh = GenerateToken("haspra_rt_", 32);
+
+                        activeSession.RotatedRefreshTokenHashes ??= [];
+                        activeSession.RotatedRefreshTokenHashes.Add(activeSession.RefreshTokenHash);
+                        if (activeSession.RotatedRefreshTokenHashes.Count > 20)
+                        {
+                            activeSession.RotatedRefreshTokenHashes.RemoveRange(0, activeSession.RotatedRefreshTokenHashes.Count - 20);
+                        }
+
+                        activeSession.AccessTokenHash = ComputeSha256Hex(newAccess);
+                        activeSession.AccessTokenFingerprint = ComputeFingerprint(newAccess);
+                        activeSession.AccessTokenExpiresUtc = now.AddHours(accessTtlHours);
+                        activeSession.RefreshTokenHash = ComputeSha256Hex(newRefresh);
+                        activeSession.RefreshTokenExpiresUtc = now.AddDays(refreshTtlDays);
+                        activeSession.LastUsedUtc = now;
+                        doc.LastOAuthUsedUtc = now;
+                        dirty = true;
+
+                        issuance = new OAuthSessionIssuanceResult(
+                            SessionId: activeSession.SessionId,
+                            AccessToken: newAccess,
+                            RefreshToken: newRefresh,
+                            ExpiresInSeconds: accessTtlHours * 3600,
+                            TokenStatus: BuildTokenStatusLocked(doc));
+                    }
+                }
+            }
+
+            if (dirty)
+            {
+                await SaveToDiskLockedAsync(snapshot, ct).ConfigureAwait(false);
+            }
+
+            if (issuance is not null)
+            {
+                return new OAuthRefreshResult(true, false, null, null, issuance, issuance.TokenStatus);
+            }
+
+            return new OAuthRefreshResult(
+                false,
+                replayDetected,
+                errCode ?? "invalid_grant",
+                errDesc ?? "Refresh failed.",
+                null,
+                dirty ? BuildTokenStatusSnapshot() : null);
+        }
+        finally
+        {
+            _ioLock.Release();
+        }
+    }
+
+    public async Task<bool> RevokeOAuthTokenAsync(string rawToken, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(rawToken)) return false;
+
+        var candidateBytes = ComputeSha256Bytes(rawToken.Trim());
+        await _ioLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+
+            bool removed;
+            SecretsDocument snapshot;
+            lock (_cacheSync)
+            {
+                var doc = _cached!;
+                var before = doc.OAuthSessions.Count;
+                doc.OAuthSessions = doc.OAuthSessions
+                    .Where(s =>
+                        !HexHashEquals(candidateBytes, s.AccessTokenHash) &&
+                        !HexHashEquals(candidateBytes, s.RefreshTokenHash) &&
+                        !(s.RotatedRefreshTokenHashes?.Any(h => HexHashEquals(candidateBytes, h)) ?? false))
+                    .ToList();
+                removed = doc.OAuthSessions.Count != before;
+                snapshot = doc;
+            }
+
+            if (removed)
+            {
+                await SaveToDiskLockedAsync(snapshot, ct).ConfigureAwait(false);
+            }
+
+            return removed;
         }
         finally
         {
@@ -260,6 +717,86 @@ public sealed class BearerTokenAuthService(
         {
             _ioLock.Release();
         }
+    }
+
+    private OAuthClientValidationResult MatchOAuthClientInCache(string clientId, string? clientSecret, bool requireSecret)
+    {
+        lock (_cacheSync)
+        {
+            var doc = _cached;
+            if (doc is null)
+                return new OAuthClientValidationResult(false, "Secrets store not initialized.");
+
+            if (!Utf8FixedTimeEquals(clientId, doc.OAuthClientId))
+                return new OAuthClientValidationResult(false, "Invalid client_id.");
+
+            if (!requireSecret)
+                return new OAuthClientValidationResult(true);
+
+            var secretBytes = ComputeSha256Bytes(clientSecret!);
+            if (HexHashEquals(secretBytes, doc.ActiveClientSecretHash))
+                return new OAuthClientValidationResult(true);
+
+            var now = DateTime.UtcNow;
+            if (!string.IsNullOrWhiteSpace(doc.PreviousClientSecretHash) &&
+                doc.PreviousClientSecretExpiresUtc.HasValue &&
+                doc.PreviousClientSecretExpiresUtc.Value > now &&
+                HexHashEquals(secretBytes, doc.PreviousClientSecretHash))
+            {
+                return new OAuthClientValidationResult(true);
+            }
+
+            return new OAuthClientValidationResult(false, "Invalid client_secret.");
+        }
+    }
+
+    private TokenStatusDto BuildTokenStatusSnapshot()
+    {
+        lock (_cacheSync)
+        {
+            var doc = _cached ?? throw new InvalidOperationException("Secrets store has not been initialized.");
+            return BuildTokenStatusLocked(doc);
+        }
+    }
+
+    private TokenStatusDto BuildTokenStatusLocked(SecretsDocument doc)
+    {
+        var now = DateTime.UtcNow;
+        var activeSessions = doc.OAuthSessions.Count(s => s.AccessTokenExpiresUtc > now || s.RefreshTokenExpiresUtc > now);
+
+        return new TokenStatusDto(
+            ActiveFingerprint: doc.ActiveTokenFingerprint,
+            CreatedUtc: doc.CreatedUtc,
+            LastUsedUtc: doc.LastUsedUtc,
+            StorageKind: secretProtector.StorageKind,
+            PreviousFingerprint: doc.PreviousTokenExpiresUtc > now ? doc.PreviousTokenFingerprint : null,
+            PreviousExpiresUtc: doc.PreviousTokenExpiresUtc > now ? doc.PreviousTokenExpiresUtc : null,
+            OAuth: new OAuthTokenStatusDto(
+                ClientId: doc.OAuthClientId,
+                ClientSecretFingerprint: doc.ActiveClientSecretFingerprint,
+                ClientSecretCreatedUtc: doc.ClientSecretCreatedUtc,
+                LastOAuthUsedUtc: doc.LastOAuthUsedUtc,
+                ActiveSessionsCount: activeSessions,
+                AccessTokenTtlHours: options.Value.OAuth.AccessTokenTtlHours,
+                RefreshTokenTtlDays: options.Value.OAuth.RefreshTokenTtlDays,
+                PreviousClientSecretFingerprint: doc.PreviousClientSecretExpiresUtc > now ? doc.PreviousClientSecretFingerprint : null,
+                PreviousClientSecretExpiresUtc: doc.PreviousClientSecretExpiresUtc > now ? doc.PreviousClientSecretExpiresUtc : null));
+    }
+
+    private static string NormalizeRotationMode(string mode)
+    {
+        var norm = (mode ?? string.Empty).Trim().ToLowerInvariant();
+        if (norm is not ("grace_10m" or "revoke_now"))
+            throw new ArgumentException($"Unsupported rotation mode '{mode}'. Allowed: grace_10m, revoke_now.", nameof(mode));
+        return norm;
+    }
+
+    private static bool Utf8FixedTimeEquals(string left, string right)
+    {
+        var leftBytes = Encoding.UTF8.GetBytes(left);
+        var rightBytes = Encoding.UTF8.GetBytes(right);
+        return leftBytes.Length == rightBytes.Length &&
+               CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
 
     private async Task ForceReloadAsync(CancellationToken ct)

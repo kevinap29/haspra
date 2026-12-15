@@ -56,6 +56,11 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<IRequestHandler<SetPausedCommand, Result<SetPausedOutput>>, SetPausedHandler>();
         services.AddScoped<IRequestHandler<SetAutoApproveCommand, Result<SystemModeDto>>, SetAutoApproveHandler>();
         services.AddScoped<IRequestHandler<DismissLoopBreakerCommand, Result<SystemModeDto>>, DismissLoopBreakerHandler>();
+        services.AddScoped<IRequestHandler<RotateOAuthSecretCommand, Result<OAuthClientSecretRotationResult>>, RotateOAuthSecretHandler>();
+        services.AddScoped<IRequestHandler<RevokePreviousOAuthSecretCommand, Result<TokenStatusDto>>, RevokePreviousOAuthSecretHandler>();
+        services.AddScoped<IRequestHandler<RevokeOAuthSessionsCommand, Result<OAuthSessionsRevocationResult>>, RevokeOAuthSessionsHandler>();
+        services.AddScoped<IRequestHandler<RotateTokenCommand, Result<StaticTokenRotationResult>>, RotateTokenHandler>();
+        services.AddScoped<IRequestHandler<RevokePreviousTokenCommand, Result<TokenStatusDto>>, RevokePreviousTokenHandler>();
 
         return services;
     }
