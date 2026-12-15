@@ -57,10 +57,12 @@ builder.Services.AddHaspraExecution();
 
 builder.Services.AddSingleton<AdminNonceProvider>();
 builder.Services.AddSingleton<AuthFailureRateLimiter>();
-builder.Services.AddSingleton<IHaspraEventBroadcaster, NoOpEventBroadcaster>();
+builder.Services.AddSingleton<SseEventHub>();
+builder.Services.AddSingleton<IHaspraEventBroadcaster>(sp => sp.GetRequiredService<SseEventHub>());
 builder.Services.AddScoped<HaspraMcpTools>();
 builder.Services.AddHostedService<SpillPurgeHostedService>();
 builder.Services.AddHostedService<SecretsFileWatcherHostedService>();
+builder.Services.AddHostedService<AuditRetentionHostedService>();
 
 builder.Services
     .AddMcpServer(options =>
@@ -176,6 +178,7 @@ app.UseAuthorization();
 
 app.MapHaspraDiscoveryAndHealth();
 app.MapHaspraOAuthEndpoints();
+app.MapHaspraAdminEndpoints();
 app.MapMcp("/mcp").RequireAuthorization(HaspraMcpBearerAuthenticationOptions.SchemeName);
 
 try

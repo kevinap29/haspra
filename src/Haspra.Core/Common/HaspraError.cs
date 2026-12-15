@@ -15,6 +15,7 @@ public static class HaspraErrorCodes
     public const string SecretDenied = "SECRET_DENIED";
     public const string WorkspaceReadOnly = "WORKSPACE_READONLY";
     public const string WorkspaceNotFound = "WORKSPACE_NOT_FOUND";
+    public const string WorkspaceAlreadyExists = "WORKSPACE_ALREADY_EXISTS";
     public const string WorkspaceDisabled = "WORKSPACE_DISABLED";
     public const string ProtectedBranch = "PROTECTED_BRANCH";
     public const string GuardrailBlocked = "GUARDRAIL_BLOCKED";
@@ -44,5 +45,6 @@ public static class HaspraErrorCodes
     public const string SpillNotFound = "SPILL_NOT_FOUND";
     public const string ProcessNotFound = "PROCESS_NOT_FOUND";
     public const string PathNotFound = "PATH_NOT_FOUND";
+    public const string SessionRuleNotFound = "SESSION_RULE_NOT_FOUND";
     public const string InternalError = "INTERNAL_ERROR";
 }

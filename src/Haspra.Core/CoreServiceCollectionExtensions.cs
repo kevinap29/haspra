@@ -2,8 +2,11 @@ using FluentValidation;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Core.Features.Approvals;
+using Haspra.Core.Features.Audit;
 using Haspra.Core.Features.McpTools;
+using Haspra.Core.Features.Processes;
 using Haspra.Core.Features.Security;
+using Haspra.Core.Features.Workspaces;
 using Haspra.Core.Mediator;
 using Haspra.Core.Mediator.Behaviors;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +24,7 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton<ISessionRuleStore, SessionRuleStore>();
         services.AddSingleton<ILoopBreaker, LoopBreaker>();
         services.AddSingleton<IApprovalGateService, ApprovalGateService>();
+        services.AddSingleton<IAuditRetentionPruner, AuditRetentionPruner>();
         services.AddScoped<IHaspraRequestContext, HaspraRequestContext>();
 
         services.AddSingleton<SqlitePragmaConnectionInterceptor>();
@@ -61,6 +65,18 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<IRequestHandler<RevokeOAuthSessionsCommand, Result<OAuthSessionsRevocationResult>>, RevokeOAuthSessionsHandler>();
         services.AddScoped<IRequestHandler<RotateTokenCommand, Result<StaticTokenRotationResult>>, RotateTokenHandler>();
         services.AddScoped<IRequestHandler<RevokePreviousTokenCommand, Result<TokenStatusDto>>, RevokePreviousTokenHandler>();
+        services.AddScoped<IRequestHandler<GetSessionRulesQuery, Result<IReadOnlyList<SessionRuleDto>>>, GetSessionRulesHandler>();
+        services.AddScoped<IRequestHandler<DeleteSessionRuleCommand, Result<bool>>, DeleteSessionRuleHandler>();
+        services.AddScoped<IRequestHandler<ClearSessionRulesCommand, Result<bool>>, ClearSessionRulesHandler>();
+        services.AddScoped<IRequestHandler<GetWorkspacesQuery, Result<IReadOnlyList<WorkspaceDto>>>, GetWorkspacesHandler>();
+        services.AddScoped<IRequestHandler<CreateWorkspaceCommand, Result<WorkspaceDto>>, CreateWorkspaceHandler>();
+        services.AddScoped<IRequestHandler<UpdateWorkspaceCommand, Result<WorkspaceDto>>, UpdateWorkspaceHandler>();
+        services.AddScoped<IRequestHandler<DeleteWorkspaceCommand, Result<bool>>, DeleteWorkspaceHandler>();
+        services.AddScoped<IRequestHandler<GetActiveProcessesQuery, Result<IReadOnlyList<ActiveProcessDto>>>, GetActiveProcessesHandler>();
+        services.AddScoped<IRequestHandler<KillProcessCommand, Result<ActiveProcessDto>>, KillProcessHandler>();
+        services.AddScoped<IRequestHandler<GetBootstrapStateQuery, Result<BootstrapStateDto>>, GetBootstrapStateHandler>();
+        services.AddScoped<IRequestHandler<GetAuditLogsQuery, Result<IReadOnlyList<AuditEntryDto>>>, GetAuditLogsHandler>();
+        services.AddScoped<IRequestHandler<ExportAuditJsonlCommand, Result<int>>, ExportAuditJsonlHandler>();
 
         return services;
     }

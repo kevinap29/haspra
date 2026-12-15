@@ -700,3 +700,52 @@ public interface IOAuth21Service
     Task<OAuthTokenResponseResult> ExchangeTokenAsync(OAuthTokenRequest request, CancellationToken ct = default);
     Task<OAuthRevokeResponseResult> RevokeTokenAsync(OAuthRevokeRequest request, CancellationToken ct = default);
 }
+
+public sealed record HostInfoDto(
+    string Version,
+    string OsRid,
+    int McpPort,
+    int AdminPort,
+    string McpPublicUrl,
+    IReadOnlyList<string> AllowedHosts,
+    string ProcessGuardKind,
+    string TokenStorageKind,
+    string SdlcGuardrailStatus,
+    string? SdlcBundlePath);
+
+public sealed record WorkspaceDto(
+    string Alias,
+    string RootPath,
+    bool Enabled,
+    string Policy,
+    string AutoApproveOverride,
+    IReadOnlyList<string> ProtectedBranches,
+    string? CurrentBranch,
+    bool IsOnProtectedBranch,
+    int GitignoreFileCount,
+    int GitignoreRuleCount,
+    bool PathExists);
+
+public sealed record BootstrapStateDto(
+    HostInfoDto Host,
+    SystemModeDto Mode,
+    IReadOnlyList<PendingApprovalDto> PendingApprovals,
+    IReadOnlyList<ActiveProcessDto> ActiveProcesses,
+    IReadOnlyList<SessionRuleDto> SessionRules,
+    IReadOnlyList<WorkspaceDto> Workspaces,
+    TokenStatusDto TokenStatus,
+    IReadOnlyList<string> HardGuardrails,
+    IReadOnlyList<AuditEntryDto> AuditLogs);
+
+public sealed record AuditPruneResult(
+    int DeletedByAge,
+    int DeletedByCountCap,
+    int TotalDeleted);
+
+public interface IAuditRetentionPruner
+{
+    Task<AuditPruneResult> PruneAsync(
+        int maxAgeDays = 30,
+        int maxRows = 50_000,
+        CancellationToken ct = default);
+}
