@@ -11,6 +11,12 @@ public static class ExecutionServiceCollectionExtensions
         services.AddSingleton<ICodeSearchEngine, CodeSearchEngine>();
         services.AddSingleton<IOutlineExtractor, OutlineExtractor>();
         services.AddSingleton<IGitContextService, GitContextService>();
+        services.AddSingleton<IAtomicEditEngine, AtomicEditEngine>();
+        services.AddSingleton<IProcessGuardFactory, PlatformProcessGuardFactory>();
+        services.AddTransient<IProcessGuard>(sp => sp.GetRequiredService<IProcessGuardFactory>().CreatePerProcessGuard());
+        services.AddSingleton<ActiveProcessRegistry>();
+        services.AddSingleton<IActiveProcessRegistry>(sp => sp.GetRequiredService<ActiveProcessRegistry>());
+        services.AddSingleton<IControlledProcessRunner, ControlledProcessRunner>();
         return services;
     }
 }

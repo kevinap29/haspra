@@ -22,6 +22,7 @@ public static class SecurityServiceCollectionExtensions
         services.AddSingleton<IWorkspacePathGuard, WorkspacePathGuard>();
         services.AddSingleton<IGitIgnoreMatcher, NestedGitIgnoreMatcher>();
         services.AddSingleton<IOutputRedactor, OutputRedactor>();
+        services.AddSingleton<ISdlcGuardrailBridge, SdlcGuardrailBridge>();
 
         return services;
     }

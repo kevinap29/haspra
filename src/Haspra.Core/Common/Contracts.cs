@@ -227,3 +227,168 @@ public sealed class SystemControlState : ISystemControlState
     public bool IsPaused => _isPaused;
     public void SetPaused(bool paused) => _isPaused = paused;
 }
+
+public sealed record EditHunkSpec(
+    string Target,
+    string Replacement,
+    int? StartLine = null,
+    int? EndLine = null,
+    bool ReplaceAll = false);
+
+public sealed record EditFileOperationSpec(
+    string Path,
+    string Op,
+    string? Content = null,
+    IReadOnlyList<EditHunkSpec>? Hunks = null);
+
+public sealed record EditDiffLineDto(
+    string Type,
+    int? OldNum,
+    int? NewNum,
+    string Text);
+
+public sealed record PreparedEditFileDto(
+    string Path,
+    string Op,
+    string Encoding,
+    string LineEnding,
+    string BaseFileHash,
+    long? SizeBytes,
+    int HunkCount,
+    int Additions,
+    int Deletions,
+    IReadOnlyList<EditDiffLineDto>? DiffLines = null,
+    IReadOnlyList<string>? DeletePreviewLines = null);
+
+public sealed record EditApprovalPayloadDto(
+    string DominantOp,
+    int TotalAdditions,
+    int TotalDeletions,
+    bool AtomicPreCheckOk,
+    IReadOnlyList<PreparedEditFileDto> Files);
+
+public sealed record PreparedEditFilePlan(
+    string RelativePath,
+    string ResolvedFullPath,
+    string Op,
+    string BaseFileHash,
+    bool HadUtf8Bom,
+    string LineEnding,
+    byte[]? NewContentBytes,
+    long? OriginalSizeBytes,
+    int HunkCount,
+    int Additions,
+    int Deletions,
+    IReadOnlyList<EditDiffLineDto>? DiffLines,
+    IReadOnlyList<string>? DeletePreviewLines);
+
+public sealed record PreparedEditPlan(
+    EditApprovalPayloadDto ApprovalPayload,
+    string DiffPreview,
+    IReadOnlyList<PreparedEditFilePlan> Files);
+
+public sealed record AppliedEditFileResult(
+    string Path,
+    string Op,
+    int Additions,
+    int Deletions,
+    string? NewFileHash);
+
+public sealed record AtomicEditCommitResult(
+    IReadOnlyList<AppliedEditFileResult> Files);
+
+public interface IAtomicEditEngine
+{
+    Task<Result<PreparedEditPlan>> PrepareAsync(
+        string workspaceRootPath,
+        IReadOnlyList<EditFileOperationSpec> edits,
+        CancellationToken ct = default);
+
+    Task<Result<AtomicEditCommitResult>> CommitAsync(
+        string workspaceAlias,
+        string workspaceRootPath,
+        PreparedEditPlan plan,
+        CancellationToken ct = default);
+}
+
+public sealed record GuardrailCommandSpec(
+    string WorkspaceRootPath,
+    string WorkingDirectory,
+    string? Preset = null,
+    IReadOnlyList<string>? PresetFlags = null,
+    string? Executable = null,
+    IReadOnlyList<string>? Arguments = null);
+
+public sealed record GuardrailEvaluationResult(
+    string ResolvedExecutable,
+    IReadOnlyList<string> ResolvedArguments,
+    string CommandLineSummary,
+    IReadOnlyList<string> RulesChecked,
+    bool UsedSdlcScript);
+
+public interface ISdlcGuardrailBridge
+{
+    string GuardrailStatus { get; }
+
+    Task<Result<GuardrailEvaluationResult>> EvaluateAndResolveAsync(
+        GuardrailCommandSpec spec,
+        CancellationToken ct = default);
+}
+
+public sealed record ActiveProcessDto(
+    int Pid,
+    string RequestId,
+    string Workspace,
+    string CommandSummary,
+    string ProcessGuard,
+    string StartedUtc,
+    string Status,
+    int? ExitCode,
+    IReadOnlyList<string> TailLines);
+
+public interface IProcessGuard : IDisposable
+{
+    string GuardKind { get; }
+    void Attach(System.Diagnostics.Process process);
+    void TerminateTree(System.Diagnostics.Process process);
+}
+
+public interface IProcessGuardFactory
+{
+    string GuardKind { get; }
+    IProcessGuard CreatePerProcessGuard();
+}
+
+public interface IActiveProcessRegistry
+{
+    IReadOnlyList<ActiveProcessDto> GetActiveProcesses();
+    bool TryGet(int pid, out ActiveProcessDto? process);
+    Task<Result<ActiveProcessDto>> KillProcessAsync(int pid, CancellationToken ct = default);
+    Task KillAllAsync(CancellationToken ct = default);
+}
+
+public sealed record ControlledProcessRequest(
+    string RequestId,
+    string WorkspaceAlias,
+    string WorkingDirectory,
+    string Executable,
+    IReadOnlyList<string> Arguments,
+    string CommandSummary,
+    int? TimeoutSeconds = null);
+
+public sealed record ControlledProcessResult(
+    int ExitCode,
+    bool TimedOut,
+    bool KilledByUser,
+    long DurationMs,
+    string Stdout,
+    string Stderr,
+    bool Truncated,
+    string? SpillId);
+
+public interface IControlledProcessRunner
+{
+    Task<Result<ControlledProcessResult>> ExecuteAsync(
+        ControlledProcessRequest request,
+        CancellationToken ct = default);
+}
