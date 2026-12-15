@@ -1,0 +1,177 @@
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Options;
+
+namespace Haspra.Core.Common;
+
+public sealed class HaspraOptions
+{
+    public const string SectionName = "Haspra";
+
+    public int McpPort { get; set; } = 5100;
+    public int AdminPort { get; set; } = 5101;
+    public string PublicMcpUrl { get; set; } = "http://127.0.0.1:5100/mcp";
+    public List<string> AllowedHosts { get; set; } = ["127.0.0.1", "localhost"];
+    public List<string> AllowedOrigins { get; set; } = [];
+    public List<string> AllowedAdminHosts { get; set; } = ["127.0.0.1:5101", "localhost:5101", "[::1]:5101"];
+    public string? SdlcBundlePath { get; set; }
+    public int ApprovalTimeoutSeconds { get; set; } = 75;
+    public int MaxPendingApprovals { get; set; } = 20;
+    public long MaxRequestBodyBytes { get; set; } = 2 * 1024 * 1024;
+    public OAuthOptions OAuth { get; set; } = new();
+    public RunChecksOptions RunChecks { get; set; } = new();
+    public SpillCacheOptions SpillCache { get; set; } = new();
+    public LoopBreakerOptions LoopBreaker { get; set; } = new();
+    public List<WorkspaceSeedOptions> Workspaces { get; set; } = [];
+}
+
+public sealed class OAuthOptions
+{
+    public int AccessTokenTtlHours { get; set; } = 24;
+    public int RefreshTokenTtlDays { get; set; } = 30;
+    public int AuthorizeTimeoutSeconds { get; set; } = 120;
+    public int MaxPendingOAuthApprovals { get; set; } = 3;
+    public List<string> AllowedRedirectUriPatterns { get; set; } =
+    [
+        "https://*.google.com/*",
+        "https://*.googleusercontent.com/*",
+        "http://127.0.0.1:*/*",
+        "http://localhost:*/*"
+    ];
+}
+
+public sealed class RunChecksOptions
+{
+    public int DefaultTimeoutSeconds { get; set; } = 120;
+    public int MaxTimeoutSeconds { get; set; } = 600;
+    public int MaxConcurrentProcesses { get; set; } = 3;
+    public long MaxCapturedOutputBytes { get; set; } = 2 * 1024 * 1024;
+    public int SseTailLines { get; set; } = 50;
+}
+
+public sealed class SpillCacheOptions
+{
+    public int MaxInlineBytes { get; set; } = 8800;
+    public long MaxFileBytes { get; set; } = 2 * 1024 * 1024;
+    public int MaxFiles { get; set; } = 20;
+}
+
+public sealed class LoopBreakerOptions
+{
+    public int MaxMutationsPerMinute { get; set; } = 10;
+    public int MaxConsecutiveFailures { get; set; } = 3;
+}
+
+public sealed class WorkspaceSeedOptions
+{
+    public string Alias { get; set; } = string.Empty;
+    public string RootPath { get; set; } = string.Empty;
+    public bool Enabled { get; set; } = true;
+    public string Policy { get; set; } = "AskApprove";
+    public string AutoApproveOverride { get; set; } = "FollowGlobal";
+    public List<string> ProtectedBranches { get; set; } = ["main", "master", "production"];
+}
+
+public sealed partial class HaspraOptionsValidator : IValidateOptions<HaspraOptions>
+{
+    [GeneratedRegex("^[a-z0-9][a-z0-9-]{1,31}$", RegexOptions.Compiled)]
+    private static partial Regex AliasRegex();
+
+    public ValidateOptionsResult Validate(string? name, HaspraOptions options)
+    {
+        var failures = new List<string>();
+
+        if (options.McpPort is < 1 or > 65535)
+        {
+            failures.Add("McpPort must be between 1 and 65535.");
+        }
+
+        if (options.AdminPort is < 1 or > 65535)
+        {
+            failures.Add("AdminPort must be between 1 and 65535.");
+        }
+
+        if (options.McpPort == options.AdminPort)
+        {
+            failures.Add("McpPort and AdminPort must be distinct.");
+        }
+
+        if (string.IsNullOrWhiteSpace(options.PublicMcpUrl) ||
+            !Uri.TryCreate(options.PublicMcpUrl, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            failures.Add("PublicMcpUrl must be a valid absolute http/https URI.");
+        }
+
+        if (options.ApprovalTimeoutSeconds is < 5 or > 600)
+        {
+            failures.Add("ApprovalTimeoutSeconds must be between 5 and 600.");
+        }
+
+        if (options.MaxPendingApprovals is < 1 or > 200)
+        {
+            failures.Add("MaxPendingApprovals must be between 1 and 200.");
+        }
+
+        if (options.MaxRequestBodyBytes is < 1024 or > 50 * 1024 * 1024)
+        {
+            failures.Add("MaxRequestBodyBytes must be between 1 KiB and 50 MiB.");
+        }
+
+        if (options.SpillCache.MaxInlineBytes is < 512 or > 65536)
+        {
+            failures.Add("SpillCache.MaxInlineBytes must be between 512 and 65536.");
+        }
+
+        if (options.SpillCache.MaxFileBytes is < 1024 or > 50 * 1024 * 1024)
+        {
+            failures.Add("SpillCache.MaxFileBytes must be between 1 KiB and 50 MiB.");
+        }
+
+        if (options.SpillCache.MaxFiles is < 1 or > 500)
+        {
+            failures.Add("SpillCache.MaxFiles must be between 1 and 500.");
+        }
+
+        if (options.OAuth.AccessTokenTtlHours is < 1 or > 720)
+        {
+            failures.Add("OAuth.AccessTokenTtlHours must be between 1 and 720.");
+        }
+
+        if (options.OAuth.RefreshTokenTtlDays is < 1 or > 365)
+        {
+            failures.Add("OAuth.RefreshTokenTtlDays must be between 1 and 365.");
+        }
+
+        var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ws in options.Workspaces)
+        {
+            if (string.IsNullOrWhiteSpace(ws.Alias) || !AliasRegex().IsMatch(ws.Alias))
+            {
+                failures.Add($"Workspace alias '{ws.Alias}' must match ^[a-z0-9][a-z0-9-]{{1,31}}$.");
+            }
+            else if (!aliases.Add(ws.Alias))
+            {
+                failures.Add($"Duplicate workspace alias '{ws.Alias}'.");
+            }
+
+            if (string.IsNullOrWhiteSpace(ws.RootPath))
+            {
+                failures.Add($"Workspace '{ws.Alias}' must define RootPath.");
+            }
+
+            if (ws.Policy is not ("AskApprove" or "ReadOnly"))
+            {
+                failures.Add($"Workspace '{ws.Alias}' has invalid Policy '{ws.Policy}'.");
+            }
+
+            if (ws.AutoApproveOverride is not ("FollowGlobal" or "AlwaysAsk" or "Safe"))
+            {
+                failures.Add($"Workspace '{ws.Alias}' has invalid AutoApproveOverride '{ws.AutoApproveOverride}'.");
+            }
+        }
+
+        return failures.Count > 0
+            ? ValidateOptionsResult.Fail(failures)
+            : ValidateOptionsResult.Success;
+    }
+}

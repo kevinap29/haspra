@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Haspra.Core/Haspra.Core.csproj" />
+    <Project Path="src/Haspra.Execution/Haspra.Execution.csproj" />
+    <Project Path="src/Haspra.Host/Haspra.Host.csproj" />
+    <Project Path="src/Haspra.Security/Haspra.Security.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Haspra.Tests/Haspra.Tests.csproj" />
+  </Folder>
+</Solution>

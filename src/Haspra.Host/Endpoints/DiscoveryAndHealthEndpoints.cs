@@ -1,0 +1,66 @@
+using Haspra.Core.Common;
+using Haspra.Host.Services;
+using Microsoft.Extensions.Options;
+
+namespace Haspra.Host.Endpoints;
+
+public static class DiscoveryAndHealthEndpoints
+{
+    public static IEndpointRouteBuilder MapHaspraDiscoveryAndHealth(this IEndpointRouteBuilder app)
+    {
+        app.MapGet("/healthz", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+
+        static IResult ProtectedResourceHandler(IOptions<HaspraOptions> opts)
+        {
+            var publicUrl = opts.Value.PublicMcpUrl;
+            var origin = GetOrigin(publicUrl);
+            return Results.Ok(new
+            {
+                resource = publicUrl,
+                authorization_servers = new[] { origin },
+                bearer_methods_supported = new[] { "header" },
+                scopes_supported = new[] { "mcp:tools" }
+            });
+        }
+
+        app.MapGet("/.well-known/oauth-protected-resource", ProtectedResourceHandler).AllowAnonymous();
+        app.MapGet("/.well-known/oauth-protected-resource/mcp", ProtectedResourceHandler).AllowAnonymous();
+
+        app.MapGet("/.well-known/oauth-authorization-server", (IOptions<HaspraOptions> opts) =>
+        {
+            var origin = GetOrigin(opts.Value.PublicMcpUrl);
+            return Results.Ok(new
+            {
+                issuer = origin,
+                authorization_endpoint = $"{origin}/oauth/authorize",
+                token_endpoint = $"{origin}/oauth/token",
+                revocation_endpoint = $"{origin}/oauth/revoke",
+                response_types_supported = new[] { "code" },
+                grant_types_supported = new[] { "authorization_code", "refresh_token" },
+                token_endpoint_auth_methods_supported = new[] { "client_secret_post", "client_secret_basic" },
+                code_challenge_methods_supported = new[] { "S256" },
+                scopes_supported = new[] { "mcp:tools" }
+            });
+        }).AllowAnonymous();
+
+        app.MapGet("/admin/api/health", (AdminNonceProvider nonce) =>
+            Results.Ok(new { status = "ok", phase = 1, csrfHeader = "X-Haspra-Csrf" })).AllowAnonymous();
+
+        app.MapPost("/admin/api/controls/pause", (PauseToggleRequest body, ISystemControlState control) =>
+        {
+            control.SetPaused(body.Paused);
+            return Results.Ok(new { isPaused = control.IsPaused });
+        }).AllowAnonymous();
+
+        return app;
+    }
+
+    private static string GetOrigin(string publicMcpUrl)
+    {
+        if (Uri.TryCreate(publicMcpUrl, UriKind.Absolute, out var uri))
+            return uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+        return "http://127.0.0.1:5100";
+    }
+
+    public sealed record PauseToggleRequest(bool Paused);
+}
