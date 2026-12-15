@@ -37,16 +37,30 @@ public sealed class AuditBehavior<TRequest, TResponse>(
         var isSuccess = response is not IHaspraResult res || res.IsSuccess;
         var error = (response as IHaspraResult)?.Error;
 
-        var decision = isSuccess ? "ALLOWED" : "BLOCKED";
+        var isGate4Rejection = !isSuccess && error?.ErrorCode is
+            HaspraErrorCodes.ApprovalRejected or
+            HaspraErrorCodes.ApprovalTimeout or
+            HaspraErrorCodes.ClientDisconnected;
+
+        var decision = isSuccess
+            ? (requestContext.AuditDecision ?? "ALLOWED")
+            : (requestContext.AuditDecision ?? (isGate4Rejection ? "REJECTED" : "BLOCKED"));
         var gate = isSuccess ? 5 : Math.Clamp(error?.Gate ?? 2, 1, 5);
         var rawSummary = isSuccess
-            ? $"{mcpRequest.ToolName} completed"
-            : $"{mcpRequest.ToolName} blocked: {error?.Message ?? "Failed"}";
+            ? (requestContext.AuditSummary ?? $"{mcpRequest.ToolName} completed")
+            : (requestContext.AuditSummary ?? $"{mcpRequest.ToolName} {(isGate4Rejection ? "rejected" : "blocked")}: {error?.Message ?? "Failed"}");
 
+        var touchedSource = requestContext.AuditTouchedFiles ?? mcpRequest.TargetRelativePaths;
         var redactedSummary = outputRedactor.Redact(rawSummary);
         var detailsDto = new AuditEntryDetailsDto(
-            DecisionReason: outputRedactor.Redact(isSuccess ? "Read-only auto-allowed" : (error?.Message ?? "Blocked")),
-            TouchedFiles: mcpRequest.TargetRelativePaths.Select(outputRedactor.Redact).ToArray());
+            DecisionReason: outputRedactor.Redact(
+                requestContext.AuditDecisionReason ?? (isSuccess ? "Read-only auto-allowed" : (error?.Message ?? "Blocked"))),
+            TouchedFiles: touchedSource.Select(outputRedactor.Redact).ToArray(),
+            OutputBytes: requestContext.AuditOutputBytes,
+            OutputCapBytes: requestContext.AuditOutputCapBytes,
+            SpillId: requestContext.AuditSpillId,
+            RejectReason: requestContext.AuditRejectReason is null ? null : outputRedactor.Redact(requestContext.AuditRejectReason),
+            Command: requestContext.AuditCommand is null ? null : outputRedactor.Redact(requestContext.AuditCommand));
 
         var detailsJson = outputRedactor.Redact(JsonSerializer.Serialize(detailsDto, JsonOptions));
 

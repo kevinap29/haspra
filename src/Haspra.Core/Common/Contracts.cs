@@ -3,11 +3,29 @@ namespace Haspra.Core.Common;
 public interface IHaspraRequestContext
 {
     string RequestId { get; }
+    string? AuditDecision { get; set; }
+    string? AuditDecisionReason { get; set; }
+    string? AuditSummary { get; set; }
+    IReadOnlyList<string>? AuditTouchedFiles { get; set; }
+    long? AuditOutputBytes { get; set; }
+    long? AuditOutputCapBytes { get; set; }
+    string? AuditSpillId { get; set; }
+    string? AuditRejectReason { get; set; }
+    string? AuditCommand { get; set; }
 }
 
 public sealed class HaspraRequestContext : IHaspraRequestContext
 {
     public string RequestId { get; } = Guid.NewGuid().ToString("N")[..12];
+    public string? AuditDecision { get; set; }
+    public string? AuditDecisionReason { get; set; }
+    public string? AuditSummary { get; set; }
+    public IReadOnlyList<string>? AuditTouchedFiles { get; set; }
+    public long? AuditOutputBytes { get; set; }
+    public long? AuditOutputCapBytes { get; set; }
+    public string? AuditSpillId { get; set; }
+    public string? AuditRejectReason { get; set; }
+    public string? AuditCommand { get; set; }
 }
 
 public sealed record AuditEntryDetailsDto(
@@ -218,14 +236,31 @@ public interface IHaspraEventBroadcaster
 public interface ISystemControlState
 {
     bool IsPaused { get; }
+    string AutoApproveMode { get; }
     void SetPaused(bool paused);
+    void SetAutoApproveMode(string mode);
 }
 
 public sealed class SystemControlState : ISystemControlState
 {
     private volatile bool _isPaused;
+    private volatile string _autoApproveMode = "off";
+
     public bool IsPaused => _isPaused;
+    public string AutoApproveMode => _autoApproveMode;
+
     public void SetPaused(bool paused) => _isPaused = paused;
+
+    public void SetAutoApproveMode(string mode)
+    {
+        var normalized = (mode ?? "off").Trim().ToLowerInvariant();
+        if (normalized is not ("off" or "safe" or "full"))
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode), $"Unsupported auto-approve mode '{mode}'.");
+        }
+
+        _autoApproveMode = normalized;
+    }
 }
 
 public sealed record EditHunkSpec(
@@ -391,4 +426,166 @@ public interface IControlledProcessRunner
     Task<Result<ControlledProcessResult>> ExecuteAsync(
         ControlledProcessRequest request,
         CancellationToken ct = default);
+}
+
+public sealed record LoopBreakerStatusDto(
+    bool Triggered,
+    string? Reason,
+    int MutationsInWindow,
+    int MaxMutationsPerMinute,
+    int ConsecutiveFailures,
+    int MaxConsecutiveFailures,
+    string? LastFailedCommand);
+
+public sealed record SystemModeDto(
+    string AutoApproveMode,
+    bool IsPaused,
+    LoopBreakerStatusDto LoopBreaker);
+
+public sealed record SessionRuleDto(
+    string Id,
+    string Tool,
+    string Workspace,
+    string Pattern,
+    string Label,
+    string CreatedUtc,
+    int HitCount);
+
+public sealed record SessionScopeOptionDto(
+    string Scope,
+    string Label);
+
+public sealed record CheckApprovalPayloadDto(
+    string? Preset,
+    string Executable,
+    IReadOnlyList<string> Arguments,
+    string WorkingDir,
+    string GuardrailStatus,
+    IReadOnlyList<string> GuardrailRulesChecked);
+
+public sealed record OAuthApprovalPayloadDto(
+    string ClientId,
+    string ClientName,
+    string RedirectHost,
+    string RedirectUri,
+    string Scope,
+    string PkceMethod,
+    string SourceIp,
+    int AccessTokenTtlHours,
+    int RefreshTokenTtlDays);
+
+public sealed record PendingApprovalDto(
+    string Id,
+    string RequestId,
+    string Tool,
+    string Workspace,
+    string Branch,
+    string CreatedUtc,
+    string ExpiresUtc,
+    int TimeoutSeconds,
+    string LastHeartbeatUtc,
+    bool HighRisk,
+    string? HighRiskReason,
+    IReadOnlyList<SessionScopeOptionDto> SessionScopeOptions,
+    EditApprovalPayloadDto? EditPayload = null,
+    CheckApprovalPayloadDto? CheckPayload = null,
+    OAuthApprovalPayloadDto? OAuthPayload = null);
+
+public sealed record ApprovalRequestSpec(
+    string RequestId,
+    string Tool,
+    string Workspace,
+    string Branch,
+    bool HighRisk,
+    string? HighRiskReason,
+    IReadOnlyList<SessionScopeOptionDto> SessionScopeOptions,
+    EditApprovalPayloadDto? EditPayload = null,
+    CheckApprovalPayloadDto? CheckPayload = null,
+    OAuthApprovalPayloadDto? OAuthPayload = null,
+    int? OverrideTimeoutSeconds = null);
+
+public sealed record ApprovalDecisionOutcome(
+    string ApprovalId,
+    string Decision,
+    string? SessionScope,
+    string? Reason,
+    SessionRuleDto? CreatedSessionRule = null);
+
+public sealed record ApprovalResolveResponse(
+    string Id,
+    string Status);
+
+public interface IApprovalGateService
+{
+    IReadOnlyList<PendingApprovalDto> GetPendingApprovals();
+
+    Task<Result<ApprovalDecisionOutcome>> WaitForApprovalAsync(
+        ApprovalRequestSpec spec,
+        Func<int, string, Task>? onProgressHeartbeat = null,
+        CancellationToken ct = default);
+
+    Task<Result<ApprovalResolveResponse>> ResolveAsync(
+        string id,
+        string decision,
+        string? sessionScope = null,
+        string? reason = null,
+        CancellationToken ct = default);
+
+    Task RejectAllPendingAsync(string reason, CancellationToken ct = default);
+}
+
+public interface ISessionRuleStore
+{
+    IReadOnlyList<SessionRuleDto> GetRules();
+
+    Task<SessionRuleDto> AddRuleAsync(
+        string tool,
+        string workspace,
+        string pattern,
+        string label,
+        CancellationToken ct = default);
+
+    SessionRuleDto? TryMatchApplyEdits(
+        string workspace,
+        IReadOnlyList<string> relativePaths,
+        bool containsDelete);
+
+    SessionRuleDto? TryMatchRunChecks(
+        string workspace,
+        string? preset,
+        string? executable,
+        IReadOnlyList<string>? arguments);
+
+    Task<bool> RemoveRuleAsync(string id, CancellationToken ct = default);
+
+    Task ClearAllAsync(CancellationToken ct = default);
+}
+
+public sealed record LoopBreakerCheckResult(
+    bool JustTripped,
+    string? Reason,
+    LoopBreakerStatusDto Status);
+
+public interface ILoopBreaker
+{
+    LoopBreakerStatusDto GetStatus();
+    SystemModeDto GetSystemModeSnapshot();
+
+    Task<LoopBreakerCheckResult> RecordMutationAttemptAsync(
+        string workspaceAlias,
+        string tool,
+        string normalizedActionKey,
+        CancellationToken ct = default);
+
+    Task<LoopBreakerCheckResult> RecordActionOutcomeAsync(
+        string workspaceAlias,
+        string tool,
+        string normalizedActionKey,
+        bool succeeded,
+        string commandLabel,
+        CancellationToken ct = default);
+
+    void ResetOnModeChange();
+
+    Task<SystemModeDto> DismissAsync(CancellationToken ct = default);
 }

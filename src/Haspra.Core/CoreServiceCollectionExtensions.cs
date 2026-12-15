@@ -1,6 +1,7 @@
 using FluentValidation;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
+using Haspra.Core.Features.Approvals;
 using Haspra.Core.Features.McpTools;
 using Haspra.Core.Features.Security;
 using Haspra.Core.Mediator;
@@ -17,6 +18,9 @@ public static class CoreServiceCollectionExtensions
     {
         services.AddSingleton<IValidateOptions<HaspraOptions>, HaspraOptionsValidator>();
         services.AddSingleton<ISystemControlState, SystemControlState>();
+        services.AddSingleton<ISessionRuleStore, SessionRuleStore>();
+        services.AddSingleton<ILoopBreaker, LoopBreaker>();
+        services.AddSingleton<IApprovalGateService, ApprovalGateService>();
         services.AddScoped<IHaspraRequestContext, HaspraRequestContext>();
 
         services.AddSingleton<SqlitePragmaConnectionInterceptor>();
@@ -46,7 +50,12 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<IRequestHandler<ReadSlicesQuery, Result<ReadSlicesOutput>>, ReadSlicesHandler>();
         services.AddScoped<IRequestHandler<GitStatusDiffQuery, Result<GitStatusDiffOutput>>, GitStatusDiffHandler>();
         services.AddScoped<IRequestHandler<LoadSdlcContextQuery, Result<LoadSdlcContextOutput>>, LoadSdlcContextHandler>();
+        services.AddScoped<IRequestHandler<ApplyEditsCommand, Result<ApplyEditsOutput>>, ApplyEditsHandler>();
+        services.AddScoped<IRequestHandler<RunChecksCommand, Result<RunChecksOutput>>, RunChecksHandler>();
+        services.AddScoped<IRequestHandler<ResolveApprovalCommand, Result<ApprovalResolveResponse>>, ResolveApprovalHandler>();
         services.AddScoped<IRequestHandler<SetPausedCommand, Result<SetPausedOutput>>, SetPausedHandler>();
+        services.AddScoped<IRequestHandler<SetAutoApproveCommand, Result<SystemModeDto>>, SetAutoApproveHandler>();
+        services.AddScoped<IRequestHandler<DismissLoopBreakerCommand, Result<SystemModeDto>>, DismissLoopBreakerHandler>();
 
         return services;
     }

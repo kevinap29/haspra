@@ -66,7 +66,7 @@ public sealed class SecurityGateBehavior<TRequest, TResponse>(
                     continue;
                 }
 
-                var guard = pathGuard.ResolveAndValidatePath(workspace.RootPath, relPath, allowNonExistentTarget: false);
+                var guard = pathGuard.ResolveAndValidatePath(workspace.RootPath, relPath, allowNonExistentTarget: mcpRequest.AllowNonExistentTargets);
                 if (!guard.IsAllowed)
                 {
                     return TResponse.CreateFailure(guard.Error!);

@@ -4,6 +4,7 @@ using Haspra.Core.Common;
 using Haspra.Core.Features.McpTools;
 using Haspra.Core.Mediator;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -22,6 +23,19 @@ public sealed record FileSliceArg(
     [property: Description("Relative file path inside the workspace.")] string Path,
     [property: Description("1-based inclusive start line.")] int StartLine,
     [property: Description("1-based inclusive end line.")] int EndLine);
+
+public sealed record EditHunkArg(
+    [property: Description("Exact target substring to match in the file (LF-normalized).")] string Target,
+    [property: Description("Replacement text.")] string Replacement,
+    [property: Description("Optional 1-based inclusive start line for disambiguation.")] int? StartLine = null,
+    [property: Description("Optional 1-based inclusive end line for disambiguation.")] int? EndLine = null,
+    [property: Description("Replace all occurrences instead of failing on ambiguity (default false).")] bool ReplaceAll = false);
+
+public sealed record EditFileOperationArg(
+    [property: Description("Relative file path inside the workspace.")] string Path,
+    [property: Description("Operation type: 'edit', 'create', 'overwrite', or 'delete'.")] string Op,
+    [property: Description("Full file content (required for 'create' and 'overwrite').")] string? Content = null,
+    [property: Description("1..50 exact replacement hunks (required for 'edit').")] IReadOnlyList<EditHunkArg>? Hunks = null);
 
 [McpServerToolType]
 public sealed class HaspraMcpTools(
@@ -110,6 +124,77 @@ public sealed class HaspraMcpTools(
         ExecuteToolAsync(
             "load_sdlc_context",
             () => mediator.SendAsync(new LoadSdlcContextQuery(category, name), ct));
+
+    [McpServerTool(Name = "apply_edits")]
+    [Description("Atomically apply 1..50 file edits/creates/overwrites/deletes on a workspace with TOCTOU SHA-256 verification and Gate 3-4 approval (dryRun=true returns preview diff only).")]
+    public Task<CallToolResult> ApplyEditsAsync(
+        [Description("Registered workspace alias.")] string workspace,
+        [Description("1 to 50 file operations (edit, create, overwrite, delete).")] IReadOnlyList<EditFileOperationArg> edits,
+        [Description("When true, runs Gate 1-2 and atomic pre-check and returns unified diff preview without writing disk or prompting Gate 4 (default false).")] bool dryRun = false,
+        IProgress<ProgressNotificationValue>? progress = null,
+        CancellationToken ct = default) =>
+        ExecuteToolAsync(
+            "apply_edits",
+            () =>
+            {
+                var mapped = (edits ?? [])
+                    .Select(e => new EditFileOperationSpec(
+                        Path: e.Path,
+                        Op: e.Op,
+                        Content: e.Content,
+                        Hunks: e.Hunks?
+                            .Select(h => new EditHunkSpec(
+                                Target: h.Target,
+                                Replacement: h.Replacement,
+                                StartLine: h.StartLine,
+                                EndLine: h.EndLine,
+                                ReplaceAll: h.ReplaceAll))
+                            .ToList()))
+                    .ToList();
+                return mediator.SendAsync(
+                    new ApplyEditsCommand(workspace, dryRun, mapped, CreateProgressCallback(progress)),
+                    ct);
+            });
+
+    [McpServerTool(Name = "run_checks")]
+    [Description("Run an allowlisted verification command (dotnet, npm, node, python, read-only git) or preset 'verify_gate' through SdlcGuardrailBridge, Gate 3-4 approval, and per-process OS guards.")]
+    public Task<CallToolResult> RunChecksAsync(
+        [Description("Registered workspace alias.")] string workspace,
+        [Description("Optional preset ('verify_gate'); mutually exclusive with executable.")] string? preset = null,
+        [Description("Optional flags for verify_gate: '--skip-security', '--strict'.")] IReadOnlyList<string>? presetFlags = null,
+        [Description("Allowlisted executable: 'dotnet', 'npm', 'node', 'python', or 'git'; mutually exclusive with preset.")] string? executable = null,
+        [Description("Direct ArgumentList passed without shell wrapper.")] IReadOnlyList<string>? arguments = null,
+        [Description("Optional relative working directory inside the workspace (default '.').")] string? cwd = null,
+        [Description("Timeout in seconds (default 120, max 600).")] int? timeoutSeconds = null,
+        IProgress<ProgressNotificationValue>? progress = null,
+        CancellationToken ct = default) =>
+        ExecuteToolAsync(
+            "run_checks",
+            () => mediator.SendAsync(
+                new RunChecksCommand(
+                    Workspace: workspace,
+                    Preset: preset,
+                    PresetFlags: presetFlags,
+                    Executable: executable,
+                    Arguments: arguments,
+                    Cwd: cwd,
+                    TimeoutSeconds: timeoutSeconds,
+                    OnProgressHeartbeat: CreateProgressCallback(progress)),
+                ct));
+
+    private static Func<int, string, Task>? CreateProgressCallback(IProgress<ProgressNotificationValue>? progress)
+    {
+        if (progress is null) return null;
+        return (elapsedSeconds, message) =>
+        {
+            progress.Report(new ProgressNotificationValue
+            {
+                Progress = elapsedSeconds,
+                Message = message
+            });
+            return Task.CompletedTask;
+        };
+    }
 
     private async Task<CallToolResult> ExecuteToolAsync<T>(
         string toolName,

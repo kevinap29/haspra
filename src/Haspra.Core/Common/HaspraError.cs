@@ -23,6 +23,8 @@ public static class HaspraErrorCodes
     public const string ApprovalRejected = "APPROVAL_REJECTED";
     public const string ApprovalTimeout = "APPROVAL_TIMEOUT";
     public const string ApprovalQueueFull = "APPROVAL_QUEUE_FULL";
+    public const string ApprovalNotFound = "APPROVAL_NOT_FOUND";
+    public const string ApprovalAlreadyResolved = "APPROVAL_ALREADY_RESOLVED";
     public const string ClientDisconnected = "CLIENT_DISCONNECTED";
     public const string ConflictModifiedOnDisk = "CONFLICT_MODIFIED_ON_DISK";
     public const string FileAlreadyExists = "FILE_ALREADY_EXISTS";
@@ -40,5 +42,7 @@ public static class HaspraErrorCodes
     public const string PayloadTooLarge = "PAYLOAD_TOO_LARGE";
     public const string CsrfInvalid = "CSRF_INVALID";
     public const string SpillNotFound = "SPILL_NOT_FOUND";
+    public const string ProcessNotFound = "PROCESS_NOT_FOUND";
+    public const string PathNotFound = "PATH_NOT_FOUND";
     public const string InternalError = "INTERNAL_ERROR";
 }

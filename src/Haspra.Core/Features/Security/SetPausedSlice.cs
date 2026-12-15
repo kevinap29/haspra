@@ -7,12 +7,16 @@ public sealed record SetPausedCommand(bool Paused) : IRequest<Result<SetPausedOu
 
 public sealed record SetPausedOutput(bool IsPaused);
 
-public sealed class SetPausedHandler(ISystemControlState controlState)
+public sealed class SetPausedHandler(
+    ISystemControlState controlState,
+    ILoopBreaker loopBreaker,
+    IHaspraEventBroadcaster broadcaster)
     : IRequestHandler<SetPausedCommand, Result<SetPausedOutput>>
 {
-    public Task<Result<SetPausedOutput>> HandleAsync(SetPausedCommand request, CancellationToken ct = default)
+    public async Task<Result<SetPausedOutput>> HandleAsync(SetPausedCommand request, CancellationToken ct = default)
     {
         controlState.SetPaused(request.Paused);
-        return Task.FromResult(Result<SetPausedOutput>.Success(new SetPausedOutput(controlState.IsPaused)));
+        await broadcaster.PublishAsync("mode_changed", loopBreaker.GetSystemModeSnapshot(), ct).ConfigureAwait(false);
+        return Result<SetPausedOutput>.Success(new SetPausedOutput(controlState.IsPaused));
     }
 }

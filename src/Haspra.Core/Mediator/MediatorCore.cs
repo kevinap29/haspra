@@ -12,6 +12,7 @@ public interface IMcpToolRequest
     string ToolName { get; }
     string WorkspaceAlias { get; }
     IReadOnlyList<string> TargetRelativePaths { get; }
+    bool AllowNonExistentTargets => false;
 }
 
 public interface IRequestHandler<in TRequest, TResponse>

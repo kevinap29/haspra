@@ -1,0 +1,279 @@
+using FluentValidation;
+using Haspra.Core.Common;
+using Haspra.Core.Data;
+using Haspra.Core.Features.Approvals;
+using Haspra.Core.Mediator;
+using Microsoft.EntityFrameworkCore;
+
+namespace Haspra.Core.Features.McpTools;
+
+public sealed record ApplyEditsCommand(
+    string Workspace,
+    bool DryRun,
+    IReadOnlyList<EditFileOperationSpec> Edits,
+    Func<int, string, Task>? OnProgressHeartbeat = null)
+    : IRequest<Result<ApplyEditsOutput>>, IMcpToolRequest
+{
+    public string ToolName => "apply_edits";
+    public string WorkspaceAlias => Workspace;
+    public IReadOnlyList<string> TargetRelativePaths =>
+        Edits?.Select(e => e.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToArray() ?? [];
+    public bool AllowNonExistentTargets => true;
+}
+
+public sealed record ApplyEditsOutput(
+    bool Applied,
+    bool DryRun,
+    string Decision,
+    IReadOnlyList<AppliedEditFileResult> Files,
+    string? DiffPreview = null);
+
+public sealed class ApplyEditsCommandValidator : AbstractValidator<ApplyEditsCommand>
+{
+    public ApplyEditsCommandValidator()
+    {
+        RuleFor(x => x.Workspace)
+            .NotEmpty()
+            .WithMessage("Workspace alias is required.");
+
+        RuleFor(x => x.Edits)
+            .NotNull()
+            .Must(e => e is not null && e.Count is >= 1 and <= 50)
+            .WithMessage("Edits must contain between 1 and 50 file operations.");
+
+        RuleForEach(x => x.Edits).ChildRules(edit =>
+        {
+            edit.RuleFor(e => e.Path)
+                .NotEmpty()
+                .WithMessage("Each edit operation must specify a relative path.");
+
+            edit.RuleFor(e => e.Op)
+                .NotEmpty()
+                .Must(op => op is not null && op.Trim().ToLowerInvariant() is "edit" or "create" or "overwrite" or "delete")
+                .WithMessage("Edit op must be 'edit', 'create', 'overwrite', or 'delete'.");
+
+            edit.When(e => string.Equals(e.Op?.Trim(), "edit", StringComparison.OrdinalIgnoreCase), () =>
+            {
+                edit.RuleFor(e => e.Hunks)
+                    .NotNull()
+                    .Must(h => h is not null && h.Count is >= 1 and <= 50)
+                    .WithMessage("Edit op 'edit' requires 1..50 hunks.");
+            });
+
+            edit.When(
+                e => e.Op is not null && e.Op.Trim().ToLowerInvariant() is "create" or "overwrite",
+                () =>
+                {
+                    edit.RuleFor(e => e.Content)
+                        .NotNull()
+                        .WithMessage("Edit op 'create' and 'overwrite' require non-null content.");
+                });
+        });
+    }
+}
+
+public sealed class ApplyEditsHandler(
+    IDbContextFactory<HaspraDbContext> dbContextFactory,
+    IGitContextService gitContextService,
+    IAtomicEditEngine atomicEditEngine,
+    ISystemControlState controlState,
+    ISessionRuleStore sessionRuleStore,
+    ILoopBreaker loopBreaker,
+    IApprovalGateService approvalGateService,
+    IHaspraRequestContext requestContext)
+    : IRequestHandler<ApplyEditsCommand, Result<ApplyEditsOutput>>
+{
+    public async Task<Result<ApplyEditsOutput>> HandleAsync(ApplyEditsCommand request, CancellationToken ct = default)
+    {
+        await using var db = await dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var workspace = await db.Workspaces
+            .AsNoTracking()
+            .FirstOrDefaultAsync(w => w.Alias == request.Workspace, ct)
+            .ConfigureAwait(false);
+
+        if (workspace is null)
+        {
+            return Result<ApplyEditsOutput>.Failure(
+                HaspraErrorCodes.WorkspaceNotFound,
+                Gate: 2,
+                Message: $"Workspace '{request.Workspace}' is not registered.");
+        }
+
+        // Gate 2: Workspace Policy ReadOnly Lock
+        if (string.Equals(workspace.Policy, "ReadOnly", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<ApplyEditsOutput>.Failure(
+                HaspraErrorCodes.WorkspaceReadOnly,
+                Gate: 2,
+                Message: $"Workspace '{workspace.Alias}' is configured as ReadOnly; apply_edits is forbidden.");
+        }
+
+        // Gate 2: Protected Git Branch Lock
+        var protectedBranches = workspace.GetProtectedBranches();
+        var branchInfo = await gitContextService
+            .GetBranchInfoAsync(workspace.RootPath, protectedBranches, ct)
+            .ConfigureAwait(false);
+
+        if (branchInfo.IsOnProtectedBranch)
+        {
+            return Result<ApplyEditsOutput>.Failure(
+                HaspraErrorCodes.ProtectedBranch,
+                Gate: 2,
+                Message: $"Mutations are blocked on protected branch '{branchInfo.CurrentBranch}' in workspace '{workspace.Alias}'.");
+        }
+
+        var normalizedActionKey = string.Join(
+            ';',
+            request.Edits
+                .Select(e => $"{(e.Op ?? "").Trim().ToLowerInvariant()}:{(e.Path ?? "").Replace('\\', '/').Trim().TrimStart('/')}")
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase));
+
+        // Atomic in-memory Pre-Check (validates paths, binary detection, preconditions, hunks, BaseFileHash)
+        var prepareRes = await atomicEditEngine
+            .PrepareAsync(workspace.RootPath, request.Edits, ct)
+            .ConfigureAwait(false);
+
+        if (prepareRes.IsFailure)
+        {
+            if (!request.DryRun)
+            {
+                await loopBreaker.RecordActionOutcomeAsync(
+                    workspace.Alias,
+                    "apply_edits",
+                    normalizedActionKey,
+                    succeeded: false,
+                    commandLabel: $"apply_edits ({normalizedActionKey})",
+                    ct).ConfigureAwait(false);
+            }
+
+            return Result<ApplyEditsOutput>.Failure(prepareRes.Error!);
+        }
+
+        var plan = prepareRes.Value!;
+        var touchedFiles = plan.Files.Select(f => f.RelativePath).ToArray();
+        requestContext.AuditTouchedFiles = touchedFiles;
+
+        // Dry-Run stops cleanly after Gate 1-2 + Pre-Check (no Gate 4, no disk write)
+        if (request.DryRun)
+        {
+            requestContext.AuditDecision = "ALLOWED";
+            requestContext.AuditDecisionReason = "Dry-run preview (no disk write)";
+            requestContext.AuditSummary = $"apply_edits dry-run preview ({plan.Files.Count} file(s), +{plan.ApprovalPayload.TotalAdditions}/-{plan.ApprovalPayload.TotalDeletions})";
+
+            var previewFiles = plan.Files.Select(f => new AppliedEditFileResult(
+                Path: f.RelativePath,
+                Op: f.Op,
+                Additions: f.Additions,
+                Deletions: f.Deletions,
+                NewFileHash: null)).ToList();
+
+            return Result<ApplyEditsOutput>.Success(new ApplyEditsOutput(
+                Applied: false,
+                DryRun: true,
+                Decision: "ALLOWED",
+                Files: previewFiles,
+                DiffPreview: plan.DiffPreview));
+        }
+
+        // Gate 3: Loop Breaker rate tracking (auto-drops Auto-Approve -> OFF on >10 mutations/60s)
+        await loopBreaker.RecordMutationAttemptAsync(
+            workspace.Alias,
+            "apply_edits",
+            normalizedActionKey,
+            ct).ConfigureAwait(false);
+
+        var containsDelete = plan.Files.Any(f => string.Equals(f.Op, "delete", StringComparison.OrdinalIgnoreCase));
+
+        // Gate 3 Precedence: SessionRule > Workspace.AutoApproveOverride (AlwaysAsk / Safe) > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
+        string decision;
+        string decisionReason;
+
+        var matchedRule = sessionRuleStore.TryMatchApplyEdits(workspace.Alias, touchedFiles, containsDelete);
+        if (matchedRule is not null)
+        {
+            decision = "SESSION";
+            decisionReason = $"Matched session rule '{matchedRule.Pattern}'";
+        }
+        else
+        {
+            var effectiveMode = Gate3PolicyEvaluator.ComputeEffectiveAutoApproveMode(
+                controlState.AutoApproveMode,
+                workspace.AutoApproveOverride);
+
+            if (effectiveMode == "full")
+            {
+                decision = "AUTO";
+                decisionReason = "Auto-Approve (Full)";
+            }
+            else if (effectiveMode == "safe" && !containsDelete)
+            {
+                decision = "AUTO";
+                decisionReason = "Auto-Approve (Safe)";
+            }
+            else
+            {
+                // Gate 4: Manual Approval Queue
+                var scopeOptions = Gate3PolicyEvaluator.BuildApplyEditsScopeOptions(workspace.Alias, plan);
+                var approvalSpec = new ApprovalRequestSpec(
+                    RequestId: requestContext.RequestId,
+                    Tool: "apply_edits",
+                    Workspace: workspace.Alias,
+                    Branch: branchInfo.CurrentBranch ?? "n/a",
+                    HighRisk: containsDelete,
+                    HighRiskReason: containsDelete ? "High Risk — Manual Only in Safe Mode" : null,
+                    SessionScopeOptions: scopeOptions,
+                    EditPayload: plan.ApprovalPayload);
+
+                var gate4Res = await approvalGateService
+                    .WaitForApprovalAsync(approvalSpec, request.OnProgressHeartbeat, ct)
+                    .ConfigureAwait(false);
+
+                if (gate4Res.IsFailure)
+                {
+                    if (gate4Res.Error!.ErrorCode == HaspraErrorCodes.ApprovalRejected)
+                    {
+                        requestContext.AuditRejectReason = gate4Res.Error.Message;
+                    }
+
+                    return Result<ApplyEditsOutput>.Failure(gate4Res.Error);
+                }
+
+                var outcome = gate4Res.Value!;
+                decision = outcome.Decision == "session" ? "SESSION" : "APPROVED";
+                decisionReason = outcome.Decision == "session"
+                    ? $"Approved for session ({outcome.SessionScope})"
+                    : "Manually approved once";
+            }
+        }
+
+        // Gate 5: Per-Workspace Write Lock, TOCTOU BaseFileHash re-check, atomic write + journaled rollback
+        var commitRes = await atomicEditEngine
+            .CommitAsync(workspace.Alias, workspace.RootPath, plan, ct)
+            .ConfigureAwait(false);
+
+        await loopBreaker.RecordActionOutcomeAsync(
+            workspace.Alias,
+            "apply_edits",
+            normalizedActionKey,
+            succeeded: commitRes.IsSuccess,
+            commandLabel: $"apply_edits ({normalizedActionKey})",
+            ct).ConfigureAwait(false);
+
+        if (commitRes.IsFailure)
+        {
+            return Result<ApplyEditsOutput>.Failure(commitRes.Error!);
+        }
+
+        requestContext.AuditDecision = decision;
+        requestContext.AuditDecisionReason = decisionReason;
+        requestContext.AuditSummary =
+            $"apply_edits committed {commitRes.Value!.Files.Count} file(s) (+{plan.ApprovalPayload.TotalAdditions}/-{plan.ApprovalPayload.TotalDeletions})";
+
+        return Result<ApplyEditsOutput>.Success(new ApplyEditsOutput(
+            Applied: true,
+            DryRun: false,
+            Decision: decision,
+            Files: commitRes.Value.Files,
+            DiffPreview: null));
+    }
+}

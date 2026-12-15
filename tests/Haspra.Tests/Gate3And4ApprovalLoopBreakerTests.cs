@@ -1,0 +1,706 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using Haspra.Core;
+using Haspra.Core.Common;
+using Haspra.Core.Data;
+using Haspra.Core.Features.Approvals;
+using Haspra.Core.Features.McpTools;
+using Haspra.Core.Features.Security;
+using Haspra.Core.Mediator;
+using Haspra.Execution;
+using Haspra.Security;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Xunit;
+
+namespace Haspra.Tests;
+
+[Collection("HostEnvTests")]
+public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
+{
+    private readonly TestWorkspaceFixture _fixture = new();
+
+    private (ServiceProvider Provider, ConcurrentQueue<(string EventName, object Payload)> Events) BuildServicesWithEvents(
+        Action<HaspraOptions>? configure = null)
+    {
+        var events = new ConcurrentQueue<(string, object)>();
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
+        services.Configure<HaspraOptions>(opts =>
+        {
+            opts.SdlcBundlePath = null; // SilentSkip unless explicitly configured by test
+            opts.ApprovalTimeoutSeconds = 10;
+            opts.Workspaces =
+            [
+                new WorkspaceSeedOptions
+                {
+                    Alias = "demo",
+                    RootPath = _fixture.WorkspaceDir,
+                    Enabled = true,
+                    Policy = "AskApprove",
+                    AutoApproveOverride = "FollowGlobal",
+                    ProtectedBranches = ["main", "master", "production"]
+                }
+            ];
+            configure?.Invoke(opts);
+        });
+
+        services.AddHaspraSecurity(overrideDataDir: _fixture.DataDir);
+        services.AddHaspraCore();
+        services.AddHaspraExecution();
+        services.AddSingleton<IHaspraEventBroadcaster>(new CapturingBroadcaster((name, payload) => events.Enqueue((name, payload))));
+
+        var sp = services.BuildServiceProvider();
+        return (sp, events);
+    }
+
+    [Fact]
+    public async Task Precedence_Pause_Gate2_ReadOnly_SessionRule_AlwaysAsk_SafeFull()
+    {
+        var uiDir = Path.Combine(_fixture.WorkspaceDir, "src", "ui");
+        Directory.CreateDirectory(uiDir);
+        var filePath = Path.Combine(uiDir, "View.cs");
+        await File.WriteAllTextAsync(filePath, "var v = 1;\n", new UTF8Encoding(false));
+
+        var roDir = Path.Combine(_fixture.TempRoot, "ro-ws");
+        var askDir = Path.Combine(_fixture.TempRoot, "ask-ws");
+        Directory.CreateDirectory(roDir);
+        Directory.CreateDirectory(askDir);
+        await File.WriteAllTextAsync(Path.Combine(roDir, "a.txt"), "hello\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(askDir, "b.txt"), "hello\n", new UTF8Encoding(false));
+
+        var (sp, _) = BuildServicesWithEvents(opts =>
+        {
+            opts.Workspaces.Add(new WorkspaceSeedOptions
+            {
+                Alias = "readonly-ws",
+                RootPath = roDir,
+                Enabled = true,
+                Policy = "ReadOnly",
+                AutoApproveOverride = "FollowGlobal"
+            });
+            opts.Workspaces.Add(new WorkspaceSeedOptions
+            {
+                Alias = "always-ask-ws",
+                RootPath = askDir,
+                Enabled = true,
+                Policy = "AskApprove",
+                AutoApproveOverride = "AlwaysAsk"
+            });
+        });
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+
+        // Enable Auto-Approve: Full globally
+        controlState.SetAutoApproveMode("full");
+
+        // 1. Pause > everything (Gate 1)
+        controlState.SetPaused(true);
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("demo", false, [new("src/ui/View.cs", "edit", Hunks: [new("v = 1", "v = 2")])]));
+            Assert.True(res.IsFailure);
+            Assert.Equal(HaspraErrorCodes.HaspraPaused, res.Error!.ErrorCode);
+            Assert.Equal(1, res.Error.Gate);
+        }
+        controlState.SetPaused(false);
+
+        // 2. Gate 2 Secret Denylist > Auto-Approve Full
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("demo", false, [new(".env", "create", Content: "SECRET=1")]));
+            Assert.True(res.IsFailure);
+            Assert.Equal(HaspraErrorCodes.SecretDenied, res.Error!.ErrorCode);
+            Assert.Equal(2, res.Error.Gate);
+        }
+
+        // 3. ReadOnly Workspace > Auto-Approve Full & SessionRule
+        await sessionStore.AddRuleAsync("apply_edits", "readonly-ws", "workspace:*", "All");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("readonly-ws", false, [new("a.txt", "overwrite", Content: "mutated\n")]));
+            Assert.True(res.IsFailure);
+            Assert.Equal(HaspraErrorCodes.WorkspaceReadOnly, res.Error!.ErrorCode);
+            Assert.Equal(2, res.Error.Gate);
+        }
+
+        // 4. AlwaysAsk > Auto-Approve Full (must queue into Gate 4 manual!)
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var editTask = med.SendAsync(new ApplyEditsCommand("always-ask-ws", false, [new("b.txt", "overwrite", Content: "manual-1\n")]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.Equal("apply_edits", card.Tool);
+            Assert.Equal("always-ask-ws", card.Workspace);
+
+            var resolveRes = await approvalGate.ResolveAsync(card.Id, "once");
+            Assert.True(resolveRes.IsSuccess);
+
+            var editRes = await editTask;
+            Assert.True(editRes.IsSuccess, editRes.Error?.Message);
+            Assert.Equal("APPROVED", editRes.Value!.Decision);
+        }
+
+        // 5. SessionRule > AlwaysAsk (explicit user session rule bypasses AlwaysAsk!)
+        await sessionStore.AddRuleAsync("apply_edits", "always-ask-ws", "workspace:*", "Allow workspace");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("always-ask-ws", false, [new("b.txt", "overwrite", Content: "session-2\n")]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("SESSION", res.Value!.Decision);
+        }
+
+        // 6. Auto-Approve Full auto-approves FollowGlobal workspace
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("demo", false, [new("src/ui/View.cs", "edit", Hunks: [new("v = 1", "v = 2")])]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("AUTO", res.Value!.Decision);
+        }
+    }
+
+    [Fact]
+    public async Task DeleteOp_IsManualOnlyInSafeMode_AndAutoApprovedInFullMode()
+    {
+        var f1 = Path.Combine(_fixture.WorkspaceDir, "del1.txt");
+        var f2 = Path.Combine(_fixture.WorkspaceDir, "del2.txt");
+        await File.WriteAllTextAsync(f1, "bye-1\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(f2, "bye-2\n", new UTF8Encoding(false));
+
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+
+        // In Safe mode: delete MUST go to Gate 4 manual with HighRisk=true and empty SessionScopeOptions
+        controlState.SetAutoApproveMode("safe");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var delTask = med.SendAsync(new ApplyEditsCommand("demo", false, [new("del1.txt", "delete")]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.True(card.HighRisk);
+            Assert.Contains("Safe Mode", card.HighRiskReason);
+            Assert.Empty(card.SessionScopeOptions);
+
+            // Attempt to Approve for Session on delete must fail validation (card remains pending)
+            var badSession = await approvalGate.ResolveAsync(card.Id, "session", "workspace:*");
+            Assert.True(badSession.IsFailure);
+            Assert.Equal(HaspraErrorCodes.ValidationFailed, badSession.Error!.ErrorCode);
+
+            // Approve once succeeds
+            var okOnce = await approvalGate.ResolveAsync(card.Id, "once");
+            Assert.True(okOnce.IsSuccess);
+
+            var delRes = await delTask;
+            Assert.True(delRes.IsSuccess, delRes.Error?.Message);
+            Assert.Equal("APPROVED", delRes.Value!.Decision);
+            Assert.False(File.Exists(f1));
+        }
+
+        // In Full mode: delete is auto-approved
+        controlState.SetAutoApproveMode("full");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var delRes = await med.SendAsync(new ApplyEditsCommand("demo", false, [new("del2.txt", "delete")]));
+            Assert.True(delRes.IsSuccess, delRes.Error?.Message);
+            Assert.Equal("AUTO", delRes.Value!.Decision);
+            Assert.False(File.Exists(f2));
+        }
+    }
+
+    [Fact]
+    public async Task SessionRuleStore_MultiFileAllMatch_AndNeverMatchesDelete()
+    {
+        var uiDir = Path.Combine(_fixture.WorkspaceDir, "src", "ui");
+        var apiDir = Path.Combine(_fixture.WorkspaceDir, "src", "api");
+        Directory.CreateDirectory(uiDir);
+        Directory.CreateDirectory(apiDir);
+        await File.WriteAllTextAsync(Path.Combine(uiDir, "A.cs"), "a=1\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(uiDir, "B.cs"), "b=1\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(apiDir, "C.cs"), "c=1\n", new UTF8Encoding(false));
+
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "dir:src/ui/*", "UI edits");
+
+        // 1. Multi-file batch where ALL files are under src/ui/* -> SESSION auto-pass
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("demo", false,
+            [
+                new("src/ui/A.cs", "edit", Hunks: [new("a=1", "a=2")]),
+                new("src/ui/B.cs", "edit", Hunks: [new("b=1", "b=2")])
+            ]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("SESSION", res.Value!.Decision);
+        }
+
+        // 2. Multi-file batch where 1 file is under src/ui/* and 1 file is under src/api/* -> MUST go to Gate 4!
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var mixedTask = med.SendAsync(new ApplyEditsCommand("demo", false,
+            [
+                new("src/ui/A.cs", "edit", Hunks: [new("a=2", "a=3")]),
+                new("src/api/C.cs", "edit", Hunks: [new("c=1", "c=2")])
+            ]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            await approvalGate.ResolveAsync(card.Id, "reject", reason: "Keep API untouched");
+
+            var mixedRes = await mixedTask;
+            Assert.True(mixedRes.IsFailure);
+            Assert.Equal(HaspraErrorCodes.ApprovalRejected, mixedRes.Error!.ErrorCode);
+            Assert.Equal("Keep API untouched", mixedRes.Error.Message);
+        }
+
+        // 3. Delete under src/ui/* MUST NOT match dir:src/ui/* rule
+        Assert.Null(sessionStore.TryMatchApplyEdits("demo", ["src/ui/A.cs"], containsDelete: true));
+    }
+
+    [Fact]
+    public async Task LoopBreaker_TripsOn11thMutationIn60s_DropsAutoApproveToOff_AuditsAndRoutesToGate4()
+    {
+        var (sp, events) = BuildServicesWithEvents(opts =>
+        {
+            opts.LoopBreaker.MaxMutationsPerMinute = 10;
+        });
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+        var loopBreaker = sp.GetRequiredService<ILoopBreaker>();
+
+        controlState.SetAutoApproveMode("safe");
+
+        // Mutations 1..10 succeed under Auto-Approve (Safe)
+        for (var i = 1; i <= 10; i++)
+        {
+            using var scope = sp.CreateScope();
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("demo", false,
+                [new($"file_{i:00}.txt", "create", Content: $"v={i}\n")]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("AUTO", res.Value!.Decision);
+        }
+
+        Assert.Equal("safe", controlState.AutoApproveMode);
+        Assert.False(loopBreaker.GetStatus().Triggered);
+
+        // Mutation 11 within 60s MUST trip LoopBreaker -> Auto-Approve drops to OFF -> routes to Gate 4 manual!
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var task11 = med.SendAsync(new ApplyEditsCommand("demo", false,
+                [new("file_11.txt", "create", Content: "v=11\n")]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.Equal("off", controlState.AutoApproveMode);
+            Assert.True(loopBreaker.GetStatus().Triggered);
+            Assert.Equal(11, loopBreaker.GetStatus().MutationsInWindow);
+
+            // Verify mode_changed SSE emitted & LOOP_BREAKER_TRIPPED persisted to SQLite
+            Assert.Contains(events, e => e.EventName == "mode_changed" && e.Payload is SystemModeDto m && m.LoopBreaker.Triggered && m.AutoApproveMode == "off");
+
+            var dbFactory = sp.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+            await using (var db = await dbFactory.CreateDbContextAsync())
+            {
+                Assert.True(await db.AuditEntries.AnyAsync(a => a.ErrorCode == HaspraErrorCodes.LoopBreakerTripped && a.Gate == 3));
+            }
+
+            await approvalGate.ResolveAsync(card.Id, "once");
+            var res11 = await task11;
+            Assert.True(res11.IsSuccess, res11.Error?.Message);
+            Assert.Equal("APPROVED", res11.Value!.Decision);
+        }
+    }
+
+    [Fact]
+    public async Task LoopBreaker_TripsOn3ConsecutiveFailures_RunChecksAndApplyEdits_AndDismissResets()
+    {
+        var failScript = Path.Combine(_fixture.WorkspaceDir, "fail.mjs");
+        await File.WriteAllTextAsync(failScript, "console.error('boom'); process.exit(1);", new UTF8Encoding(false));
+
+        var (sp, _) = BuildServicesWithEvents(opts =>
+        {
+            opts.LoopBreaker.MaxConsecutiveFailures = 3;
+        });
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var loopBreaker = sp.GetRequiredService<ILoopBreaker>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+
+        // Auto-Approve Full so node fail.mjs runs automatically for attempts 1..3
+        controlState.SetAutoApproveMode("full");
+
+        for (var i = 1; i <= 3; i++)
+        {
+            using var scope = sp.CreateScope();
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new RunChecksCommand("demo", Executable: "node", Arguments: [failScript]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal(1, res.Value!.ExitCode);
+        }
+
+        // After 3rd consecutive failure, LoopBreaker tripped & Auto-Approve dropped to OFF
+        Assert.Equal("off", controlState.AutoApproveMode);
+        Assert.True(loopBreaker.GetStatus().Triggered);
+        Assert.Equal(3, loopBreaker.GetStatus().ConsecutiveFailures);
+
+        // 4th attempt MUST go to Gate 4 manual
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var t4 = med.SendAsync(new RunChecksCommand("demo", Executable: "node", Arguments: [failScript]));
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            await approvalGate.ResolveAsync(card.Id, "reject", reason: "Fix script first");
+            var r4 = await t4;
+            Assert.True(r4.IsFailure);
+            Assert.Equal(HaspraErrorCodes.ApprovalRejected, r4.Error!.ErrorCode);
+        }
+
+        // DismissLoopBreakerCommand resets triggered & consecutiveFailures
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var dismiss = await med.SendAsync(new DismissLoopBreakerCommand());
+            Assert.True(dismiss.IsSuccess);
+            Assert.False(dismiss.Value!.LoopBreaker.Triggered);
+            Assert.Equal(0, dismiss.Value.LoopBreaker.ConsecutiveFailures);
+        }
+    }
+
+    [Fact]
+    public async Task ApprovalGate_TimeoutAutoReject_ClientDisconnect_QueueFull21_AndHeartbeat()
+    {
+        var (sp, events) = BuildServicesWithEvents(opts =>
+        {
+            opts.ApprovalTimeoutSeconds = 1;
+            opts.MaxPendingApprovals = 20;
+            opts.OAuth.MaxPendingOAuthApprovals = 3;
+        });
+        using var _ = sp;
+
+        var gate = (ApprovalGateService)sp.GetRequiredService<IApprovalGateService>();
+        gate.HeartbeatInterval = TimeSpan.FromMilliseconds(150);
+
+        // 1. Timeout fail-closed (APPROVAL_TIMEOUT) + progress heartbeat invoked
+        var heartbeats = 0;
+        var timeoutSpec = new ApprovalRequestSpec("req-t1", "apply_edits", "demo", "feature/x", false, null, []);
+        var timeoutRes = await gate.WaitForApprovalAsync(
+            timeoutSpec,
+            onProgressHeartbeat: (_, _) => { Interlocked.Increment(ref heartbeats); return Task.CompletedTask; });
+        Assert.True(timeoutRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.ApprovalTimeout, timeoutRes.Error!.ErrorCode);
+        Assert.True(heartbeats >= 1, "Expected at least 1 progress heartbeat before timeout.");
+        Assert.Contains(events, e => e.EventName == "approval_heartbeat");
+        Assert.Contains(events, e => e.EventName == "approval_resolved");
+
+        // 2. Client disconnect (CLIENT_DISCONNECTED) removes card from queue cleanly
+        using var disconnectCts = new CancellationTokenSource();
+        var discSpec = new ApprovalRequestSpec("req-d1", "apply_edits", "demo", "feature/x", false, null, [], OverrideTimeoutSeconds: 30);
+        var discTask = gate.WaitForApprovalAsync(discSpec, ct: disconnectCts.Token);
+        var discCard = await WaitForSinglePendingAsync(gate);
+        disconnectCts.Cancel();
+
+        var discRes = await discTask;
+        Assert.True(discRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.ClientDisconnected, discRes.Error!.ErrorCode);
+        Assert.Empty(gate.GetPendingApprovals());
+
+        // Resolving an already-cancelled ID returns APPROVAL_ALREADY_RESOLVED (409), unknown returns APPROVAL_NOT_FOUND (404)
+        var resolveCancelled = await gate.ResolveAsync(discCard.Id, "once");
+        Assert.Equal(HaspraErrorCodes.ApprovalAlreadyResolved, resolveCancelled.Error!.ErrorCode);
+        var resolveUnknown = await gate.ResolveAsync("ap_doesnotexist", "once");
+        Assert.Equal(HaspraErrorCodes.ApprovalNotFound, resolveUnknown.Error!.ErrorCode);
+
+        // 3. Queue cap: 20 pending allowed, 21st rejected with APPROVAL_QUEUE_FULL
+        gate.HeartbeatInterval = TimeSpan.FromSeconds(10);
+        using var bulkCts = new CancellationTokenSource();
+        var pendingTasks = new List<Task<Result<ApprovalDecisionOutcome>>>();
+        for (var i = 0; i < 20; i++)
+        {
+            var s = new ApprovalRequestSpec($"req-q-{i}", "apply_edits", "demo", "feature/x", false, null, [], OverrideTimeoutSeconds: 30);
+            pendingTasks.Add(gate.WaitForApprovalAsync(s, ct: bulkCts.Token));
+        }
+
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (gate.GetPendingApprovals().Count < 20 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(15);
+        }
+        Assert.Equal(20, gate.GetPendingApprovals().Count);
+
+        var res21 = await gate.WaitForApprovalAsync(
+            new ApprovalRequestSpec("req-q-21", "apply_edits", "demo", "feature/x", false, null, [], OverrideTimeoutSeconds: 30));
+        Assert.True(res21.IsFailure);
+        Assert.Equal(HaspraErrorCodes.ApprovalQueueFull, res21.Error!.ErrorCode);
+        Assert.True(res21.Error.Retryable);
+
+        await gate.RejectAllPendingAsync("cleanup");
+        await Task.WhenAll(pendingTasks);
+        Assert.Empty(gate.GetPendingApprovals());
+    }
+
+    [Fact]
+    public async Task ProtectedBranchLock_AndDryRunPreview_WorkAsSpecified()
+    {
+        RunGit(_fixture.WorkspaceDir, "init", "-b", "main");
+        RunGit(_fixture.WorkspaceDir, "config", "user.email", "t@haspra.local");
+        RunGit(_fixture.WorkspaceDir, "config", "user.name", "Test");
+        var f = Path.Combine(_fixture.WorkspaceDir, "hello.txt");
+        await File.WriteAllTextAsync(f, "v1\n", new UTF8Encoding(false));
+        RunGit(_fixture.WorkspaceDir, "add", "hello.txt");
+        RunGit(_fixture.WorkspaceDir, "commit", "-m", "init");
+
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        // On protected branch 'main' -> PROTECTED_BRANCH (Gate 2) even with Auto-Approve Full
+        sp.GetRequiredService<ISystemControlState>().SetAutoApproveMode("full");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var blocked = await med.SendAsync(new ApplyEditsCommand("demo", false, [new("hello.txt", "overwrite", Content: "v2\n")]));
+            Assert.True(blocked.IsFailure);
+            Assert.Equal(HaspraErrorCodes.ProtectedBranch, blocked.Error!.ErrorCode);
+            Assert.Equal(2, blocked.Error.Gate);
+        }
+
+        // Switch to feature branch and run dryRun: true with Auto-Approve OFF -> succeeds immediately without Gate 4 or disk change
+        RunGit(_fixture.WorkspaceDir, "checkout", "-b", "feature/work");
+        sp.GetRequiredService<ISystemControlState>().SetAutoApproveMode("off");
+
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var dry = await med.SendAsync(new ApplyEditsCommand("demo", DryRun: true, [new("hello.txt", "overwrite", Content: "v2\n")]));
+            Assert.True(dry.IsSuccess, dry.Error?.Message);
+            Assert.False(dry.Value!.Applied);
+            Assert.True(dry.Value.DryRun);
+            Assert.Equal("ALLOWED", dry.Value.Decision);
+            Assert.Contains("+v2", dry.Value.DiffPreview);
+            Assert.Equal("v1\n", await File.ReadAllTextAsync(f));
+        }
+    }
+
+    [Fact]
+    public async Task McpHttpEndToEnd_ApplyEditsAndRunChecks_WithManualApproval()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "haspra-2b-e2e-" + Guid.NewGuid().ToString("N")[..10]);
+        var dataDir = Path.Combine(tempRoot, "data");
+        var wsDir = Path.Combine(tempRoot, "ws");
+        Directory.CreateDirectory(dataDir);
+        Directory.CreateDirectory(wsDir);
+
+        await File.WriteAllTextAsync(Path.Combine(wsDir, "note.txt"), "hello world\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(wsDir, "ok.mjs"), "console.log('E2E_RUN_CHECKS_OK');", new UTF8Encoding(false));
+
+        var cfg = new HaspraOptions
+        {
+            SdlcBundlePath = null,
+            Workspaces =
+            [
+                new WorkspaceSeedOptions
+                {
+                    Alias = "demo",
+                    RootPath = wsDir,
+                    Enabled = true,
+                    Policy = "AskApprove",
+                    AutoApproveOverride = "FollowGlobal"
+                }
+            ]
+        };
+        await File.WriteAllTextAsync(
+            Path.Combine(dataDir, "config.json"),
+            JsonSerializer.Serialize(cfg, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+
+        Environment.SetEnvironmentVariable("HASPRA_DATA_DIR", dataDir);
+        try
+        {
+            using var factory = new WebApplicationFactory<Program>();
+            var client = factory.CreateClient();
+            var authSvc = factory.Services.GetRequiredService<BearerTokenAuthService>();
+            var pat = BearerTokenAuthService.GenerateToken("haspra_live_", 32);
+            await authSvc.RotateStaticTokenForTestingAsync(pat, keepPreviousWithGrace: false);
+
+            var gate = factory.Services.GetRequiredService<IApprovalGateService>();
+
+            // 1. Call apply_edits over POST /mcp (manual approval via Gate 4)
+            var editCallTask = CallMcpToolAsync(client, pat, "apply_edits", new
+            {
+                workspace = "demo",
+                dryRun = false,
+                edits = new[]
+                {
+                    new
+                    {
+                        path = "note.txt",
+                        op = "edit",
+                        hunks = new[] { new { target = "hello world", replacement = "hello haspra" } }
+                    }
+                }
+            });
+
+            var editCard = await WaitForSinglePendingAsync(gate);
+            Assert.Equal("apply_edits", editCard.Tool);
+            await gate.ResolveAsync(editCard.Id, "once");
+
+            var (editErr, editText) = await editCallTask;
+            Assert.False(editErr, editText);
+            Assert.Contains("\"applied\":true", editText);
+            Assert.Equal("hello haspra\n", await File.ReadAllTextAsync(Path.Combine(wsDir, "note.txt")));
+
+            // 2. Call run_checks over POST /mcp (approve for session, then 2nd call passes via SESSION!)
+            var checkCall1Task = CallMcpToolAsync(client, pat, "run_checks", new
+            {
+                workspace = "demo",
+                executable = "node",
+                arguments = new[] { "ok.mjs" }
+            });
+
+            var checkCard = await WaitForSinglePendingAsync(gate);
+            Assert.Equal("run_checks", checkCard.Tool);
+            await gate.ResolveAsync(checkCard.Id, "session", "cmd:node");
+
+            var (c1Err, c1Text) = await checkCall1Task;
+            Assert.False(c1Err, c1Text);
+            Assert.Contains("E2E_RUN_CHECKS_OK", c1Text);
+
+            // Second call auto-passes via SessionRule without waiting at Gate 4
+            var (c2Err, c2Text) = await CallMcpToolAsync(client, pat, "run_checks", new
+            {
+                workspace = "demo",
+                executable = "node",
+                arguments = new[] { "ok.mjs" }
+            });
+            Assert.False(c2Err, c2Text);
+            Assert.Contains("E2E_RUN_CHECKS_OK", c2Text);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HASPRA_DATA_DIR", null);
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    private static async Task<PendingApprovalDto> WaitForSinglePendingAsync(IApprovalGateService gate)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            var pending = gate.GetPendingApprovals();
+            if (pending.Count > 0)
+            {
+                return pending[0];
+            }
+
+            await Task.Delay(20);
+        }
+
+        throw new TimeoutException("Timed out waiting for pending approval card in ApprovalGateService.");
+    }
+
+    private static async Task<(bool IsError, string Text)> CallMcpToolAsync(
+        HttpClient client, string bearerToken, string toolName, object arguments)
+    {
+        var rpcPayload = JsonSerializer.Serialize(new
+        {
+            jsonrpc = "2.0",
+            id = Guid.NewGuid().ToString("N")[..8],
+            method = "tools/call",
+            @params = new { name = toolName, arguments }
+        });
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/mcp")
+        {
+            Content = new StringContent(rpcPayload, Encoding.UTF8, "application/json")
+        };
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+
+        using var res = await client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        var body = await res.Content.ReadAsStringAsync();
+        string json = body;
+        if (body.StartsWith("data:", StringComparison.Ordinal) || body.Contains("\ndata:", StringComparison.Ordinal))
+        {
+            foreach (var rawLine in body.Split('\n'))
+            {
+                var line = rawLine.TrimEnd('\r');
+                if (line.StartsWith("data:", StringComparison.Ordinal))
+                {
+                    var candidate = line["data:".Length..].Trim();
+                    if (!string.IsNullOrEmpty(candidate)) { json = candidate; break; }
+                }
+            }
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        var result = doc.RootElement.GetProperty("result");
+        var isError = result.TryGetProperty("isError", out var errEl) && errEl.ValueKind == JsonValueKind.True;
+        var text = result.GetProperty("content")[0].GetProperty("text").GetString() ?? string.Empty;
+        return (isError, text);
+    }
+
+    private static void RunGit(string cwd, params string[] args)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "git",
+            WorkingDirectory = cwd,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var proc = Process.Start(psi)!;
+        proc.WaitForExit(10000);
+        Assert.Equal(0, proc.ExitCode);
+    }
+
+    public void Dispose() => _fixture.Dispose();
+
+    private sealed class CapturingBroadcaster(Action<string, object> onEvent) : IHaspraEventBroadcaster
+    {
+        public Task PublishAsync(string eventName, object payload, CancellationToken ct = default)
+        {
+            onEvent(eventName, payload);
+            return Task.CompletedTask;
+        }
+    }
+}
