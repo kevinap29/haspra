@@ -83,8 +83,8 @@ public sealed class RunChecksHandler(
         {
             return Result<RunChecksOutput>.Failure(
                 HaspraErrorCodes.WorkspaceNotFound,
-                Gate: 2,
-                Message: $"Workspace '{request.Workspace}' is not registered.");
+                gate: 2,
+                message: $"Workspace '{request.Workspace}' is not registered.");
         }
 
         // Resolve working directory inside workspace root
@@ -101,8 +101,8 @@ public sealed class RunChecksHandler(
             {
                 return Result<RunChecksOutput>.Failure(
                     HaspraErrorCodes.PathNotFound,
-                    Gate: 2,
-                    Message: $"Working directory '{request.Cwd}' does not exist.");
+                    gate: 2,
+                    message: $"Working directory '{request.Cwd}' does not exist.");
             }
 
             workingDir = cwdCheck.ResolvedFullPath!;

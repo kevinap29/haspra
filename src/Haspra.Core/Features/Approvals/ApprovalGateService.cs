@@ -68,9 +68,9 @@ public sealed class ApprovalGateService(
                 {
                     return Result<ApprovalDecisionOutcome>.Failure(
                         HaspraErrorCodes.ApprovalQueueFull,
-                        Gate: 4,
-                        Message: $"Pending OAuth approval queue is full ({maxOAuth}/{maxOAuth}). Retry shortly.",
-                        Retryable: true);
+                        gate: 4,
+                        message: $"Pending OAuth approval queue is full ({maxOAuth}/{maxOAuth}). Retry shortly.",
+                        retryable: true);
                 }
             }
             else
@@ -81,9 +81,9 @@ public sealed class ApprovalGateService(
                 {
                     return Result<ApprovalDecisionOutcome>.Failure(
                         HaspraErrorCodes.ApprovalQueueFull,
-                        Gate: 4,
-                        Message: $"Manual approval queue is full ({maxRegular}/{maxRegular}). Retry after pending approvals are resolved.",
-                        Retryable: true);
+                        gate: 4,
+                        message: $"Manual approval queue is full ({maxRegular}/{maxRegular}). Retry after pending approvals are resolved.",
+                        retryable: true);
                 }
             }
 
@@ -102,9 +102,9 @@ public sealed class ApprovalGateService(
             {
                 removed.Completion.TrySetResult(Result<ApprovalDecisionOutcome>.Failure(
                     HaspraErrorCodes.ClientDisconnected,
-                    Gate: 4,
-                    Message: "Client disconnected while waiting for Gate 4 approval; approval card cancelled.",
-                    Retryable: false));
+                    gate: 4,
+                    message: "Client disconnected while waiting for Gate 4 approval; approval card cancelled.",
+                    retryable: false));
                 _ = SafeBroadcastAsync(
                     "approval_resolved",
                     new { id, decision = "cancelled", reason = "Client disconnected" },
@@ -118,9 +118,9 @@ public sealed class ApprovalGateService(
             {
                 removed.Completion.TrySetResult(Result<ApprovalDecisionOutcome>.Failure(
                     HaspraErrorCodes.ApprovalTimeout,
-                    Gate: 4,
-                    Message: $"Approval request '{id}' timed out after {timeoutSeconds}s (fail-closed auto-reject).",
-                    Retryable: true));
+                    gate: 4,
+                    message: $"Approval request '{id}' timed out after {timeoutSeconds}s (fail-closed auto-reject).",
+                    retryable: true));
                 _ = SafeBroadcastAsync(
                     "approval_resolved",
                     new { id, decision = "timeout", reason = $"Timed out after {timeoutSeconds}s" },
@@ -151,8 +151,8 @@ public sealed class ApprovalGateService(
         {
             return Result<ApprovalResolveResponse>.Failure(
                 HaspraErrorCodes.ValidationFailed,
-                Gate: 1,
-                Message: $"Unsupported approval decision '{decision}'. Allowed: once, session, reject.");
+                gate: 1,
+                message: $"Unsupported approval decision '{decision}'. Allowed: once, session, reject.");
         }
 
         PendingEntry? target;
@@ -164,14 +164,14 @@ public sealed class ApprovalGateService(
                 {
                     return Result<ApprovalResolveResponse>.Failure(
                         HaspraErrorCodes.ApprovalAlreadyResolved,
-                        Gate: 4,
-                        Message: $"Approval '{id}' has already been resolved or expired.");
+                        gate: 4,
+                        message: $"Approval '{id}' has already been resolved or expired.");
                 }
 
                 return Result<ApprovalResolveResponse>.Failure(
                     HaspraErrorCodes.ApprovalNotFound,
-                    Gate: 4,
-                    Message: $"Approval '{id}' was not found.");
+                    gate: 4,
+                    message: $"Approval '{id}' was not found.");
             }
         }
 
@@ -184,16 +184,16 @@ public sealed class ApprovalGateService(
             {
                 return Result<ApprovalResolveResponse>.Failure(
                     HaspraErrorCodes.ValidationFailed,
-                    Gate: 4,
-                    Message: "OAuth authorization approvals do not support 'Approve for Session'.");
+                    gate: 4,
+                    message: "OAuth authorization approvals do not support 'Approve for Session'.");
             }
 
             if (target.Spec.SessionScopeOptions.Count == 0)
             {
                 return Result<ApprovalResolveResponse>.Failure(
                     HaspraErrorCodes.ValidationFailed,
-                    Gate: 4,
-                    Message: "This action does not allow 'Approve for Session' (for example, delete operations require manual approval).");
+                    gate: 4,
+                    message: "This action does not allow 'Approve for Session' (for example, delete operations require manual approval).");
             }
 
             if (string.IsNullOrWhiteSpace(sessionScope))
@@ -208,8 +208,8 @@ public sealed class ApprovalGateService(
                 {
                     return Result<ApprovalResolveResponse>.Failure(
                         HaspraErrorCodes.ValidationFailed,
-                        Gate: 1,
-                        Message: $"Invalid sessionScope '{sessionScope}' for tool '{target.Spec.Tool}'.");
+                        gate: 1,
+                        message: $"Invalid sessionScope '{sessionScope}' for tool '{target.Spec.Tool}'.");
                 }
 
                 var opt = target.Spec.SessionScopeOptions.FirstOrDefault(o =>
@@ -223,8 +223,8 @@ public sealed class ApprovalGateService(
         {
             return Result<ApprovalResolveResponse>.Failure(
                 HaspraErrorCodes.ApprovalAlreadyResolved,
-                Gate: 4,
-                Message: $"Approval '{id}' has already been resolved or expired.");
+                gate: 4,
+                message: $"Approval '{id}' has already been resolved or expired.");
         }
 
         if (normalizedDecision == "reject")
@@ -232,9 +232,9 @@ public sealed class ApprovalGateService(
             var rejectReason = string.IsNullOrWhiteSpace(reason) ? "Rejected by user." : reason.Trim();
             finalized.Completion.TrySetResult(Result<ApprovalDecisionOutcome>.Failure(
                 HaspraErrorCodes.ApprovalRejected,
-                Gate: 4,
-                Message: rejectReason,
-                Retryable: false));
+                gate: 4,
+                message: rejectReason,
+                retryable: false));
 
             await SafeBroadcastAsync(
                 "approval_resolved",
@@ -288,9 +288,9 @@ public sealed class ApprovalGateService(
         {
             entry.Completion.TrySetResult(Result<ApprovalDecisionOutcome>.Failure(
                 HaspraErrorCodes.ApprovalRejected,
-                Gate: 4,
-                Message: msg,
-                Retryable: true));
+                gate: 4,
+                message: msg,
+                retryable: true));
 
             await SafeBroadcastAsync(
                 "approval_resolved",

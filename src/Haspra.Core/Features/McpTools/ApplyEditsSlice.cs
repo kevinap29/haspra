@@ -95,8 +95,8 @@ public sealed class ApplyEditsHandler(
         {
             return Result<ApplyEditsOutput>.Failure(
                 HaspraErrorCodes.WorkspaceNotFound,
-                Gate: 2,
-                Message: $"Workspace '{request.Workspace}' is not registered.");
+                gate: 2,
+                message: $"Workspace '{request.Workspace}' is not registered.");
         }
 
         // Gate 2: Workspace Policy ReadOnly Lock
@@ -104,8 +104,8 @@ public sealed class ApplyEditsHandler(
         {
             return Result<ApplyEditsOutput>.Failure(
                 HaspraErrorCodes.WorkspaceReadOnly,
-                Gate: 2,
-                Message: $"Workspace '{workspace.Alias}' is configured as ReadOnly; apply_edits is forbidden.");
+                gate: 2,
+                message: $"Workspace '{workspace.Alias}' is configured as ReadOnly; apply_edits is forbidden.");
         }
 
         // Gate 2: Protected Git Branch Lock
@@ -118,8 +118,8 @@ public sealed class ApplyEditsHandler(
         {
             return Result<ApplyEditsOutput>.Failure(
                 HaspraErrorCodes.ProtectedBranch,
-                Gate: 2,
-                Message: $"Mutations are blocked on protected branch '{branchInfo.CurrentBranch}' in workspace '{workspace.Alias}'.");
+                gate: 2,
+                message: $"Mutations are blocked on protected branch '{branchInfo.CurrentBranch}' in workspace '{workspace.Alias}'.");
         }
 
         var normalizedActionKey = string.Join(

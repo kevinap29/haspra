@@ -405,7 +405,7 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
     {
         var (sp, events) = BuildServicesWithEvents(opts =>
         {
-            opts.ApprovalTimeoutSeconds = 1;
+            opts.ApprovalTimeoutSeconds = 10;
             opts.MaxPendingApprovals = 20;
             opts.OAuth.MaxPendingOAuthApprovals = 3;
         });
@@ -416,7 +416,7 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
 
         // 1. Timeout fail-closed (APPROVAL_TIMEOUT) + progress heartbeat invoked
         var heartbeats = 0;
-        var timeoutSpec = new ApprovalRequestSpec("req-t1", "apply_edits", "demo", "feature/x", false, null, []);
+        var timeoutSpec = new ApprovalRequestSpec("req-t1", "apply_edits", "demo", "feature/x", false, null, [], OverrideTimeoutSeconds: 1);
         var timeoutRes = await gate.WaitForApprovalAsync(
             timeoutSpec,
             onProgressHeartbeat: (_, _) => { Interlocked.Increment(ref heartbeats); return Task.CompletedTask; });
