@@ -1,0 +1,4408 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="haspra-mode" content="mock" />
+  <meta name="haspra-csrf" content="proto-csrf-nonce-20261215" />
+  <title>Haspra — Local Workspace MCP Console</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2314b8a6' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='5.5' width='5.5' height='13' rx='1.5'/%3E%3Ccircle cx='4.75' cy='9.25' r='0.9' fill='%2314b8a6' stroke='none'/%3E%3Ccircle cx='4.75' cy='14.75' r='0.9' fill='%2314b8a6' stroke='none'/%3E%3Cpath d='M7.5 8.5h10a3.5 3.5 0 0 1 0 7h-10'/%3E%3Cpath d='M16.5 5.5v3M16.5 15.5v3'/%3E%3Ccircle cx='16.5' cy='12' r='1.65'/%3E%3C/svg%3E" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    :root {
+      --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+      --teal-500: #14b8a6;
+      --teal-400: #2dd4bf;
+      --teal-600: #0d9488;
+      --emerald-500: #10b981;
+      --emerald-400: #34d399;
+      --amber-500: #f59e0b;
+      --amber-400: #fbbf24;
+      --rose-600: #e11d48;
+      --rose-400: #fb7185;
+      --sky-400: #38bdf8;
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 10px;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg-canvas: #09090b;
+      --bg-surface: #18181b;
+      --bg-elevated: #27272a;
+      --bg-hover: #2f2f35;
+      --border: #27272a;
+      --border-strong: #3f3f46;
+      --text-primary: #f4f4f5;
+      --text-secondary: #a1a1aa;
+      --text-muted: #71717a;
+      --badge-neutral-bg: #27272a;
+      --badge-neutral-text: #d4d4d8;
+      --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg-canvas: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f1f5f9;
+      --bg-hover: #e2e8f0;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --badge-neutral-bg: #f1f5f9;
+      --badge-neutral-text: #334155;
+      --shadow-panel: 0 4px 16px rgba(15, 23, 42, 0.08);
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #app-shell {
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--teal-400);
+      outline-offset: 2px;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .truncate {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .break-all {
+      word-break: break-all;
+    }
+
+    /* Buttons & Inputs */
+    button, input, select {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-xs {
+      padding: 3px 8px;
+      font-size: 11px;
+    }
+
+    .btn-icon {
+      padding: 5px 7px;
+      min-width: 30px;
+      min-height: 30px;
+    }
+
+    .btn-icon svg {
+      flex-shrink: 0;
+    }
+
+    .btn-teal {
+      background: var(--teal-600);
+      border-color: var(--teal-500);
+      color: #ffffff;
+    }
+    .btn-teal:hover:not(:disabled) {
+      background: #0f766e;
+    }
+
+    .btn-emerald {
+      background: #059669;
+      border-color: var(--emerald-500);
+      color: #ffffff;
+    }
+    .btn-emerald:hover:not(:disabled) {
+      background: #047857;
+    }
+
+    .btn-rose {
+      background: var(--rose-600);
+      border-color: #f43f5e;
+      color: #ffffff;
+    }
+    .btn-rose:hover:not(:disabled) {
+      background: #be123c;
+    }
+
+    .btn-rose-outline {
+      background: transparent;
+      border-color: rgba(225, 29, 72, 0.55);
+      color: var(--rose-400);
+    }
+    html[data-theme="light"] .btn-rose-outline {
+      color: #be123c;
+    }
+    .btn-rose-outline:hover:not(:disabled) {
+      background: rgba(225, 29, 72, 0.12);
+      border-color: var(--rose-600);
+    }
+
+    .btn-paused-active {
+      background: var(--rose-600);
+      border-color: #fb7185;
+      color: #ffffff;
+      animation: pulse-rose 1.4s infinite;
+    }
+
+    .input, .select {
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 5px 9px;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+
+    .input::placeholder {
+      color: var(--text-muted);
+    }
+
+    /* Sticky Top Header */
+    .top-header {
+      height: 56px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 16px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      z-index: 20;
+    }
+
+    .hdr-left, .hdr-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .brand-logo {
+      width: 24px;
+      height: 24px;
+      color: var(--teal-400);
+      flex-shrink: 0;
+    }
+    html[data-theme="light"] .brand-logo {
+      color: var(--teal-600);
+    }
+
+    .brand-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      background: var(--badge-neutral-bg);
+      color: var(--badge-neutral-text);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot-emerald { background: var(--emerald-500); animation: pulse-dot 2s infinite; }
+    .dot-amber { background: var(--amber-500); animation: pulse-dot 1.4s infinite; }
+    .dot-teal { background: var(--teal-400); animation: pulse-dot 1.2s infinite; }
+    .dot-rose { background: var(--rose-600); }
+
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-strong);
+    }
+
+    .seg-label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      padding: 0 6px;
+      font-weight: 500;
+    }
+
+    .seg-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      padding: 3px 9px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg-btn:hover { color: var(--text-primary); }
+    .seg-btn.active-off {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+    }
+    .seg-btn.active-safe {
+      background: rgba(245, 158, 11, 0.2);
+      color: var(--amber-400);
+    }
+    html[data-theme="light"] .seg-btn.active-safe {
+      color: #b45309;
+    }
+    .seg-btn.active-full {
+      background: rgba(245, 158, 11, 0.9);
+      color: #09090b;
+    }
+
+    html[data-theme="dark"] #icon-moon { display: none; }
+    html[data-theme="light"] #icon-sun { display: none; }
+
+    /* Conditional Alert Banners */
+    .alert-banner {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 16px;
+      font-size: 12px;
+      border-bottom: 1px solid transparent;
+    }
+    .alert-amber {
+      background: rgba(245, 158, 11, 0.14);
+      border-color: rgba(245, 158, 11, 0.35);
+      color: var(--amber-400);
+    }
+    html[data-theme="light"] .alert-amber {
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .alert-rose {
+      background: rgba(225, 29, 72, 0.16);
+      border-color: rgba(225, 29, 72, 0.45);
+      color: #fda4af;
+    }
+    html[data-theme="light"] .alert-rose {
+      background: #ffe4e6;
+      color: #9f1239;
+    }
+
+    /* Navigation & Simulator Strip */
+    .nav-bar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 16px;
+      height: 40px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav-tabs {
+      display: flex;
+      align-items: stretch;
+      gap: 4px;
+      height: 100%;
+    }
+
+    .nav-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 0 12px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .nav-tab:hover { color: var(--text-primary); }
+    .nav-tab[aria-selected="true"] {
+      color: var(--teal-400);
+      border-bottom-color: var(--teal-500);
+    }
+    html[data-theme="light"] .nav-tab[aria-selected="true"] {
+      color: var(--teal-600);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .badge-teal { background: rgba(20, 184, 166, 0.18); color: var(--teal-400); border: 1px solid rgba(20, 184, 166, 0.35); }
+    .badge-emerald { background: rgba(16, 185, 129, 0.18); color: var(--emerald-400); border: 1px solid rgba(16, 185, 129, 0.35); }
+    .badge-amber { background: rgba(245, 158, 11, 0.18); color: var(--amber-400); border: 1px solid rgba(245, 158, 11, 0.35); }
+    .badge-rose { background: rgba(225, 29, 72, 0.2); color: var(--rose-400); border: 1px solid rgba(225, 29, 72, 0.45); }
+    .badge-rose-solid { background: var(--rose-600); color: #ffffff; border: 1px solid #fb7185; }
+    .badge-sky { background: rgba(56, 189, 248, 0.16); color: var(--sky-400); border: 1px solid rgba(56, 189, 248, 0.35); }
+    .badge-neutral { background: var(--badge-neutral-bg); color: var(--badge-neutral-text); border: 1px solid var(--border-strong); }
+
+    html[data-theme="light"] .badge-teal { color: #0f766e; }
+    html[data-theme="light"] .badge-emerald { color: #047857; }
+    html[data-theme="light"] .badge-amber { color: #b45309; }
+    html[data-theme="light"] .badge-rose { color: #be123c; }
+    html[data-theme="light"] .badge-sky { color: #0369a1; }
+
+    .sim-bar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 6px 16px;
+      background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .sim-tag {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: var(--teal-400);
+      margin-right: 4px;
+    }
+    html[data-theme="light"] .sim-tag { color: var(--teal-600); }
+
+    /* Main Workspace Viewport */
+    .main-viewport {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 14px 16px;
+    }
+
+    .tab-panel {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Tab 1: 12-col Split */
+    .console-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 7fr 5fr;
+      gap: 16px;
+    }
+
+    .col-scroll {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .col-right {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow: hidden;
+    }
+
+    .section-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .section-title {
+      font-size: 14px;
+      font-weight: 600;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .hint-text {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* Cards & Approval Items */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    .approval-card {
+      position: relative;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+
+    .countdown-strip-track {
+      height: 3px;
+      width: 100%;
+      background: var(--bg-elevated);
+    }
+    .countdown-strip-fill {
+      height: 100%;
+      transition: width 0.25s linear, background-color 0.2s ease;
+    }
+
+    .approval-hdr {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .approval-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .timer-box {
+      text-align: right;
+      flex-shrink: 0;
+    }
+    .timer-value {
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .timer-hb {
+      font-size: 10px;
+      color: var(--text-muted);
+    }
+    .timer-critical {
+      color: var(--rose-400);
+      animation: pulse-dot 0.9s infinite;
+    }
+
+    /* Dark Technical Inspection & Diff Container (Always Dark #09090b) */
+    .tech-dark {
+      background: #09090b;
+      color: #e4e4e7;
+      border-top: 1px solid #27272a;
+      border-bottom: 1px solid #27272a;
+    }
+
+    .diff-file-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 6px 10px;
+      background: rgba(24, 24, 27, 0.85);
+      border-bottom: 1px solid #27272a;
+      overflow-x: auto;
+    }
+
+    .diff-file-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: #a1a1aa;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .diff-file-tab.active {
+      background: #27272a;
+      border-color: #3f3f46;
+      color: #f4f4f5;
+    }
+
+    .diff-file-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 12px;
+      background: rgba(24, 24, 27, 0.65);
+      border-bottom: 1px solid #27272a;
+      font-size: 11px;
+      color: #a1a1aa;
+    }
+
+    .diff-scroll {
+      max-height: 320px;
+      overflow: auto;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .diff-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .diff-row td {
+      padding: 1px 8px;
+      white-space: pre;
+      vertical-align: top;
+    }
+
+    .diff-ln {
+      width: 42px;
+      min-width: 42px;
+      text-align: right;
+      color: #71717a;
+      user-select: none;
+      font-variant-numeric: tabular-nums;
+      border-right: 1px solid #27272a;
+    }
+
+    .diff-hunk { background: rgba(12, 74, 110, 0.45); color: #7dd3fc; }
+    .diff-add { background: rgba(16, 185, 129, 0.14); color: #6ee7b7; border-left: 3px solid #10b981; }
+    .diff-del { background: rgba(225, 29, 72, 0.16); color: #fda4af; border-left: 3px solid #e11d48; }
+    .diff-ctx { color: #a1a1aa; }
+
+    .delete-warning-box {
+      padding: 12px;
+      background: rgba(225, 29, 72, 0.12);
+      border-bottom: 1px solid rgba(225, 29, 72, 0.35);
+      color: #fecdd3;
+      font-size: 12px;
+    }
+
+    .inspect-kv {
+      padding: 10px 14px;
+      display: grid;
+      grid-template-columns: 125px 1fr;
+      gap: 6px 12px;
+      font-size: 12px;
+    }
+    .inspect-k { color: #a1a1aa; font-weight: 500; }
+    .inspect-v { color: #f4f4f5; word-break: break-all; }
+
+    .approval-footer {
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .approval-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .approval-btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .empty-state {
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 28px 20px;
+      text-align: center;
+      color: var(--text-secondary);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Active Processes */
+    .proc-idle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font-size: 12px;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+
+    .proc-card {
+      padding: 10px 12px;
+      background: var(--bg-surface);
+      border: 1px solid var(--teal-500);
+      border-radius: var(--radius-md);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .proc-tail {
+      background: #09090b;
+      color: #d4d4d8;
+      border-radius: 5px;
+      padding: 6px 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.4;
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .spinner {
+      width: 13px;
+      height: 13px;
+      border: 2px solid rgba(45, 212, 191, 0.25);
+      border-top-color: var(--teal-400);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      flex-shrink: 0;
+    }
+
+    /* Live Audit Trail Terminal (Always #09090b) */
+    .audit-terminal {
+      flex: 1;
+      min-height: 320px;
+      display: flex;
+      flex-direction: column;
+      background: #09090b;
+      color: #e4e4e7;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    .audit-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      background: rgba(24, 24, 27, 0.85);
+      border-bottom: 1px solid #27272a;
+    }
+
+    .audit-toolbar .input {
+      background: #09090b;
+      border-color: #3f3f46;
+      color: #f4f4f5;
+      min-width: 170px;
+    }
+
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .filter-pill {
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid #3f3f46;
+      background: #18181b;
+      color: #a1a1aa;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .filter-pill.active {
+      background: rgba(20, 184, 166, 0.2);
+      border-color: var(--teal-500);
+      color: #2dd4bf;
+    }
+
+    .audit-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 4px 0;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    .audit-row {
+      border-bottom: 1px solid #18181b;
+    }
+
+    .audit-row-main {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 82px 76px 84px 106px 1fr 54px;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 10px;
+      border: 0;
+      background: transparent;
+      color: #e4e4e7;
+      text-align: left;
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+    .audit-row-main:hover {
+      background: rgba(39, 39, 42, 0.6);
+    }
+
+    .audit-detail {
+      padding: 8px 12px;
+      background: #111114;
+      border-top: 1px dashed #27272a;
+      color: #d4d4d8;
+      font-size: 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Tab 2: Workspaces & Security */
+    .ws-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      padding-right: 4px;
+    }
+
+    .ws-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .ws-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .ws-card-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .ws-controls-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+    }
+
+    .switch-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      width: 38px;
+      height: 20px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      cursor: pointer;
+      padding: 2px;
+      transition: background 0.15s ease;
+    }
+    .switch-btn[aria-checked="true"] {
+      background: var(--teal-600);
+      border-color: var(--teal-500);
+    }
+    .switch-knob {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      transform: translateX(0);
+      transition: transform 0.15s ease;
+    }
+    .switch-btn[aria-checked="true"] .switch-knob {
+      transform: translateX(18px);
+    }
+
+    .chips-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .creds-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .cred-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .kv-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .grace-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      color: var(--amber-400);
+      font-size: 12px;
+    }
+    html[data-theme="light"] .grace-box { color: #92400e; }
+
+    /* Skeleton Loader */
+    .skeleton-box {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .skeleton-line {
+      height: 12px;
+      border-radius: 4px;
+      background: var(--bg-elevated);
+      animation: pulse-dot 1.2s infinite;
+    }
+
+    /* Bottom Status Bar */
+    .bottom-bar {
+      height: 28px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 16px;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .bottom-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow: hidden;
+    }
+
+    /* Native Dialogs */
+    dialog {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-lg);
+      padding: 0;
+      width: min(520px, calc(100vw - 24px));
+      box-shadow: var(--shadow-panel);
+    }
+    dialog::backdrop {
+      background: rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(2px);
+    }
+
+    .dlg-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .dlg-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .dlg-ftr {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 10px 16px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-canvas);
+    }
+
+    .form-error {
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      background: rgba(225, 29, 72, 0.16);
+      border: 1px solid rgba(225, 29, 72, 0.4);
+      color: var(--rose-400);
+      font-size: 12px;
+    }
+    html[data-theme="light"] .form-error { color: #9f1239; }
+
+    /* Session Rules Slide-Over Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 40;
+      display: flex;
+      justify-content: flex-end;
+    }
+    .drawer-panel {
+      width: min(440px, 100vw);
+      height: 100%;
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-panel);
+    }
+
+    /* Toast Stack */
+    .toast-stack {
+      position: fixed;
+      right: 16px;
+      bottom: 38px;
+      z-index: 60;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 380px;
+      pointer-events: none;
+    }
+    .toast-item {
+      pointer-events: auto;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 9px 12px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-panel);
+      font-size: 12px;
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+    @keyframes pulse-rose {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.5); }
+      50% { box-shadow: 0 0 0 5px rgba(225, 29, 72, 0); }
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    @media (max-width: 1279px) {
+      .console-grid {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+      }
+      .col-scroll, .col-right {
+        overflow: visible;
+      }
+      .ws-grid, .creds-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 960px) {
+      #app-shell {
+        height: auto;
+        min-height: 100vh;
+        overflow: auto;
+      }
+      .top-header {
+        height: auto;
+        flex-wrap: wrap;
+        padding: 8px 12px;
+      }
+      .audit-row-main {
+        grid-template-columns: 74px 72px 72px 1fr 48px;
+      }
+      .audit-row-main .audit-tool-col {
+        display: none;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Sticky Top Header -->
+    <header class="top-header">
+      <div class="hdr-left">
+        <div class="brand-group">
+          <svg class="brand-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="5.5" width="5.5" height="13" rx="1.5" />
+            <circle cx="4.75" cy="9.25" r="0.9" fill="currentColor" stroke="none" />
+            <circle cx="4.75" cy="14.75" r="0.9" fill="currentColor" stroke="none" />
+            <path d="M7.5 8.5h10a3.5 3.5 0 0 1 0 7h-10" />
+            <path d="M16.5 5.5v3M16.5 15.5v3" />
+            <circle cx="16.5" cy="12" r="1.65" />
+          </svg>
+          <span class="brand-title">Haspra</span>
+        </div>
+        <span id="hdr-os-pill" class="pill mono">v1.0.0 · win-x64</span>
+        <span id="hdr-mcp-pill" class="pill mono">
+          <span id="hdr-mcp-dot" class="dot dot-emerald"></span>
+          <span id="hdr-mcp-text">MCP :5100 • Ready</span>
+        </span>
+      </div>
+
+      <div class="hdr-right">
+        <div class="seg-group" role="group" aria-label="Auto-Approve Mode">
+          <span class="seg-label">Auto-Approve:</span>
+          <button id="auto-off" type="button" class="seg-btn active-off" title="All mutating/CLI actions require manual approval">OFF</button>
+          <button id="auto-safe" type="button" class="seg-btn" title="Auto-approve edit/create/overwrite and standard checks; delete and non-standard CLI stay manual">Safe</button>
+          <button id="auto-full" type="button" class="seg-btn" title="Auto-approve all actions passing Gate 2 Hard Guardrails (OAuth stays manual)">Full</button>
+        </div>
+
+        <button id="btn-session-rules" type="button" class="btn">
+          <span>Session Rules (<span id="session-rules-count" class="tabular">2</span>)</span>
+        </button>
+
+        <button id="btn-pause" type="button" class="btn btn-rose-outline">Pause All Calls</button>
+
+        <button id="btn-theme" type="button" class="btn btn-icon" aria-label="Toggle color theme" title="Toggle Dark / Light Mode">
+          <svg id="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <svg id="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Conditional Alert Banners -->
+    <div id="banner-auto-approve" class="alert-banner alert-amber" hidden>
+      <div>
+        <strong id="banner-auto-label">AUTO-APPROVE ACTIVE (Safe · Global)</strong> — Gate 2 Hard Guardrails remain enforced.
+      </div>
+      <div id="banner-lb-counters" class="mono tabular">Mutations: 0/10 per 60s · Consecutive Failures: 0/3</div>
+      <button id="btn-banner-auto-off" type="button" class="btn btn-xs">Switch to OFF</button>
+    </div>
+
+    <div id="banner-paused" class="alert-banner alert-rose" aria-live="assertive" hidden>
+      <div>
+        <strong>ALL MCP CALLS PAUSED</strong> — Gate 1 rejects all new tool calls (<code>Haspra is paused by user</code>).
+      </div>
+      <button id="btn-banner-resume" type="button" class="btn btn-xs btn-rose">Resume Calls</button>
+    </div>
+
+    <div id="banner-loop-breaker" class="alert-banner alert-rose" aria-live="assertive" hidden>
+      <div id="banner-lb-reason">
+        <strong>LOOP BREAKER TRIGGERED:</strong> Auto-Approve automatically reset to OFF.
+      </div>
+      <button id="btn-banner-lb-dismiss" type="button" class="btn btn-xs">Dismiss</button>
+    </div>
+
+    <!-- Navigation Bar -->
+    <nav class="nav-bar" aria-label="Primary Tabs">
+      <div class="nav-tabs" role="tablist">
+        <button id="tab-btn-console" type="button" class="nav-tab" role="tab" aria-selected="true" aria-controls="panel-console">
+          <span>Live Console</span>
+          <span id="nav-pending-badge" class="badge badge-amber tabular" hidden>0</span>
+          <span id="nav-proc-dot" class="dot dot-teal" hidden></span>
+        </button>
+        <button id="tab-btn-workspaces" type="button" class="nav-tab" role="tab" aria-selected="false" aria-controls="panel-workspaces">
+          <span>Workspaces &amp; Security</span>
+          <span id="nav-ws-badge" class="badge badge-neutral tabular">2 active</span>
+        </button>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button id="btn-sync" type="button" class="btn btn-xs" aria-label="Sync state">Sync</button>
+        <button id="btn-toggle-sim" type="button" class="btn btn-xs">Simulator</button>
+      </div>
+    </nav>
+
+    <!-- Prototype Simulator Strip -->
+    <section id="simulator-bar" class="sim-bar" aria-label="Prototype Simulator Controls">
+      <span class="sim-tag">[PROTOTYPE SIMULATOR]</span>
+      <button id="sim-readonly" type="button" class="btn btn-xs">+ Read-Only Burst</button>
+      <button id="sim-edit" type="button" class="btn btn-xs">+ Queue Edit Diff</button>
+      <button id="sim-cli" type="button" class="btn btn-xs">+ Queue CLI Check</button>
+      <button id="sim-delete" type="button" class="btn btn-xs">+ Queue Delete File</button>
+      <button id="sim-block" type="button" class="btn btn-xs btn-rose-outline">+ Trigger Guardrail Block</button>
+      <button id="sim-loop" type="button" class="btn btn-xs btn-rose-outline">+ Trigger Loop Breaker</button>
+      <button id="sim-oauth" type="button" class="btn btn-xs btn-teal">+ OAuth Connect</button>
+      <button id="sim-ff" type="button" class="btn btn-xs">Fast-Forward Timer (5s)</button>
+      <button id="sim-os-toggle" type="button" class="btn btn-xs mono">OS: win-x64</button>
+    </section>
+
+    <!-- Main Content Viewport -->
+    <main class="main-viewport">
+      <!-- Tab 1: Live Console -->
+      <section id="panel-console" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-console">
+        <div class="console-grid">
+          <!-- Left 7/12: Pending Approvals Queue -->
+          <div class="col-scroll">
+            <div class="section-hdr">
+              <h2 class="section-title">
+                <span>Pending Approvals</span>
+                <span id="queue-count-badge" class="badge badge-amber tabular">1</span>
+              </h2>
+              <span class="hint-text">Shortcuts: <kbd>A</kbd> Once · <kbd>S</kbd> Session · <kbd>R</kbd> Reject (top card)</span>
+            </div>
+
+            <div id="approvals-skeleton" class="skeleton-box" hidden>
+              <div class="skeleton-line" style="width:42%;"></div>
+              <div class="skeleton-line" style="width:92%;height:48px;"></div>
+              <div class="skeleton-line" style="width:60%;"></div>
+            </div>
+
+            <div id="approvals-empty" class="empty-state" hidden>
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="5.5" width="5.5" height="13" rx="1.5" />
+                <circle cx="4.75" cy="9.25" r="0.9" fill="currentColor" stroke="none" />
+                <circle cx="4.75" cy="14.75" r="0.9" fill="currentColor" stroke="none" />
+                <path d="M7.5 8.5h10a3.5 3.5 0 0 1 0 7h-10" />
+                <path d="M16.5 5.5v3M16.5 15.5v3" />
+                <circle cx="16.5" cy="12" r="1.65" />
+              </svg>
+              <div>Queue is empty. Read-only tools run automatically; <code>apply_edits</code>, <code>run_checks</code>, and OAuth connection requests pause here for approval.</div>
+            </div>
+
+            <div id="approvals-list" style="display:flex;flex-direction:column;gap:12px;"></div>
+          </div>
+
+          <!-- Right 5/12: Active Processes + Live Audit Trail -->
+          <div class="col-right">
+            <div id="active-processes-panel" style="display:flex;flex-direction:column;gap:8px;flex-shrink:0;"></div>
+
+            <div class="audit-terminal">
+              <div class="audit-toolbar">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:12px;">Live Audit Trail</strong>
+                  <input id="audit-search" type="search" class="input" placeholder="Filter tool, workspace, code..." aria-label="Search audit log" />
+                </div>
+                <div style="display:flex;align-items:center;gap:5px;">
+                  <button id="btn-audit-autoscroll" type="button" class="btn btn-xs btn-teal" aria-pressed="true">Auto-Scroll: ON</button>
+                  <button id="btn-audit-export" type="button" class="btn btn-xs">Export JSONL</button>
+                  <button id="btn-audit-clear" type="button" class="btn btn-xs">Clear</button>
+                </div>
+              </div>
+              <div style="padding:6px 10px;background:rgba(24,24,27,0.65);border-bottom:1px solid #27272a;">
+                <div id="audit-filter-pills" class="filter-pills" role="group" aria-label="Audit status filter"></div>
+              </div>
+              <div id="audit-empty" style="padding:24px;text-align:center;color:#71717a;font-size:12px;" hidden>
+                No audit entries match the current filter.
+              </div>
+              <div id="audit-log-list" class="audit-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Workspaces & Security -->
+      <section id="panel-workspaces" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-workspaces" hidden>
+        <div class="ws-scroll">
+          <!-- Workspace Allowlist Manager -->
+          <div>
+            <div class="section-hdr" style="margin-bottom:10px;">
+              <div>
+                <h2 class="section-title">Workspace Allowlist</h2>
+                <div class="hint-text">Only registered directories below can be accessed by Gemini Web through logical aliases.</div>
+              </div>
+              <button id="btn-add-workspace" type="button" class="btn btn-teal">+ Add Workspace</button>
+            </div>
+
+            <div id="workspaces-skeleton" class="skeleton-box" hidden>
+              <div class="skeleton-line" style="width:35%;"></div>
+              <div class="skeleton-line" style="width:85%;"></div>
+            </div>
+
+            <div id="workspaces-grid" class="ws-grid"></div>
+          </div>
+
+          <!-- Gate 2 Hard Security Boundaries -->
+          <div class="card" style="padding:14px;">
+            <div class="section-hdr" style="margin-bottom:10px;">
+              <h3 class="section-title">Gate 2 Hard Security Boundaries (Read-Only)</h3>
+              <span class="badge badge-emerald">Non-Overridable</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
+              <div>
+                <div class="field-label">Hard Secret Denylist (Case-Insensitive Read/Write Lock)</div>
+                <div id="guardrail-denylist-chips" class="chips-wrap"></div>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
+                <div class="kv-row">
+                  <span style="color:var(--text-secondary);">SDLC Guardrail Bundle</span>
+                  <span id="guardrail-sdlc-status" class="mono">Linked · sdlc-guardrails.mjs (Fail-Closed)</span>
+                </div>
+                <div class="kv-row">
+                  <span style="color:var(--text-secondary);">Admin Port (:5101)</span>
+                  <span class="mono">Localhost-Only · Host Guard · Anti-CSRF · Strict CSP</span>
+                </div>
+              </div>
+              <div>
+                <div class="field-label">AllowedHosts (:5100 Public MCP Endpoint)</div>
+                <div id="guardrail-allowed-hosts" class="chips-wrap"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2-Column Credentials Row -->
+          <div class="creds-grid">
+            <!-- Gemini Web OAuth 2.1 Connector Card -->
+            <div class="cred-card">
+              <div class="ws-card-hdr">
+                <div>
+                  <h3 class="section-title">Gemini Web OAuth 2.1 Connector (:5100)</h3>
+                  <div class="hint-text">Built-in OAuth 2.1 + PKCE S256 with Local Dashboard Consent</div>
+                </div>
+                <span id="oauth-sessions-badge" class="badge badge-teal tabular">Active Sessions: 1</span>
+              </div>
+
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">MCP Server URL</span>
+                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                  <span id="oauth-mcp-url" class="mono truncate">https://haspra-laptop.example.invalid/mcp</span>
+                  <button id="btn-copy-mcp-url" type="button" class="btn btn-xs">Copy</button>
+                </div>
+              </div>
+
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">OAuth Client ID</span>
+                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                  <span id="oauth-client-id" class="mono truncate">haspra_client_7k9m2p4q8x1v</span>
+                  <button id="btn-copy-client-id" type="button" class="btn btn-xs">Copy</button>
+                </div>
+              </div>
+
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">Client Secret Fingerprint</span>
+                <span id="oauth-secret-fp" class="mono">sha256:4a91c3...8d02</span>
+              </div>
+
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">Token Policy &amp; Consent</span>
+                <span class="mono">Access 24h · Refresh 30d · Local (:5101)</span>
+              </div>
+
+              <div id="oauth-grace-box" class="grace-box" hidden>
+                <span>Previous secret grace window: <strong id="oauth-grace-timer" class="mono tabular">09:59</strong></span>
+                <button id="btn-oauth-revoke-prev" type="button" class="btn btn-xs btn-rose-outline">Revoke Previous Now</button>
+              </div>
+
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;">
+                <button id="btn-oauth-rotate-grace" type="button" class="btn btn-teal">Rotate Client Secret (10m Grace)</button>
+                <button id="btn-oauth-revoke-now" type="button" class="btn btn-rose-outline">Immediate Revoke Secret</button>
+                <button id="btn-oauth-revoke-sessions" type="button" class="btn btn-rose">Revoke OAuth Sessions</button>
+              </div>
+            </div>
+
+            <!-- Static Bearer Token (PAT) Card -->
+            <div class="cred-card">
+              <div class="ws-card-hdr">
+                <div>
+                  <h3 class="section-title">Static Bearer Token (PAT — CLI / Cursor / curl)</h3>
+                  <div class="hint-text">256-bit opaque bearer token protected by OS secret storage</div>
+                </div>
+                <span class="badge badge-neutral">FixedTimeEquals</span>
+              </div>
+
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">Active Token Fingerprint</span>
+                <span id="token-fp" class="mono">sha256:9f84a2...c71e</span>
+              </div>
+
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">Storage</span>
+                <span id="token-storage" class="mono">Windows DPAPI (CurrentUser)</span>
+              </div>
+
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">Created</span>
+                <span id="token-created" class="mono tabular">-</span>
+              </div>
+
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">Last Used</span>
+                <span id="token-last-used" class="mono tabular">-</span>
+              </div>
+
+              <div id="token-grace-box" class="grace-box" hidden>
+                <span>Previous token grace window: <strong id="token-grace-timer" class="mono tabular">09:59</strong></span>
+                <button id="btn-token-revoke-prev" type="button" class="btn btn-xs btn-rose-outline">Revoke Previous Now</button>
+              </div>
+
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;">
+                <button id="btn-token-rotate-grace" type="button" class="btn btn-teal">Rotate Token (10m Grace)</button>
+                <button id="btn-token-revoke-now" type="button" class="btn btn-rose-outline">Immediate Revoke &amp; Rotate</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Status Bar -->
+    <footer class="bottom-bar">
+      <div class="bottom-group">
+        <span>Admin :5101 (Localhost-Only · CSRF Protected)</span>
+        <span>·</span>
+        <span id="status-guardrail">Guardrail: sdlc-guardrails.mjs (Linked)</span>
+        <span>·</span>
+        <span id="status-ws-count" class="tabular">2 Workspaces Enabled</span>
+        <span>·</span>
+        <span id="status-audit-count" class="tabular">10 Audit Events</span>
+      </div>
+      <div class="bottom-group">
+        <span id="status-active-proc" class="mono" style="color:var(--teal-400);" hidden>Running: 0</span>
+        <span id="status-sse" style="color:var(--emerald-400);">SSE Stream: Connected</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Dialog: Add / Edit Workspace -->
+  <dialog id="dlg-workspace" aria-labelledby="ws-dlg-title">
+    <form id="ws-form" method="dialog" novalidate>
+      <div class="dlg-hdr">
+        <span id="ws-dlg-title">Add Workspace</span>
+        <button id="btn-ws-close-x" type="button" class="btn btn-xs btn-icon" aria-label="Close workspace modal">×</button>
+      </div>
+      <div class="dlg-body">
+        <div id="ws-form-error" class="form-error" hidden></div>
+        <div>
+          <label class="field-label" for="ws-alias">Logical Alias (^[a-z0-9][a-z0-9-]{1,31}$)</label>
+          <input id="ws-alias" type="text" class="input mono" style="width:100%;" placeholder="e.g. sievra" required />
+        </div>
+        <div>
+          <label class="field-label" for="ws-root-path">Local Root Path</label>
+          <input id="ws-root-path" type="text" class="input mono" style="width:100%;" placeholder="e.g. D:\Kevin\www\my-project" required />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="field-label" for="ws-policy">Policy</label>
+            <select id="ws-policy" class="select" style="width:100%;">
+              <option value="AskApprove">AskApprove</option>
+              <option value="ReadOnly">ReadOnly</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="ws-auto-override">Auto-Approve Override</label>
+            <select id="ws-auto-override" class="select" style="width:100%;">
+              <option value="FollowGlobal">FollowGlobal</option>
+              <option value="AlwaysAsk">AlwaysAsk</option>
+              <option value="Safe">Safe</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="ws-branches">Protected Branches (comma-separated)</label>
+          <input id="ws-branches" type="text" class="input mono" style="width:100%;" value="main, master, production" />
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+          <input id="ws-enabled" type="checkbox" checked />
+          <span>Workspace Enabled</span>
+        </label>
+      </div>
+      <div class="dlg-ftr">
+        <button id="btn-ws-cancel" type="button" class="btn">Cancel</button>
+        <button id="btn-ws-save" type="submit" class="btn btn-teal">Save Workspace</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: Parameterized Immediate Revoke Confirmation -->
+  <dialog id="dlg-revoke-confirm" aria-labelledby="revoke-dlg-title">
+    <div class="dlg-hdr">
+      <span id="revoke-dlg-title">Confirm Immediate Revoke</span>
+    </div>
+    <div class="dlg-body">
+      <p id="revoke-dlg-desc" style="margin:0;color:var(--text-secondary);"></p>
+    </div>
+    <div class="dlg-ftr">
+      <button id="btn-revoke-cancel" type="button" class="btn">Cancel</button>
+      <button id="btn-revoke-confirm" type="button" class="btn btn-rose">Confirm Revoke</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog: One-Time OAuth 2.1 Secret Reveal -->
+  <dialog id="dlg-oauth-reveal" aria-labelledby="oauth-reveal-title">
+    <div class="dlg-hdr">
+      <span id="oauth-reveal-title">One-Time OAuth 2.1 Credentials</span>
+      <span class="badge badge-amber">Shown Once</span>
+    </div>
+    <div class="dlg-body">
+      <div class="hint-text">Copy these 3 fields into the Gemini Web <strong>Connect to an MCP server</strong> dialog. The client secret will never be shown again.</div>
+      <div>
+        <label class="field-label" for="reveal-oauth-url">MCP Server URL</label>
+        <div style="display:flex;gap:6px;">
+          <input id="reveal-oauth-url" type="text" class="input mono" style="flex:1;" readonly />
+          <button id="btn-copy-reveal-url" type="button" class="btn btn-xs">Copy</button>
+        </div>
+      </div>
+      <div>
+        <label class="field-label" for="reveal-oauth-client-id">Client ID</label>
+        <div style="display:flex;gap:6px;">
+          <input id="reveal-oauth-client-id" type="text" class="input mono" style="flex:1;" readonly />
+          <button id="btn-copy-reveal-id" type="button" class="btn btn-xs">Copy</button>
+        </div>
+      </div>
+      <div>
+        <label class="field-label" for="reveal-oauth-secret">Client secret</label>
+        <div style="display:flex;gap:6px;">
+          <input id="reveal-oauth-secret" type="text" class="input mono" style="flex:1;" readonly />
+          <button id="btn-copy-reveal-secret" type="button" class="btn btn-xs">Copy</button>
+        </div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-top:4px;cursor:pointer;">
+        <input id="oauth-reveal-ack" type="checkbox" />
+        <span>I have copied these credentials</span>
+      </label>
+    </div>
+    <div class="dlg-ftr">
+      <button id="btn-copy-reveal-all" type="button" class="btn">Copy All</button>
+      <button id="btn-oauth-reveal-close" type="button" class="btn btn-teal" disabled>Done</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog: One-Time Static PAT Reveal -->
+  <dialog id="dlg-token-reveal" aria-labelledby="token-reveal-title">
+    <div class="dlg-hdr">
+      <span id="token-reveal-title">One-Time Static Bearer Token (PAT)</span>
+      <span class="badge badge-amber">Shown Once</span>
+    </div>
+    <div class="dlg-body">
+      <div class="hint-text">Store this token securely for CLI, Cursor, or curl clients. Only its SHA-256 fingerprint is kept on disk.</div>
+      <div>
+        <label class="field-label" for="reveal-token-value">Bearer Token</label>
+        <div style="display:flex;gap:6px;">
+          <input id="reveal-token-value" type="text" class="input mono" style="flex:1;" readonly />
+          <button id="btn-copy-reveal-token" type="button" class="btn btn-xs">Copy</button>
+        </div>
+      </div>
+      <div>
+        <label class="field-label" for="reveal-token-header">HTTP Header Snippet</label>
+        <div style="display:flex;gap:6px;">
+          <input id="reveal-token-header" type="text" class="input mono" style="flex:1;" readonly />
+          <button id="btn-copy-reveal-header" type="button" class="btn btn-xs">Copy</button>
+        </div>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;margin-top:4px;cursor:pointer;">
+        <input id="token-reveal-ack" type="checkbox" />
+        <span>I have copied this token</span>
+      </label>
+    </div>
+    <div class="dlg-ftr">
+      <button id="btn-token-reveal-close" type="button" class="btn btn-teal" disabled>Done</button>
+    </div>
+  </dialog>
+
+  <!-- Session Rules Slide-Over Drawer -->
+  <div id="session-drawer-backdrop" class="drawer-backdrop" hidden>
+    <aside id="session-drawer" class="drawer-panel" role="dialog" aria-modal="true" aria-label="Session Rules">
+      <div class="dlg-hdr">
+        <span>Active Session Rules (In-Memory)</span>
+        <button id="btn-close-drawer" type="button" class="btn btn-xs btn-icon" aria-label="Close session rules drawer">×</button>
+      </div>
+      <div style="padding:10px 16px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text-secondary);">
+        These rules exist only in memory for the current Haspra runtime session and are cleared automatically on restart.
+      </div>
+      <div style="flex:1;min-height:0;overflow-y:auto;padding:12px 16px;">
+        <div id="session-rules-empty" class="empty-state" hidden>
+          <div>No active session rules. Use <strong>Approve for Session</strong> on an approval card to create one.</div>
+        </div>
+        <div id="session-rules-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+      <div class="dlg-ftr" style="justify-content:space-between;">
+        <span class="hint-text">Evaluated at Gate 3</span>
+        <button id="btn-reset-session-rules" type="button" class="btn btn-rose-outline">Reset All Session Rules</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+
+      function el(tag, attrs, children) {
+        const node = document.createElement(tag);
+        if (attrs) {
+          for (const [k, v] of Object.entries(attrs)) {
+            if (v === null || v === undefined || v === false) continue;
+            if (k === 'className') node.className = v;
+            else if (k === 'textContent') node.textContent = String(v);
+            else if (k === 'hidden') node.hidden = Boolean(v);
+            else if (k === 'disabled') node.disabled = Boolean(v);
+            else if (k === 'checked') node.checked = Boolean(v);
+            else if (k === 'selected') node.selected = Boolean(v);
+            else if (k.startsWith('on') && typeof v === 'function') {
+              node.addEventListener(k.slice(2).toLowerCase(), v);
+            } else {
+              node.setAttribute(k, String(v));
+            }
+          }
+        }
+        if (children !== undefined && children !== null) {
+          const list = Array.isArray(children) ? children : [children];
+          for (const c of list) {
+            if (c === null || c === undefined || c === false) continue;
+            node.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
+          }
+        }
+        return node;
+      }
+
+      function svgEl(tag, attrs) {
+        const node = document.createElementNS(SVG_NS, tag);
+        if (attrs) {
+          for (const [k, v] of Object.entries(attrs)) {
+            node.setAttribute(k, String(v));
+          }
+        }
+        return node;
+      }
+
+      function svgIcon(name, size) {
+        const s = size || 14;
+        const svg = svgEl('svg', {
+          width: s,
+          height: s,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          'stroke-width': '1.9',
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          'aria-hidden': 'true'
+        });
+        if (name === 'hasp') {
+          svg.appendChild(svgEl('rect', { x: '2', y: '5.5', width: '5.5', height: '13', rx: '1.5' }));
+          svg.appendChild(svgEl('circle', { cx: '4.75', cy: '9.25', r: '0.9', fill: 'currentColor', stroke: 'none' }));
+          svg.appendChild(svgEl('circle', { cx: '4.75', cy: '14.75', r: '0.9', fill: 'currentColor', stroke: 'none' }));
+          svg.appendChild(svgEl('path', { d: 'M7.5 8.5h10a3.5 3.5 0 0 1 0 7h-10' }));
+          svg.appendChild(svgEl('path', { d: 'M16.5 5.5v3M16.5 15.5v3' }));
+          svg.appendChild(svgEl('circle', { cx: '16.5', cy: '12', r: '1.65' }));
+        } else if (name === 'stop') {
+          svg.appendChild(svgEl('rect', { x: '5', y: '5', width: '14', height: '14', rx: '2' }));
+        } else if (name === 'shield') {
+          svg.appendChild(svgEl('path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' }));
+        } else if (name === 'copy') {
+          svg.appendChild(svgEl('rect', { x: '9', y: '9', width: '13', height: '13', rx: '2' }));
+          svg.appendChild(svgEl('path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }));
+        } else if (name === 'terminal') {
+          svg.appendChild(svgEl('polyline', { points: '4 17 10 11 4 5' }));
+          svg.appendChild(svgEl('line', { x1: '12', y1: '19', x2: '20', y2: '19' }));
+        }
+        return svg;
+      }
+
+      function clone(obj) {
+        return JSON.parse(JSON.stringify(obj));
+      }
+
+      function randomTokenHex(len) {
+        const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+        let out = '';
+        for (let i = 0; i < len; i++) {
+          out += chars[Math.floor(Math.random() * chars.length)];
+        }
+        return out;
+      }
+
+      function formatTimeShort(iso) {
+        if (!iso) return '-';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return '-';
+        const pad = (n) => String(n).padStart(2, '0');
+        return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+      }
+
+      function formatDateTime(iso) {
+        if (!iso) return 'Never';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return 'Never';
+        return d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+      }
+
+      function formatCountdown(ms) {
+        const clamped = Math.max(0, Math.ceil(ms / 1000));
+        const m = Math.floor(clamped / 60);
+        const s = clamped % 60;
+        return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+      }
+
+      function formatElapsed(ms) {
+        const sec = Math.max(0, ms / 1000);
+        const m = Math.floor(sec / 60);
+        const rem = (sec % 60).toFixed(1).padStart(4, '0');
+        return String(m).padStart(2, '0') + ':' + rem;
+      }
+
+      function isValidAlias(alias) {
+        return /^[a-z0-9][a-z0-9-]{1,31}$/.test(alias || '');
+      }
+
+      function validateRootPath(raw) {
+        const p = (raw || '').trim();
+        if (!p) return 'Root path is required.';
+        if (p.startsWith('\\\\?\\') || p.startsWith('\\\\.\\')) return 'Extended device prefixes are forbidden.';
+        if (p.startsWith('\\\\')) return 'UNC network paths are forbidden.';
+        if (/^[A-Za-z]:\\?$/.test(p) || p === '/') return 'Raw drive or filesystem root cannot be registered.';
+        if (p.includes('..')) return 'Parent traversal segments are forbidden.';
+        const afterDrive = /^[A-Za-z]:/.test(p) ? p.slice(2) : p;
+        if (afterDrive.includes(':')) return 'Alternate data streams or colons in path segments are forbidden.';
+        const lower = p.toLowerCase();
+        const forbidden = ['c:\\windows', '/etc', '/proc', '/sys', '/dev', '.ssh', '.gnupg', '.aws'];
+        if (forbidden.some((f) => lower === f || lower.startsWith(f + '\\') || lower.startsWith(f + '/'))) {
+          return 'Protected system or credential directories cannot be registered.';
+        }
+        if (!/^[A-Za-z]:\\/.test(p) && !p.startsWith('/')) {
+          return 'Root path must be an absolute local directory path.';
+        }
+        return null;
+      }
+
+      /* =====================================================================
+         1:1 Transport Abstraction: LiveHaspraClient & MockHaspraClient
+      ===================================================================== */
+      class LiveHaspraClient {
+        constructor(csrfToken) {
+          this.csrfToken = csrfToken || '';
+          this.eventSource = null;
+        }
+
+        async _req(method, url, body) {
+          const headers = { 'X-Haspra-Csrf': this.csrfToken };
+          const opts = { method, headers, credentials: 'same-origin' };
+          if (body !== undefined) {
+            headers['Content-Type'] = 'application/json';
+            opts.body = JSON.stringify(body);
+          }
+          const res = await fetch(url, opts);
+          if (!res.ok) {
+            let err = { errorCode: 'HTTP_' + res.status, message: 'Request failed with status ' + res.status };
+            try {
+              const parsed = await res.json();
+              if (parsed && parsed.message) err = parsed;
+            } catch (_) { /* keep generic */ }
+            const e = new Error(err.message);
+            e.errorCode = err.errorCode;
+            e.validationErrors = err.validationErrors;
+            throw e;
+          }
+          const ct = res.headers.get('content-type') || '';
+          return ct.includes('application/json') ? res.json() : res.text();
+        }
+
+        getState() { return this._req('GET', '/admin/api/state'); }
+
+        subscribe(onEvent) {
+          if (this.eventSource) this.eventSource.close();
+          const es = new EventSource('/admin/api/stream');
+          const events = [
+            'snapshot', 'pending_approval', 'approval_heartbeat', 'approval_resolved',
+            'process_state', 'audit_entry', 'mode_changed', 'session_rules_updated',
+            'workspaces_updated', 'token_status_changed'
+          ];
+          for (const type of events) {
+            es.addEventListener(type, (ev) => {
+              try {
+                onEvent(type, JSON.parse(ev.data));
+              } catch (_) { /* ignore malformed frame */ }
+            });
+          }
+          es.onerror = () => onEvent('_stream_error', { connected: false });
+          es.onopen = () => onEvent('_stream_open', { connected: true });
+          this.eventSource = es;
+          return () => { es.close(); };
+        }
+
+        resolveApproval(id, payload) { return this._req('POST', '/admin/api/approvals/' + encodeURIComponent(id) + '/resolve', payload); }
+        deleteSessionRule(id) { return this._req('DELETE', '/admin/api/session-rules/' + encodeURIComponent(id)); }
+        resetSessionRules() { return this._req('DELETE', '/admin/api/session-rules'); }
+        setAutoApprove({ mode }) { return this._req('POST', '/admin/api/controls/auto-approve', { mode }); }
+        setPaused(paused) { return this._req('POST', '/admin/api/controls/pause', { paused: Boolean(paused) }); }
+        dismissLoopBreaker() { return this._req('POST', '/admin/api/controls/loop-breaker/dismiss', {}); }
+        killProcess(pid) { return this._req('POST', '/admin/api/processes/' + encodeURIComponent(pid) + '/kill', {}); }
+        createWorkspace(dto) { return this._req('POST', '/admin/api/workspaces', dto); }
+        updateWorkspace(alias, dto) { return this._req('PUT', '/admin/api/workspaces/' + encodeURIComponent(alias), dto); }
+        deleteWorkspace(alias) { return this._req('DELETE', '/admin/api/workspaces/' + encodeURIComponent(alias)); }
+        rotateOAuthSecret(mode) { return this._req('POST', '/admin/api/security/oauth/rotate-secret', { mode }); }
+        revokePreviousOAuthSecret() { return this._req('POST', '/admin/api/security/oauth/revoke-previous-secret', {}); }
+        revokeOAuthSessions() { return this._req('POST', '/admin/api/security/oauth/revoke-sessions', {}); }
+        rotateToken(mode) { return this._req('POST', '/admin/api/security/token/rotate', { mode }); }
+        revokePreviousToken() { return this._req('POST', '/admin/api/security/token/revoke-previous', {}); }
+        exportAuditJsonl() {
+          if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+            window.location.assign('/admin/api/audit/export');
+          }
+          return Promise.resolve('/admin/api/audit/export');
+        }
+      }
+
+      class MockHaspraClient {
+        constructor() {
+          this.listeners = new Set();
+          this.seq = 100;
+          this.blockIdx = 0;
+          this.timers = [];
+          this.procIntervals = new Map();
+          this.tickTimer = null;
+          this.mutationTimestamps = [Date.now() - 25000, Date.now() - 10000];
+          this.state = this._buildInitialState();
+        }
+
+        _nextId(prefix) {
+          this.seq += 1;
+          return prefix + '_' + this.seq;
+        }
+
+        _emit(type, payload) {
+          for (const fn of this.listeners) {
+            try { fn(type, clone(payload)); } catch (_) { /* ignore listener error */ }
+          }
+        }
+
+        _buildInitialState() {
+          const now = Date.now();
+          const iso = (offsetMs) => new Date(now + offsetMs).toISOString();
+          return {
+            host: {
+              version: 'v1.0.0',
+              osRid: 'win-x64',
+              mcpPort: 5100,
+              adminPort: 5101,
+              mcpPublicUrl: 'https://haspra-laptop.example.invalid/mcp',
+              allowedHosts: ['127.0.0.1', 'localhost', 'haspra-laptop.example.invalid'],
+              processGuardKind: 'WindowsJobObject',
+              tokenStorageKind: 'Windows DPAPI (CurrentUser)',
+              sdlcGuardrailStatus: 'Linked',
+              sdlcBundlePath: 'D:\\Kevin\\www\\antigravity-custom-agents'
+            },
+            mode: {
+              autoApproveMode: 'off',
+              isPaused: false,
+              loopBreaker: {
+                triggered: false,
+                reason: null,
+                mutationsInWindow: 2,
+                maxMutationsPerMinute: 10,
+                consecutiveFailures: 0,
+                maxConsecutiveFailures: 3,
+                lastFailedCommand: null
+              }
+            },
+            pendingApprovals: [
+              this._makeTwoFileEditApproval(now)
+            ],
+            activeProcesses: [],
+            sessionRules: [
+              {
+                id: 'sr_init_1',
+                tool: 'apply_edits',
+                workspace: 'sievra',
+                pattern: 'dir:src/Sievra.UI/*',
+                label: 'Allow edits under src/Sievra.UI/* in sievra',
+                createdUtc: iso(-420000),
+                hitCount: 4
+              },
+              {
+                id: 'sr_init_2',
+                tool: 'run_checks',
+                workspace: 'sievra',
+                pattern: 'cmd:dotnet build',
+                label: 'Allow dotnet build in sievra',
+                createdUtc: iso(-300000),
+                hitCount: 2
+              }
+            ],
+            workspaces: [
+              {
+                alias: 'sievra',
+                rootPath: 'D:\\Kevin\\www\\Sievra - Syncronize File Management App',
+                enabled: true,
+                policy: 'AskApprove',
+                autoApproveOverride: 'FollowGlobal',
+                protectedBranches: ['main', 'master', 'production'],
+                currentBranch: 'fix/ui-parity',
+                isOnProtectedBranch: false,
+                gitignoreFileCount: 4,
+                gitignoreRuleCount: 38,
+                pathExists: true
+              },
+              {
+                alias: 'api-users',
+                rootPath: 'D:\\Kevin\\www\\api-users',
+                enabled: true,
+                policy: 'ReadOnly',
+                autoApproveOverride: 'AlwaysAsk',
+                protectedBranches: ['main', 'master', 'production'],
+                currentBranch: 'develop',
+                isOnProtectedBranch: false,
+                gitignoreFileCount: 2,
+                gitignoreRuleCount: 19,
+                pathExists: true
+              },
+              {
+                alias: 'haspra',
+                rootPath: 'D:\\Kevin\\www\\haspra',
+                enabled: false,
+                policy: 'AskApprove',
+                autoApproveOverride: 'Safe',
+                protectedBranches: ['main', 'master', 'production'],
+                currentBranch: 'main',
+                isOnProtectedBranch: true,
+                gitignoreFileCount: 1,
+                gitignoreRuleCount: 14,
+                pathExists: true
+              }
+            ],
+            tokenStatus: {
+              activeFingerprint: 'sha256:9f84a2...c71e',
+              createdUtc: iso(-86400000 * 3),
+              lastUsedUtc: iso(-120000),
+              storageKind: 'Windows DPAPI (CurrentUser)',
+              previousFingerprint: null,
+              previousExpiresUtc: null,
+              oauth: {
+                clientId: 'haspra_client_7k9m2p4q8x1v',
+                clientSecretFingerprint: 'sha256:4a91c3...8d02',
+                clientSecretCreatedUtc: iso(-86400000 * 2),
+                lastOAuthUsedUtc: iso(-45000),
+                activeSessionsCount: 1,
+                accessTokenTtlHours: 24,
+                refreshTokenTtlDays: 30,
+                previousClientSecretFingerprint: null,
+                previousClientSecretExpiresUtc: null
+              }
+            },
+            hardGuardrails: [
+              '.git/**', '.env*', '*.key', '*.pem', '*.pfx', '*.p12',
+              '*.jks', '*.kdbx', 'id_rsa*', 'id_ed25519*', '.npmrc',
+              '.pypirc', 'rclone.conf', 'appsettings.Secrets.json',
+              'secrets.dat', 'credentials.json'
+            ],
+            auditLogs: [
+              {
+                id: 'aud_10',
+                timestampUtc: iso(-12000),
+                requestId: 'req_9010',
+                tool: 'read_slices',
+                workspace: 'sievra',
+                decision: 'ALLOWED',
+                gate: 2,
+                errorCode: null,
+                durationMs: 14,
+                summary: 'Read src/Sievra.Core/SyncEngine.cs (lines 1..140, spilled remainder)',
+                details: {
+                  decisionReason: 'Read-only tool auto-allowed after Gate 1 & Gate 2 path/secret checks',
+                  touchedFiles: ['src/Sievra.Core/SyncEngine.cs'],
+                  outputBytes: 8740,
+                  outputCapBytes: 8800,
+                  spillId: 'sp_20261215_a1b2c3'
+                }
+              },
+              {
+                id: 'aud_09',
+                timestampUtc: iso(-35000),
+                requestId: 'req_9009',
+                tool: 'apply_edits',
+                workspace: 'sievra',
+                decision: 'SESSION',
+                gate: 3,
+                errorCode: null,
+                durationMs: 28,
+                summary: 'EDIT src/Sievra.UI/Toolbar.razor (+6/-2)',
+                details: {
+                  decisionReason: 'Matched in-memory SessionRule dir:src/Sievra.UI/*',
+                  touchedFiles: ['src/Sievra.UI/Toolbar.razor']
+                }
+              },
+              {
+                id: 'aud_08',
+                timestampUtc: iso(-64000),
+                requestId: 'req_9008',
+                tool: 'run_checks',
+                workspace: 'sievra',
+                decision: 'APPROVED',
+                gate: 4,
+                errorCode: null,
+                durationMs: 3420,
+                summary: 'dotnet test tests/Sievra.Tests/Sievra.Tests.csproj --filter Category=Unit',
+                details: {
+                  decisionReason: 'Manually approved once by operator',
+                  command: 'dotnet test tests/Sievra.Tests/Sievra.Tests.csproj --filter Category=Unit',
+                  outputBytes: 1920,
+                  outputCapBytes: 8800
+                }
+              },
+              {
+                id: 'aud_07',
+                timestampUtc: iso(-95000),
+                requestId: 'req_9007',
+                tool: 'run_checks',
+                workspace: 'sievra',
+                decision: 'BLOCKED',
+                gate: 2,
+                errorCode: 'GUARDRAIL_BLOCKED',
+                durationMs: 3,
+                summary: 'db-cli-client --target local --action schema-drop',
+                details: {
+                  decisionReason: 'Blocked by Gate 2: Direct database CLI policy',
+                  command: 'db-cli-client --target local --action schema-drop'
+                }
+              },
+              {
+                id: 'aud_06',
+                timestampUtc: iso(-128000),
+                requestId: 'req_9006',
+                tool: 'apply_edits',
+                workspace: 'sievra',
+                decision: 'AUTO',
+                gate: 3,
+                errorCode: null,
+                durationMs: 19,
+                summary: 'EDIT src/Sievra.Core/Models/JobConfig.cs (+4/-1)',
+                details: {
+                  decisionReason: 'Auto-approved under Safe policy',
+                  touchedFiles: ['src/Sievra.Core/Models/JobConfig.cs']
+                }
+              },
+              {
+                id: 'aud_05',
+                timestampUtc: iso(-170000),
+                requestId: 'req_9005',
+                tool: 'apply_edits',
+                workspace: 'sievra',
+                decision: 'REJECTED',
+                gate: 4,
+                errorCode: 'APPROVAL_REJECTED',
+                durationMs: 18400,
+                summary: 'DELETE src/Sievra.Core/LegacyMapper.cs',
+                details: {
+                  decisionReason: 'Rejected by operator',
+                  rejectReason: 'Keep LegacyMapper until Phase 2 migration finishes',
+                  touchedFiles: ['src/Sievra.Core/LegacyMapper.cs']
+                }
+              },
+              {
+                id: 'aud_04',
+                timestampUtc: iso(-215000),
+                requestId: 'req_9004',
+                tool: 'batch_search',
+                workspace: 'api-users',
+                decision: 'ALLOWED',
+                gate: 2,
+                errorCode: null,
+                durationMs: 22,
+                summary: 'Search text "UserSessionStore" across src/ (12 matches)',
+                details: {
+                  decisionReason: 'Read-only search passed Gate 2 boundary & .gitignore filter',
+                  outputBytes: 2410,
+                  outputCapBytes: 8800
+                }
+              },
+              {
+                id: 'aud_03',
+                timestampUtc: iso(-260000),
+                requestId: 'req_9003',
+                tool: 'read_slices',
+                workspace: 'sievra',
+                decision: 'BLOCKED',
+                gate: 2,
+                errorCode: 'PATH_ESCAPE',
+                durationMs: 1,
+                summary: '[outside-root]/env-secrets',
+                details: {
+                  decisionReason: 'Blocked by Gate 2: Path boundary & secret denylist lock',
+                  touchedFiles: ['[outside-root]/env-secrets']
+                }
+              },
+              {
+                id: 'aud_02',
+                timestampUtc: iso(-310000),
+                requestId: 'req_9002',
+                tool: 'git_status_diff',
+                workspace: 'sievra',
+                decision: 'ALLOWED',
+                gate: 2,
+                errorCode: null,
+                durationMs: 31,
+                summary: 'git status -s (branch: fix/ui-parity)',
+                details: {
+                  decisionReason: 'Read-only git inspection allowed',
+                  outputBytes: 420,
+                  outputCapBytes: 8800
+                }
+              },
+              {
+                id: 'aud_01',
+                timestampUtc: iso(-390000),
+                requestId: 'req_9001',
+                tool: 'apply_edits',
+                workspace: 'haspra',
+                decision: 'BLOCKED',
+                gate: 2,
+                errorCode: 'PROTECTED_BRANCH',
+                durationMs: 2,
+                summary: 'EDIT src/Haspra.Core/Gate.cs',
+                details: {
+                  decisionReason: 'Blocked by Gate 2: Workspace is on protected branch main',
+                  touchedFiles: ['src/Haspra.Core/Gate.cs']
+                }
+              }
+            ]
+          };
+        }
+
+        _makeTwoFileEditApproval(nowMs) {
+          const ts = nowMs || Date.now();
+          const id = this._nextId('apr');
+          return {
+            id,
+            requestId: this._nextId('req'),
+            tool: 'apply_edits',
+            workspace: 'sievra',
+            branch: 'fix/ui-parity',
+            createdUtc: new Date(ts).toISOString(),
+            expiresUtc: new Date(ts + 75000).toISOString(),
+            timeoutSeconds: 75,
+            lastHeartbeatUtc: new Date(ts).toISOString(),
+            highRisk: false,
+            highRiskReason: null,
+            sessionScopeOptions: [
+              { scope: 'dir:src/Sievra.UI/*', label: 'Allow edits in dir:src/Sievra.UI/* (sievra)' },
+              { scope: 'workspace:*', label: 'Allow all non-delete edits in sievra' }
+            ],
+            editPayload: {
+              dominantOp: 'EDIT',
+              totalAdditions: 8,
+              totalDeletions: 3,
+              atomicPreCheckOk: true,
+              files: [
+                {
+                  path: 'src/Sievra.UI/Components/SyncBanner.razor',
+                  op: 'EDIT',
+                  encoding: 'UTF-8',
+                  lineEnding: 'CRLF',
+                  baseFileHash: 'sha256:8e41f0c2...a20c',
+                  hunkCount: 1,
+                  diffLines: [
+                    { type: 'hunk', text: '@@ -24,7 +24,10 @@' },
+                    { type: 'ctx', oldNum: 24, newNum: 24, text: '  <div class="sync-banner-meta">' },
+                    { type: 'del', oldNum: 25, text: '-   <span>@StatusLabel</span>' },
+                    { type: 'add', newNum: 25, text: '+   <span class="tabular-nums">@StatusLabel</span>' },
+                    { type: 'add', newNum: 26, text: '+   <span class="badge-queue">@PendingCount queued</span>' },
+                    { type: 'ctx', oldNum: 26, newNum: 27, text: '  </div>' }
+                  ]
+                },
+                {
+                  path: 'src/Sievra.Core/SyncMetrics.cs',
+                  op: 'EDIT',
+                  encoding: 'UTF-8 BOM',
+                  lineEnding: 'CRLF',
+                  baseFileHash: 'sha256:3c19d4b8...71ef',
+                  hunkCount: 1,
+                  diffLines: [
+                    { type: 'hunk', text: '@@ -41,6 +41,10 @@' },
+                    { type: 'ctx', oldNum: 41, newNum: 41, text: '  public sealed record SyncSnapshot(' },
+                    { type: 'del', oldNum: 42, text: '-     int ActiveJobs,' },
+                    { type: 'del', oldNum: 43, text: '-     DateTimeOffset UpdatedAt);' },
+                    { type: 'add', newNum: 42, text: '+     int ActiveJobs,' },
+                    { type: 'add', newNum: 43, text: '+     int PendingCount,' },
+                    { type: 'add', newNum: 44, text: '+     string ChecksumAlgo,' },
+                    { type: 'add', newNum: 45, text: '+     DateTimeOffset UpdatedAt);' }
+                  ]
+                }
+              ]
+            }
+          };
+        }
+
+        _makeCliApproval(nowMs) {
+          const ts = nowMs || Date.now();
+          const ws = this.state.workspaces.find((w) => w.alias === 'sievra') || this.state.workspaces[0];
+          return {
+            id: this._nextId('apr'),
+            requestId: this._nextId('req'),
+            tool: 'run_checks',
+            workspace: ws ? ws.alias : 'sievra',
+            branch: ws && ws.currentBranch ? ws.currentBranch : 'fix/ui-parity',
+            createdUtc: new Date(ts).toISOString(),
+            expiresUtc: new Date(ts + 75000).toISOString(),
+            timeoutSeconds: 75,
+            lastHeartbeatUtc: new Date(ts).toISOString(),
+            highRisk: false,
+            highRiskReason: null,
+            sessionScopeOptions: [
+              { scope: 'cmd:dotnet test', label: 'Allow dotnet test in sievra for this session' }
+            ],
+            checkPayload: {
+              preset: null,
+              executable: 'dotnet',
+              arguments: ['test', 'tests/Sievra.Tests/Sievra.Tests.csproj', '--filter', 'Category=Security'],
+              workingDir: ws ? ws.rootPath : 'D:\\Kevin\\www\\Sievra - Syncronize File Management App',
+              guardrailStatus: 'PASS',
+              guardrailRulesChecked: [
+                'Direct ArgumentList without shell wrapper',
+                'Executable in allowlist (dotnet)',
+                'No inline interpreter execution flags',
+                'Subprocess environment scrubbed'
+              ]
+            }
+          };
+        }
+
+        _makeDeleteApproval(nowMs) {
+          const ts = nowMs || Date.now();
+          return {
+            id: this._nextId('apr'),
+            requestId: this._nextId('req'),
+            tool: 'apply_edits',
+            workspace: 'sievra',
+            branch: 'fix/ui-parity',
+            createdUtc: new Date(ts).toISOString(),
+            expiresUtc: new Date(ts + 75000).toISOString(),
+            timeoutSeconds: 75,
+            lastHeartbeatUtc: new Date(ts).toISOString(),
+            highRisk: true,
+            highRiskReason: 'High Risk — Manual Only in Safe Mode',
+            sessionScopeOptions: [
+              { scope: 'workspace:*', label: 'Allow non-delete edits in sievra (delete remains manual)' }
+            ],
+            editPayload: {
+              dominantOp: 'DELETE',
+              totalAdditions: 0,
+              totalDeletions: 10,
+              atomicPreCheckOk: true,
+              files: [
+                {
+                  path: 'src/Legacy/OldHelper.cs',
+                  op: 'DELETE',
+                  encoding: 'UTF-8',
+                  lineEnding: 'CRLF',
+                  baseFileHash: 'sha256:55be910a...9c12',
+                  sizeBytes: 1842,
+                  hunkCount: 0,
+                  deletePreviewLines: [
+                    '1: namespace Sievra.Legacy;',
+                    '2: ',
+                    '3: // Deprecated helper slated for removal after V2 migration',
+                    '4: public static class OldHelper',
+                    '5: {',
+                    '6:     public static string NormalizeLegacyKey(string input)',
+                    '7:     {',
+                    '8:         return input.Trim().ToUpperInvariant();',
+                    '9:     }',
+                    '10: }'
+                  ]
+                }
+              ]
+            }
+          };
+        }
+
+        _makeOAuthApproval(nowMs) {
+          const ts = nowMs || Date.now();
+          return {
+            id: this._nextId('apr'),
+            requestId: this._nextId('req'),
+            tool: 'oauth_authorize',
+            workspace: 'oauth',
+            branch: 'n/a',
+            createdUtc: new Date(ts).toISOString(),
+            expiresUtc: new Date(ts + 120000).toISOString(),
+            timeoutSeconds: 120,
+            lastHeartbeatUtc: new Date(ts).toISOString(),
+            highRisk: true,
+            highRiskReason: 'Manual Approval Required — Never Auto-Approved',
+            sessionScopeOptions: [],
+            oauthPayload: {
+              clientId: this.state.tokenStatus.oauth.clientId,
+              clientName: 'Gemini Web (OAuth 2.1)',
+              redirectHost: 'mcp-connector.example.invalid',
+              redirectUri: 'https://mcp-connector.example.invalid/oauth/callback',
+              scope: 'mcp:tools',
+              pkceMethod: 'S256',
+              sourceIp: '203.0.113.42',
+              accessTokenTtlHours: 24,
+              refreshTokenTtlDays: 30
+            }
+          };
+        }
+
+        _prependAudit(entry) {
+          this.state.auditLogs.unshift(entry);
+          if (this.state.auditLogs.length > 200) this.state.auditLogs.length = 200;
+          this._emit('audit_entry', entry);
+        }
+
+        _effectiveApprovalPolicy(workspaceAlias, tool, isDelete) {
+          const ws = this.state.workspaces.find((w) => w.alias === workspaceAlias);
+          const override = ws ? ws.autoApproveOverride : 'FollowGlobal';
+          if (override === 'AlwaysAsk') return 'manual';
+          let effective = this.state.mode.autoApproveMode;
+          if (override === 'Safe' && effective === 'full') effective = 'safe';
+          if (effective === 'off') return 'manual';
+          if (effective === 'safe') {
+            if (tool === 'apply_edits' && isDelete) return 'manual';
+            return 'auto';
+          }
+          if (effective === 'full') return 'auto';
+          return 'manual';
+        }
+
+        _matchesSessionRule(tool, workspace, item) {
+          if (tool === 'oauth_authorize') return null;
+          if (tool === 'apply_edits' && item.editPayload) {
+            if (item.editPayload.files.some((f) => f.op === 'DELETE')) return null;
+            for (const rule of this.state.sessionRules) {
+              if (rule.tool !== 'apply_edits' || rule.workspace !== workspace) continue;
+              if (rule.pattern === 'workspace:*') return rule;
+              if (rule.pattern.startsWith('dir:') && rule.pattern.endsWith('/*')) {
+                const prefix = rule.pattern.slice(4, -1);
+                if (item.editPayload.files.every((f) => f.path.startsWith(prefix))) return rule;
+              }
+            }
+          }
+          if (tool === 'run_checks' && item.checkPayload) {
+            const cmdLine = item.checkPayload.executable + ' ' + (item.checkPayload.arguments || []).join(' ');
+            for (const rule of this.state.sessionRules) {
+              if (rule.tool !== 'run_checks' || rule.workspace !== workspace) continue;
+              if (rule.pattern.startsWith('cmd:') && cmdLine.startsWith(rule.pattern.slice(4))) return rule;
+            }
+          }
+          return null;
+        }
+
+        _startMockProcess(workspace, cmdSummary) {
+          const pid = 14800 + Math.floor(Math.random() * 900);
+          const proc = {
+            pid,
+            requestId: this._nextId('req'),
+            workspace,
+            commandSummary: cmdSummary,
+            processGuard: this.state.host.processGuardKind,
+            startedUtc: new Date().toISOString(),
+            status: 'running',
+            exitCode: null,
+            tailLines: [
+              '[runner] Starting via Direct ArgumentList (no shell wrapper)...',
+              '[runner] Scrubbed host secrets; attached ' + this.state.host.processGuardKind
+            ]
+          };
+          this.state.activeProcesses.push(proc);
+          this._emit('process_state', proc);
+
+          const steps = [
+            'Discovering test cases in Sievra.Tests...',
+            'Running Category=Security (14 tests)...',
+            'Passed: PathGuardTests.RejectsEscape (4ms)',
+            'Passed: AtomicEditTests.RollbackOnLock (11ms)',
+            'Summary: 14 passed, 0 failed, 0 skipped'
+          ];
+          let idx = 0;
+          const iv = setInterval(() => {
+            const current = this.state.activeProcesses.find((p) => p.pid === pid);
+            if (!current || current.status !== 'running') {
+              clearInterval(iv);
+              this.procIntervals.delete(pid);
+              return;
+            }
+            if (idx < steps.length) {
+              current.tailLines = [current.tailLines[current.tailLines.length - 1], '[stdout] ' + steps[idx]];
+              idx += 1;
+              this._emit('process_state', current);
+            } else {
+              clearInterval(iv);
+              this.procIntervals.delete(pid);
+              current.status = 'exited';
+              current.exitCode = 0;
+              this._emit('process_state', current);
+              this.state.activeProcesses = this.state.activeProcesses.filter((p) => p.pid !== pid);
+            }
+          }, 3000);
+          this.procIntervals.set(pid, iv);
+        }
+
+        _enqueueOrExecute(item) {
+          if (this.state.mode.isPaused) {
+            this._prependAudit({
+              id: this._nextId('aud'),
+              timestampUtc: new Date().toISOString(),
+              requestId: item.requestId,
+              tool: item.tool,
+              workspace: item.workspace,
+              decision: 'BLOCKED',
+              gate: 1,
+              errorCode: 'HASPRA_PAUSED',
+              durationMs: 1,
+              summary: 'Rejected at Gate 1: Haspra is paused by user',
+              details: { decisionReason: 'Pause All Calls switch is active' }
+            });
+            return { status: 'blocked', errorCode: 'HASPRA_PAUSED' };
+          }
+
+          const matchedRule = this._matchesSessionRule(item.tool, item.workspace, item);
+          if (matchedRule) {
+            matchedRule.hitCount += 1;
+            this._emit('session_rules_updated', this.state.sessionRules);
+            this._recordExecution(item, 'SESSION', 3, 'Matched session rule: ' + matchedRule.pattern);
+            return { status: 'session' };
+          }
+
+          const isDelete = Boolean(item.editPayload && item.editPayload.files.some((f) => f.op === 'DELETE'));
+          if (item.tool !== 'oauth_authorize' && this._effectiveApprovalPolicy(item.workspace, item.tool, isDelete) === 'auto') {
+            const now = Date.now();
+            const lb = this.state.mode.loopBreaker;
+            this.mutationTimestamps = this.mutationTimestamps.filter((t) => now - t < 60000);
+            if (this.mutationTimestamps.length >= lb.maxMutationsPerMinute) {
+              this.state.mode.autoApproveMode = 'off';
+              lb.triggered = true;
+              lb.mutationsInWindow = this.mutationTimestamps.length;
+              lb.reason = 'LOOP BREAKER TRIGGERED: Exceeded ' + lb.maxMutationsPerMinute + ' mutations/executions within 60s. Auto-Approve reset to OFF — request routed to manual approval.';
+              this._emit('mode_changed', this.state.mode);
+              this._prependAudit({
+                id: this._nextId('aud'),
+                timestampUtc: new Date(now).toISOString(),
+                requestId: item.requestId,
+                tool: item.tool,
+                workspace: item.workspace,
+                decision: 'BLOCKED',
+                gate: 3,
+                errorCode: 'LOOP_BREAKER_TRIPPED',
+                durationMs: 2,
+                summary: 'Auto-Approve disabled by Loop Breaker (> ' + lb.maxMutationsPerMinute + ' mutations in 60s)',
+                details: { decisionReason: lb.reason }
+              });
+            } else {
+              this.mutationTimestamps.push(now);
+              lb.mutationsInWindow = this.mutationTimestamps.length;
+              this._emit('mode_changed', this.state.mode);
+              this._recordExecution(item, 'AUTO', 3, 'Auto-approved by Gate 3 policy (' + this.state.mode.autoApproveMode + ')');
+              return { status: 'auto' };
+            }
+          }
+
+          this.state.pendingApprovals.push(item);
+          this._emit('pending_approval', item);
+          return { status: 'queued', id: item.id };
+        }
+
+        _recordExecution(item, decision, gate, reason) {
+          let summary = item.tool;
+          let touchedFiles;
+          let command = null;
+          if (item.editPayload) {
+            const first = item.editPayload.files[0];
+            summary = item.editPayload.dominantOp + ' ' + first.path + (item.editPayload.files.length > 1 ? ' (+' + (item.editPayload.files.length - 1) + ' more)' : '');
+            touchedFiles = item.editPayload.files.map((f) => f.path);
+          } else if (item.checkPayload) {
+            command = item.checkPayload.executable + ' ' + item.checkPayload.arguments.join(' ');
+            summary = command;
+            this._startMockProcess(item.workspace, command);
+          } else if (item.oauthPayload) {
+            summary = 'OAuth 2.1 consent approved for ' + item.oauthPayload.clientName + ' (' + item.oauthPayload.redirectHost + ')';
+            this.state.tokenStatus.oauth.activeSessionsCount += 1;
+            this.state.tokenStatus.oauth.lastOAuthUsedUtc = new Date().toISOString();
+            this._emit('token_status_changed', this.state.tokenStatus);
+          }
+
+          this._prependAudit({
+            id: this._nextId('aud'),
+            timestampUtc: new Date().toISOString(),
+            requestId: item.requestId,
+            tool: item.tool,
+            workspace: item.workspace,
+            decision,
+            gate,
+            errorCode: null,
+            durationMs: item.tool === 'run_checks' ? 12 : 18,
+            summary,
+            details: {
+              decisionReason: reason,
+              touchedFiles,
+              command
+            }
+          });
+        }
+
+        tick() {
+          const now = Date.now();
+          // Expiration check on pending approvals
+          const expired = this.state.pendingApprovals.filter((a) => new Date(a.expiresUtc).getTime() <= now);
+          for (const item of expired) {
+            this.state.pendingApprovals = this.state.pendingApprovals.filter((a) => a.id !== item.id);
+            this._emit('approval_resolved', { id: item.id, decision: 'timeout', reason: 'Approval timeout expired' });
+            this._prependAudit({
+              id: this._nextId('aud'),
+              timestampUtc: new Date(now).toISOString(),
+              requestId: item.requestId,
+              tool: item.tool,
+              workspace: item.workspace,
+              decision: 'REJECTED',
+              gate: 4,
+              errorCode: 'APPROVAL_TIMEOUT',
+              durationMs: item.timeoutSeconds * 1000,
+              summary: item.tool + ' timed out after ' + item.timeoutSeconds + 's',
+              details: { decisionReason: 'Fail-closed timeout auto-reject' }
+            });
+          }
+
+          // 10s heartbeat update
+          for (const item of this.state.pendingApprovals) {
+            if (now - new Date(item.lastHeartbeatUtc).getTime() >= 10000) {
+              item.lastHeartbeatUtc = new Date(now).toISOString();
+              this._emit('approval_heartbeat', { id: item.id, lastHeartbeatUtc: item.lastHeartbeatUtc });
+            }
+          }
+
+          // Grace period expiration check
+          let tokenChanged = false;
+          if (this.state.tokenStatus.previousExpiresUtc && new Date(this.state.tokenStatus.previousExpiresUtc).getTime() <= now) {
+            this.state.tokenStatus.previousFingerprint = null;
+            this.state.tokenStatus.previousExpiresUtc = null;
+            tokenChanged = true;
+          }
+          if (this.state.tokenStatus.oauth.previousClientSecretExpiresUtc && new Date(this.state.tokenStatus.oauth.previousClientSecretExpiresUtc).getTime() <= now) {
+            this.state.tokenStatus.oauth.previousClientSecretFingerprint = null;
+            this.state.tokenStatus.oauth.previousClientSecretExpiresUtc = null;
+            tokenChanged = true;
+          }
+          if (tokenChanged) this._emit('token_status_changed', this.state.tokenStatus);
+
+          // 60s sliding-window decay for Loop Breaker mutation counter
+          const beforeCount = this.mutationTimestamps.length;
+          this.mutationTimestamps = this.mutationTimestamps.filter((t) => now - t < 60000);
+          if (this.mutationTimestamps.length !== beforeCount || this.state.mode.loopBreaker.mutationsInWindow !== this.mutationTimestamps.length) {
+            this.state.mode.loopBreaker.mutationsInWindow = this.mutationTimestamps.length;
+            this._emit('mode_changed', this.state.mode);
+          }
+        }
+
+        destroy() {
+          if (this.tickTimer) { clearInterval(this.tickTimer); this.tickTimer = null; }
+          for (const iv of this.procIntervals.values()) clearInterval(iv);
+          this.procIntervals.clear();
+          this.listeners.clear();
+        }
+
+        async getState() {
+          return clone(this.state);
+        }
+
+        subscribe(onEvent) {
+          this.listeners.add(onEvent);
+          onEvent('_stream_open', { connected: true });
+          onEvent('snapshot', clone(this.state));
+          if (!this.tickTimer) {
+            this.tickTimer = setInterval(() => this.tick(), 500);
+          }
+          return () => {
+            this.listeners.delete(onEvent);
+            if (this.listeners.size === 0 && this.tickTimer) {
+              clearInterval(this.tickTimer);
+              this.tickTimer = null;
+            }
+          };
+        }
+
+        async resolveApproval(id, { decision, sessionScope, reason }) {
+          const idx = this.state.pendingApprovals.findIndex((a) => a.id === id);
+          if (idx === -1) {
+            const err = new Error('Approval request not found or already resolved');
+            err.errorCode = 'NOT_FOUND';
+            throw err;
+          }
+          const item = this.state.pendingApprovals[idx];
+          this.state.pendingApprovals.splice(idx, 1);
+
+          if (decision === 'reject') {
+            const rejectText = (reason || '').trim() || 'Rejected by user';
+            this._emit('approval_resolved', { id, decision: 'reject', reason: rejectText });
+            this._prependAudit({
+              id: this._nextId('aud'),
+              timestampUtc: new Date().toISOString(),
+              requestId: item.requestId,
+              tool: item.tool,
+              workspace: item.workspace,
+              decision: 'REJECTED',
+              gate: 4,
+              errorCode: 'APPROVAL_REJECTED',
+              durationMs: Math.max(100, Date.now() - new Date(item.createdUtc).getTime()),
+              summary: item.tool + ' rejected by operator',
+              details: { decisionReason: 'Rejected at Gate 4', rejectReason: rejectText }
+            });
+            return { id, status: 'rejected' };
+          }
+
+          if (decision === 'session' && item.tool !== 'oauth_authorize') {
+            const scope = sessionScope || (item.sessionScopeOptions[0] ? item.sessionScopeOptions[0].scope : 'workspace:*');
+            const opt = item.sessionScopeOptions.find((o) => o.scope === scope);
+            const rule = {
+              id: this._nextId('sr'),
+              tool: item.tool,
+              workspace: item.workspace,
+              pattern: scope,
+              label: opt ? opt.label : scope,
+              createdUtc: new Date().toISOString(),
+              hitCount: 1
+            };
+            this.state.sessionRules.unshift(rule);
+            this._emit('session_rules_updated', this.state.sessionRules);
+            this._emit('approval_resolved', { id, decision: 'session', reason: null });
+            this._recordExecution(item, 'SESSION', 4, 'Approved for session (' + scope + ')');
+            return { id, status: 'session' };
+          }
+
+          this._emit('approval_resolved', { id, decision: 'once', reason: null });
+          this._recordExecution(item, 'APPROVED', 4, 'Approved once by operator');
+          return { id, status: 'approved' };
+        }
+
+        async deleteSessionRule(id) {
+          this.state.sessionRules = this.state.sessionRules.filter((r) => r.id !== id);
+          this._emit('session_rules_updated', this.state.sessionRules);
+          return clone(this.state.sessionRules);
+        }
+
+        async resetSessionRules() {
+          this.state.sessionRules = [];
+          this._emit('session_rules_updated', this.state.sessionRules);
+          return [];
+        }
+
+        async setAutoApprove({ mode }) {
+          if (!['off', 'safe', 'full'].includes(mode)) throw new Error('Invalid mode');
+          this.state.mode.autoApproveMode = mode;
+          if (mode !== 'off') {
+            this.state.mode.loopBreaker.triggered = false;
+            this.state.mode.loopBreaker.reason = null;
+            this.state.mode.loopBreaker.consecutiveFailures = 0;
+            if (this.mutationTimestamps.length >= this.state.mode.loopBreaker.maxMutationsPerMinute) {
+              this.mutationTimestamps = [];
+              this.state.mode.loopBreaker.mutationsInWindow = 0;
+            }
+          }
+          this._emit('mode_changed', this.state.mode);
+          return clone(this.state.mode);
+        }
+
+        async setPaused(paused) {
+          this.state.mode.isPaused = Boolean(paused);
+          this._emit('mode_changed', this.state.mode);
+          return clone(this.state.mode);
+        }
+
+        async dismissLoopBreaker() {
+          this.mutationTimestamps = [];
+          this.state.mode.loopBreaker.triggered = false;
+          this.state.mode.loopBreaker.reason = null;
+          this.state.mode.loopBreaker.consecutiveFailures = 0;
+          this.state.mode.loopBreaker.mutationsInWindow = 0;
+          this._emit('mode_changed', this.state.mode);
+          return clone(this.state.mode);
+        }
+
+        async killProcess(pid) {
+          const p = this.state.activeProcesses.find((x) => x.pid === Number(pid));
+          if (!p) throw new Error('Process not found');
+          const iv = this.procIntervals.get(p.pid);
+          if (iv) { clearInterval(iv); this.procIntervals.delete(p.pid); }
+          p.status = 'killed';
+          p.exitCode = -1;
+          p.tailLines = [p.tailLines[p.tailLines.length - 1], '[signal] Force-stopped via ' + p.processGuard];
+          this._emit('process_state', p);
+          this.state.activeProcesses = this.state.activeProcesses.filter((x) => x.pid !== p.pid);
+          this._prependAudit({
+            id: this._nextId('aud'),
+            timestampUtc: new Date().toISOString(),
+            requestId: p.requestId,
+            tool: 'run_checks',
+            workspace: p.workspace,
+            decision: 'BLOCKED',
+            gate: 5,
+            errorCode: 'PROCESS_KILLED',
+            durationMs: Math.max(100, Date.now() - new Date(p.startedUtc).getTime()),
+            summary: 'Process PID ' + p.pid + ' force-stopped by operator',
+            details: { decisionReason: 'Force-Stop invoked via ' + p.processGuard, command: p.commandSummary }
+          });
+          return { pid: p.pid, killed: true };
+        }
+
+        async createWorkspace(dto) {
+          if (!isValidAlias(dto.alias)) throw new Error('Alias must match ^[a-z0-9][a-z0-9-]{1,31}$');
+          if (this.state.workspaces.some((w) => w.alias === dto.alias)) throw new Error('Workspace alias already exists');
+          const pathErr = validateRootPath(dto.rootPath);
+          if (pathErr) throw new Error(pathErr);
+          const created = {
+            alias: dto.alias,
+            rootPath: dto.rootPath.trim(),
+            enabled: Boolean(dto.enabled),
+            policy: dto.policy || 'AskApprove',
+            autoApproveOverride: dto.autoApproveOverride || 'FollowGlobal',
+            protectedBranches: Array.isArray(dto.protectedBranches) && dto.protectedBranches.length ? dto.protectedBranches : ['main', 'master', 'production'],
+            currentBranch: 'develop',
+            isOnProtectedBranch: false,
+            gitignoreFileCount: 1,
+            gitignoreRuleCount: 12,
+            pathExists: true
+          };
+          this.state.workspaces.push(created);
+          this._emit('workspaces_updated', this.state.workspaces);
+          return clone(created);
+        }
+
+        async updateWorkspace(alias, dto) {
+          const ws = this.state.workspaces.find((w) => w.alias === alias);
+          if (!ws) throw new Error('Workspace not found');
+          if (dto.rootPath !== undefined) {
+            const pathErr = validateRootPath(dto.rootPath);
+            if (pathErr) throw new Error(pathErr);
+            ws.rootPath = dto.rootPath.trim();
+          }
+          if (dto.enabled !== undefined) ws.enabled = Boolean(dto.enabled);
+          if (dto.policy !== undefined) ws.policy = dto.policy;
+          if (dto.autoApproveOverride !== undefined) ws.autoApproveOverride = dto.autoApproveOverride;
+          if (dto.protectedBranches !== undefined) {
+            ws.protectedBranches = dto.protectedBranches;
+            ws.isOnProtectedBranch = Boolean(ws.currentBranch && ws.protectedBranches.includes(ws.currentBranch));
+          }
+          this._emit('workspaces_updated', this.state.workspaces);
+          return clone(ws);
+        }
+
+        async deleteWorkspace(alias) {
+          this.state.workspaces = this.state.workspaces.filter((w) => w.alias !== alias);
+          this._emit('workspaces_updated', this.state.workspaces);
+          return { deleted: alias };
+        }
+
+        async rotateOAuthSecret(mode) {
+          const now = Date.now();
+          const prevFp = this.state.tokenStatus.oauth.clientSecretFingerprint;
+          this.state.tokenStatus.oauth.clientSecretFingerprint = 'sha256:' + randomTokenHex(6) + '...' + randomTokenHex(4);
+          this.state.tokenStatus.oauth.clientSecretCreatedUtc = new Date(now).toISOString();
+          if (mode === 'grace_10m') {
+            this.state.tokenStatus.oauth.previousClientSecretFingerprint = prevFp;
+            this.state.tokenStatus.oauth.previousClientSecretExpiresUtc = new Date(now + 600000).toISOString();
+          } else {
+            this.state.tokenStatus.oauth.previousClientSecretFingerprint = null;
+            this.state.tokenStatus.oauth.previousClientSecretExpiresUtc = null;
+          }
+          this._emit('token_status_changed', this.state.tokenStatus);
+          return {
+            clientId: this.state.tokenStatus.oauth.clientId,
+            plaintextClientSecret: 'haspra_secret_' + randomTokenHex(32),
+            mcpEndpointUrl: this.state.host.mcpPublicUrl,
+            tokenStatus: clone(this.state.tokenStatus)
+          };
+        }
+
+        async revokePreviousOAuthSecret() {
+          this.state.tokenStatus.oauth.previousClientSecretFingerprint = null;
+          this.state.tokenStatus.oauth.previousClientSecretExpiresUtc = null;
+          this._emit('token_status_changed', this.state.tokenStatus);
+          return clone(this.state.tokenStatus);
+        }
+
+        async revokeOAuthSessions() {
+          const prevCount = this.state.tokenStatus.oauth.activeSessionsCount;
+          this.state.tokenStatus.oauth.activeSessionsCount = 0;
+          this._emit('token_status_changed', this.state.tokenStatus);
+          this._prependAudit({
+            id: this._nextId('aud'),
+            timestampUtc: new Date().toISOString(),
+            requestId: this._nextId('req'),
+            tool: 'oauth_revoke',
+            workspace: 'oauth',
+            decision: 'BLOCKED',
+            gate: 1,
+            errorCode: null,
+            durationMs: 2,
+            summary: 'Revoked ' + prevCount + ' active OAuth 2.1 session(s)',
+            details: { decisionReason: 'Operator revoked all OAuth access & refresh tokens' }
+          });
+          return clone(this.state.tokenStatus);
+        }
+
+        async rotateToken(mode) {
+          const now = Date.now();
+          const prevFp = this.state.tokenStatus.activeFingerprint;
+          this.state.tokenStatus.activeFingerprint = 'sha256:' + randomTokenHex(6) + '...' + randomTokenHex(4);
+          this.state.tokenStatus.createdUtc = new Date(now).toISOString();
+          if (mode === 'grace_10m') {
+            this.state.tokenStatus.previousFingerprint = prevFp;
+            this.state.tokenStatus.previousExpiresUtc = new Date(now + 600000).toISOString();
+          } else {
+            this.state.tokenStatus.previousFingerprint = null;
+            this.state.tokenStatus.previousExpiresUtc = null;
+          }
+          this._emit('token_status_changed', this.state.tokenStatus);
+          return {
+            plaintextToken: 'haspra_live_' + randomTokenHex(43),
+            mcpEndpointUrl: this.state.host.mcpPublicUrl,
+            tokenStatus: clone(this.state.tokenStatus)
+          };
+        }
+
+        async revokePreviousToken() {
+          this.state.tokenStatus.previousFingerprint = null;
+          this.state.tokenStatus.previousExpiresUtc = null;
+          this._emit('token_status_changed', this.state.tokenStatus);
+          return clone(this.state.tokenStatus);
+        }
+
+        async exportAuditJsonl() {
+          const lines = this.state.auditLogs.map((e) => JSON.stringify(e)).join('\n');
+          if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof document !== 'undefined' && URL.createObjectURL) {
+            const blob = new Blob([lines], { type: 'application/x-ndjson' });
+            const url = URL.createObjectURL(blob);
+            const a = el('a', { href: url, download: 'haspra-audit-' + new Date().toISOString().slice(0, 10) + '.jsonl' });
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+          }
+          return lines;
+        }
+
+        /* Simulator Triggers */
+        simReadOnlyBurst() {
+          const calls = [
+            { tool: 'batch_search', summary: 'Search symbol "SyncSnapshot" across src/ (8 matches)', bytes: 2140, spillId: null },
+            { tool: 'quick_outline', summary: 'Outline src/Sievra.Core/SyncEngine.cs (12 symbols)', bytes: 1680, spillId: null },
+            { tool: 'read_slices', summary: 'Read src/Sievra.Core/SyncEngine.cs [1..180] (truncated to spill)', bytes: 8790, spillId: 'sp_20261215_' + randomTokenHex(6) }
+          ];
+          for (const c of calls) {
+            if (this.state.mode.isPaused) {
+              this._prependAudit({
+                id: this._nextId('aud'),
+                timestampUtc: new Date().toISOString(),
+                requestId: this._nextId('req'),
+                tool: c.tool,
+                workspace: 'sievra',
+                decision: 'BLOCKED',
+                gate: 1,
+                errorCode: 'HASPRA_PAUSED',
+                durationMs: 1,
+                summary: c.tool + ' rejected at Gate 1 (Pause All Calls ON)',
+                details: { decisionReason: 'Haspra is paused by user' }
+              });
+            } else {
+              this._prependAudit({
+                id: this._nextId('aud'),
+                timestampUtc: new Date().toISOString(),
+                requestId: this._nextId('req'),
+                tool: c.tool,
+                workspace: 'sievra',
+                decision: 'ALLOWED',
+                gate: 2,
+                errorCode: null,
+                durationMs: 11 + Math.floor(Math.random() * 18),
+                summary: c.summary,
+                details: {
+                  decisionReason: 'Read-only tool auto-allowed after Gate 2 check',
+                  outputBytes: c.bytes,
+                  outputCapBytes: 8800,
+                  spillId: c.spillId
+                }
+              });
+            }
+          }
+        }
+
+        simEditDiff() { return this._enqueueOrExecute(this._makeTwoFileEditApproval(Date.now())); }
+        simCliCheck() { return this._enqueueOrExecute(this._makeCliApproval(Date.now())); }
+        simDeleteFile() { return this._enqueueOrExecute(this._makeDeleteApproval(Date.now())); }
+
+        simGuardrailBlock() {
+          const scenarios = [
+            {
+              tool: 'run_checks',
+              workspace: 'sievra',
+              errorCode: 'GUARDRAIL_BLOCKED',
+              summary: 'db-cli-client --target local --action schema-drop',
+              reason: 'Blocked by Gate 2: Direct database CLI policy',
+              command: 'db-cli-client --target local --action schema-drop'
+            },
+            {
+              tool: 'run_checks',
+              workspace: 'sievra',
+              errorCode: 'GUARDRAIL_BLOCKED',
+              summary: 'git push [force-overwrite] origin main',
+              reason: 'Blocked by Gate 2: Destructive git policy on protected branch',
+              command: 'git push [force-overwrite] origin main'
+            },
+            {
+              tool: 'read_slices',
+              workspace: 'sievra',
+              errorCode: 'PATH_ESCAPE',
+              summary: '[outside-root]/env-secrets',
+              reason: 'Blocked by Gate 2: Path boundary & secret denylist lock',
+              touchedFiles: ['[outside-root]/env-secrets']
+            },
+            {
+              tool: 'apply_edits',
+              workspace: 'haspra',
+              errorCode: 'PROTECTED_BRANCH',
+              summary: 'EDIT src/Haspra.Core/Gate.cs',
+              reason: 'Blocked by Gate 2: Workspace is on protected branch main',
+              touchedFiles: ['src/Haspra.Core/Gate.cs']
+            }
+          ];
+          const sc = scenarios[this.blockIdx % scenarios.length];
+          this.blockIdx += 1;
+          this._prependAudit({
+            id: this._nextId('aud'),
+            timestampUtc: new Date().toISOString(),
+            requestId: this._nextId('req'),
+            tool: sc.tool,
+            workspace: sc.workspace,
+            decision: 'BLOCKED',
+            gate: 2,
+            errorCode: sc.errorCode,
+            durationMs: 2,
+            summary: sc.summary,
+            details: {
+              decisionReason: sc.reason,
+              command: sc.command || null,
+              touchedFiles: sc.touchedFiles
+            }
+          });
+          return sc;
+        }
+
+        simLoopBreaker() {
+          if (this.state.mode.autoApproveMode === 'off') {
+            this.state.mode.autoApproveMode = 'safe';
+          }
+          for (let i = 1; i <= 3; i++) {
+            this._prependAudit({
+              id: this._nextId('aud'),
+              timestampUtc: new Date().toISOString(),
+              requestId: this._nextId('req'),
+              tool: 'run_checks',
+              workspace: 'sievra',
+              decision: 'AUTO',
+              gate: 5,
+              errorCode: 'CHECK_FAILED',
+              durationMs: 1420,
+              summary: 'dotnet test failed (attempt ' + i + '/3)',
+              details: {
+                decisionReason: 'Auto-approved execution exited with code 1',
+                command: 'dotnet test tests/Sievra.Tests/Sievra.Tests.csproj'
+              }
+            });
+          }
+          this.state.mode.autoApproveMode = 'off';
+          this.state.mode.loopBreaker = {
+            triggered: true,
+            reason: 'LOOP BREAKER TRIGGERED: 3 consecutive failures on dotnet test in workspace sievra. Auto-Approve reset to OFF.',
+            mutationsInWindow: 5,
+            maxMutationsPerMinute: 10,
+            consecutiveFailures: 3,
+            maxConsecutiveFailures: 3,
+            lastFailedCommand: 'dotnet test'
+          };
+          this._emit('mode_changed', this.state.mode);
+          const nextCli = this._makeCliApproval(Date.now());
+          this.state.pendingApprovals.push(nextCli);
+          this._emit('pending_approval', nextCli);
+        }
+
+        simOAuthConnect() {
+          if (this.state.mode.isPaused) {
+            return this._enqueueOrExecute(this._makeOAuthApproval(Date.now()));
+          }
+          const card = this._makeOAuthApproval(Date.now());
+          this.state.pendingApprovals.push(card);
+          this._emit('pending_approval', card);
+          return { status: 'queued', id: card.id };
+        }
+
+        simFastForward() {
+          if (this.state.pendingApprovals.length === 0) return false;
+          const top = this.state.pendingApprovals[0];
+          top.expiresUtc = new Date(Date.now() + 5000).toISOString();
+          this._emit('pending_approval', top);
+          return true;
+        }
+
+        toggleOs() {
+          const toLinux = this.state.host.osRid === 'win-x64';
+          this.state.host.osRid = toLinux ? 'linux-x64' : 'win-x64';
+          this.state.host.processGuardKind = toLinux ? 'LinuxProcessTree' : 'WindowsJobObject';
+          this.state.host.tokenStorageKind = toLinux ? 'Linux File Mode 0600' : 'Windows DPAPI (CurrentUser)';
+          this.state.host.sdlcBundlePath = toLinux ? '/opt/antigravity-custom-agents' : 'D:\\Kevin\\www\\antigravity-custom-agents';
+          this.state.tokenStatus.storageKind = this.state.host.tokenStorageKind;
+
+          for (const ws of this.state.workspaces) {
+            if (toLinux) {
+              if (ws.alias === 'sievra') ws.rootPath = '/srv/repos/sievra';
+              else if (ws.alias === 'api-users') ws.rootPath = '/srv/repos/api-users';
+              else if (ws.alias === 'haspra') ws.rootPath = '/srv/repos/haspra';
+            } else {
+              if (ws.alias === 'sievra') ws.rootPath = 'D:\\Kevin\\www\\Sievra - Syncronize File Management App';
+              else if (ws.alias === 'api-users') ws.rootPath = 'D:\\Kevin\\www\\api-users';
+              else if (ws.alias === 'haspra') ws.rootPath = 'D:\\Kevin\\www\\haspra';
+            }
+          }
+          for (const proc of this.state.activeProcesses) {
+            proc.processGuard = this.state.host.processGuardKind;
+          }
+          for (const apr of this.state.pendingApprovals) {
+            if (apr.checkPayload) {
+              apr.checkPayload.workingDir = toLinux ? '/srv/repos/' + apr.workspace : 'D:\\Kevin\\www\\Sievra - Syncronize File Management App';
+            }
+          }
+          this._emit('snapshot', this.state);
+          return this.state.host.osRid;
+        }
+      }
+
+      /* =====================================================================
+         UI Controller
+      ===================================================================== */
+      function initApp() {
+        const modeMeta = document.querySelector('meta[name="haspra-mode"]');
+        const csrfMeta = document.querySelector('meta[name="haspra-csrf"]');
+        const isLive = modeMeta && modeMeta.getAttribute('content') === 'live';
+        const csrfToken = csrfMeta ? csrfMeta.getAttribute('content') : '';
+        const client = isLive ? new LiveHaspraClient(csrfToken) : new MockHaspraClient();
+
+        const ui = {
+          activeTab: 'console',
+          simVisible: !isLive,
+          activeFileIndexByApproval: new Map(),
+          expandedAuditIds: new Set(),
+          auditSearch: '',
+          auditFilter: 'ALL',
+          auditAutoScroll: true,
+          auditClearedAtMs: 0,
+          editingWorkspaceAlias: null,
+          confirmRemoveAlias: null,
+          pendingRevokeAction: null,
+          busyActions: new Set(),
+          state: null
+        };
+
+        const dom = {
+          hdrOsPill: document.getElementById('hdr-os-pill'),
+          hdrMcpPill: document.getElementById('hdr-mcp-pill'),
+          hdrMcpDot: document.getElementById('hdr-mcp-dot'),
+          hdrMcpText: document.getElementById('hdr-mcp-text'),
+          autoOff: document.getElementById('auto-off'),
+          autoSafe: document.getElementById('auto-safe'),
+          autoFull: document.getElementById('auto-full'),
+          btnSessionRules: document.getElementById('btn-session-rules'),
+          sessionRulesCount: document.getElementById('session-rules-count'),
+          btnPause: document.getElementById('btn-pause'),
+          btnTheme: document.getElementById('btn-theme'),
+          iconSun: document.getElementById('icon-sun'),
+          iconMoon: document.getElementById('icon-moon'),
+          bannerAuto: document.getElementById('banner-auto-approve'),
+          bannerAutoLabel: document.getElementById('banner-auto-label'),
+          bannerLbCounters: document.getElementById('banner-lb-counters'),
+          btnBannerAutoOff: document.getElementById('btn-banner-auto-off'),
+          bannerPaused: document.getElementById('banner-paused'),
+          btnBannerResume: document.getElementById('btn-banner-resume'),
+          bannerLb: document.getElementById('banner-loop-breaker'),
+          bannerLbReason: document.getElementById('banner-lb-reason'),
+          btnBannerLbDismiss: document.getElementById('btn-banner-lb-dismiss'),
+          tabBtnConsole: document.getElementById('tab-btn-console'),
+          tabBtnWorkspaces: document.getElementById('tab-btn-workspaces'),
+          navPendingBadge: document.getElementById('nav-pending-badge'),
+          navProcDot: document.getElementById('nav-proc-dot'),
+          navWsBadge: document.getElementById('nav-ws-badge'),
+          btnSync: document.getElementById('btn-sync'),
+          btnToggleSim: document.getElementById('btn-toggle-sim'),
+          simulatorBar: document.getElementById('simulator-bar'),
+          simOsToggle: document.getElementById('sim-os-toggle'),
+          panelConsole: document.getElementById('panel-console'),
+          panelWorkspaces: document.getElementById('panel-workspaces'),
+          approvalsList: document.getElementById('approvals-list'),
+          approvalsEmpty: document.getElementById('approvals-empty'),
+          approvalsSkeleton: document.getElementById('approvals-skeleton'),
+          queueCountBadge: document.getElementById('queue-count-badge'),
+          activeProcsPanel: document.getElementById('active-processes-panel'),
+          auditSearch: document.getElementById('audit-search'),
+          auditFilterPills: document.getElementById('audit-filter-pills'),
+          btnAuditAutoscroll: document.getElementById('btn-audit-autoscroll'),
+          btnAuditExport: document.getElementById('btn-audit-export'),
+          btnAuditClear: document.getElementById('btn-audit-clear'),
+          auditList: document.getElementById('audit-log-list'),
+          auditEmpty: document.getElementById('audit-empty'),
+          btnAddWorkspace: document.getElementById('btn-add-workspace'),
+          workspacesGrid: document.getElementById('workspaces-grid'),
+          workspacesSkeleton: document.getElementById('workspaces-skeleton'),
+          guardrailDenylist: document.getElementById('guardrail-denylist-chips'),
+          guardrailSdlcStatus: document.getElementById('guardrail-sdlc-status'),
+          guardrailAllowedHosts: document.getElementById('guardrail-allowed-hosts'),
+          oauthMcpUrl: document.getElementById('oauth-mcp-url'),
+          oauthClientId: document.getElementById('oauth-client-id'),
+          oauthSecretFp: document.getElementById('oauth-secret-fp'),
+          oauthSessionsBadge: document.getElementById('oauth-sessions-badge'),
+          oauthGraceBox: document.getElementById('oauth-grace-box'),
+          oauthGraceTimer: document.getElementById('oauth-grace-timer'),
+          tokenFp: document.getElementById('token-fp'),
+          tokenStorage: document.getElementById('token-storage'),
+          tokenCreated: document.getElementById('token-created'),
+          tokenLastUsed: document.getElementById('token-last-used'),
+          tokenGraceBox: document.getElementById('token-grace-box'),
+          tokenGraceTimer: document.getElementById('token-grace-timer'),
+          statusGuardrail: document.getElementById('status-guardrail'),
+          statusWsCount: document.getElementById('status-ws-count'),
+          statusAuditCount: document.getElementById('status-audit-count'),
+          statusActiveProc: document.getElementById('status-active-proc'),
+          statusSse: document.getElementById('status-sse'),
+          dlgWorkspace: document.getElementById('dlg-workspace'),
+          wsForm: document.getElementById('ws-form'),
+          wsDlgTitle: document.getElementById('ws-dlg-title'),
+          wsAlias: document.getElementById('ws-alias'),
+          wsRootPath: document.getElementById('ws-root-path'),
+          wsPolicy: document.getElementById('ws-policy'),
+          wsAutoOverride: document.getElementById('ws-auto-override'),
+          wsBranches: document.getElementById('ws-branches'),
+          wsEnabled: document.getElementById('ws-enabled'),
+          wsFormError: document.getElementById('ws-form-error'),
+          dlgRevokeConfirm: document.getElementById('dlg-revoke-confirm'),
+          revokeDlgTitle: document.getElementById('revoke-dlg-title'),
+          revokeDlgDesc: document.getElementById('revoke-dlg-desc'),
+          dlgOAuthReveal: document.getElementById('dlg-oauth-reveal'),
+          revealOAuthUrl: document.getElementById('reveal-oauth-url'),
+          revealOAuthClientId: document.getElementById('reveal-oauth-client-id'),
+          revealOAuthSecret: document.getElementById('reveal-oauth-secret'),
+          oauthRevealAck: document.getElementById('oauth-reveal-ack'),
+          btnOAuthRevealClose: document.getElementById('btn-oauth-reveal-close'),
+          dlgTokenReveal: document.getElementById('dlg-token-reveal'),
+          revealTokenValue: document.getElementById('reveal-token-value'),
+          revealTokenHeader: document.getElementById('reveal-token-header'),
+          tokenRevealAck: document.getElementById('token-reveal-ack'),
+          btnTokenRevealClose: document.getElementById('btn-token-reveal-close'),
+          drawerBackdrop: document.getElementById('session-drawer-backdrop'),
+          sessionRulesList: document.getElementById('session-rules-list'),
+          sessionRulesEmpty: document.getElementById('session-rules-empty'),
+          toastStack: document.getElementById('toast-stack')
+        };
+
+        if (isLive) {
+          dom.simulatorBar.hidden = true;
+          dom.btnToggleSim.hidden = true;
+        }
+
+        function toast(message, tone) {
+          const badgeClass = tone === 'error' ? 'badge-rose' : tone === 'warn' ? 'badge-amber' : 'badge-teal';
+          const label = tone === 'error' ? 'ERROR' : tone === 'warn' ? 'NOTICE' : 'OK';
+          const item = el('div', { className: 'toast-item' }, [
+            el('span', { className: 'badge ' + badgeClass, textContent: label }),
+            el('span', { textContent: message })
+          ]);
+          dom.toastStack.appendChild(item);
+          setTimeout(() => item.remove(), 4000);
+        }
+
+        async function copyText(text, sourceInput) {
+          try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              await navigator.clipboard.writeText(text);
+              toast('Copied to clipboard', 'ok');
+              return;
+            }
+          } catch (_) {
+            /* fall through to manual highlight notice */
+          }
+          if (sourceInput && typeof sourceInput.select === 'function') {
+            sourceInput.focus();
+            sourceInput.select();
+          }
+          toast('Clipboard unavailable in file:// — text highlighted, press Ctrl+C', 'warn');
+        }
+
+        function applyTheme(theme) {
+          const next = theme === 'light' ? 'light' : 'dark';
+          document.documentElement.setAttribute('data-theme', next);
+          dom.iconSun.toggleAttribute('hidden', next !== 'dark');
+          dom.iconMoon.toggleAttribute('hidden', next !== 'light');
+          try { localStorage.setItem('haspra_theme', next); } catch (_) { /* ignore */ }
+        }
+
+        let initialTheme = 'dark';
+        try { initialTheme = localStorage.getItem('haspra_theme') || 'dark'; } catch (_) { /* ignore */ }
+        applyTheme(initialTheme);
+
+        dom.btnTheme.addEventListener('click', () => {
+          const cur = document.documentElement.getAttribute('data-theme');
+          applyTheme(cur === 'dark' ? 'light' : 'dark');
+        });
+
+        function switchTab(tab) {
+          ui.activeTab = tab;
+          const isConsole = tab === 'console';
+          dom.tabBtnConsole.setAttribute('aria-selected', String(isConsole));
+          dom.tabBtnWorkspaces.setAttribute('aria-selected', String(!isConsole));
+          dom.panelConsole.hidden = !isConsole;
+          dom.panelWorkspaces.hidden = isConsole;
+        }
+
+        dom.tabBtnConsole.addEventListener('click', () => switchTab('console'));
+        dom.tabBtnWorkspaces.addEventListener('click', () => switchTab('workspaces'));
+
+        function renderHeaderAndBanners() {
+          const st = ui.state;
+          if (!st) return;
+
+          dom.hdrOsPill.textContent = st.host.version + ' · ' + st.host.osRid;
+          if (!isLive) dom.simOsToggle.textContent = 'OS: ' + st.host.osRid;
+
+          const pendingCount = st.pendingApprovals.length;
+          const procCount = st.activeProcesses.length;
+          if (st.mode.isPaused) {
+            dom.hdrMcpDot.className = 'dot dot-rose';
+            dom.hdrMcpText.textContent = 'MCP :' + st.host.mcpPort + ' • PAUSED';
+          } else if (procCount > 0) {
+            dom.hdrMcpDot.className = 'dot dot-teal';
+            dom.hdrMcpText.textContent = 'MCP :' + st.host.mcpPort + ' • Executing (' + procCount + ')';
+          } else if (pendingCount > 0) {
+            dom.hdrMcpDot.className = 'dot dot-amber';
+            dom.hdrMcpText.textContent = 'MCP :' + st.host.mcpPort + ' • ' + pendingCount + ' Pending';
+          } else {
+            dom.hdrMcpDot.className = 'dot dot-emerald';
+            dom.hdrMcpText.textContent = 'MCP :' + st.host.mcpPort + ' • Ready';
+          }
+
+          dom.autoOff.className = 'seg-btn' + (st.mode.autoApproveMode === 'off' ? ' active-off' : '');
+          dom.autoSafe.className = 'seg-btn' + (st.mode.autoApproveMode === 'safe' ? ' active-safe' : '');
+          dom.autoFull.className = 'seg-btn' + (st.mode.autoApproveMode === 'full' ? ' active-full' : '');
+
+          dom.sessionRulesCount.textContent = String(st.sessionRules.length);
+
+          if (st.mode.isPaused) {
+            dom.btnPause.className = 'btn btn-paused-active';
+            dom.btnPause.textContent = 'PAUSED — Click to Resume';
+          } else {
+            dom.btnPause.className = 'btn btn-rose-outline';
+            dom.btnPause.textContent = 'Pause All Calls';
+          }
+
+          const showAuto = st.mode.autoApproveMode !== 'off';
+          dom.bannerAuto.hidden = !showAuto;
+          if (showAuto) {
+            const label = st.mode.autoApproveMode === 'full' ? 'Full' : 'Safe';
+            dom.bannerAutoLabel.textContent = 'AUTO-APPROVE ACTIVE (' + label + ' · Global)';
+            const lb = st.mode.loopBreaker;
+            dom.bannerLbCounters.textContent = 'Mutations: ' + lb.mutationsInWindow + '/' + lb.maxMutationsPerMinute + ' per 60s · Consecutive Failures: ' + lb.consecutiveFailures + '/' + lb.maxConsecutiveFailures;
+          }
+
+          dom.bannerPaused.hidden = !st.mode.isPaused;
+
+          const lbTriggered = Boolean(st.mode.loopBreaker && st.mode.loopBreaker.triggered);
+          dom.bannerLb.hidden = !lbTriggered;
+          if (lbTriggered) {
+            dom.bannerLbReason.textContent = st.mode.loopBreaker.reason || 'LOOP BREAKER TRIGGERED: Auto-Approve automatically reset to OFF.';
+          }
+
+          dom.navPendingBadge.hidden = pendingCount === 0;
+          dom.navPendingBadge.textContent = String(pendingCount);
+          dom.navProcDot.hidden = procCount === 0;
+          const enabledWs = st.workspaces.filter((w) => w.enabled).length;
+          dom.navWsBadge.textContent = enabledWs + ' active';
+
+          dom.statusGuardrail.textContent = 'Guardrail: sdlc-guardrails.mjs (' + st.host.sdlcGuardrailStatus + ')';
+          dom.statusWsCount.textContent = enabledWs + ' Workspaces Enabled';
+          dom.statusAuditCount.textContent = st.auditLogs.length + ' Audit Events';
+          dom.statusActiveProc.hidden = procCount === 0;
+          dom.statusActiveProc.textContent = 'Running CLI: ' + procCount;
+        }
+
+        function renderApprovals() {
+          const st = ui.state;
+          if (!st) return;
+          const list = st.pendingApprovals;
+          dom.queueCountBadge.textContent = String(list.length);
+          dom.approvalsEmpty.hidden = list.length > 0;
+
+          const cards = [];
+          for (const item of list) {
+            const now = Date.now();
+            const remainingMs = Math.max(0, new Date(item.expiresUtc).getTime() - now);
+            const totalMs = (item.timeoutSeconds || 75) * 1000;
+            const pct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
+            const secLeft = remainingMs / 1000;
+            const barColor = secLeft < 10 ? 'var(--rose-600)' : secLeft < 20 ? 'var(--amber-500)' : 'var(--teal-500)';
+
+            const strip = el('div', { className: 'countdown-strip-track' }, [
+              el('div', {
+                className: 'countdown-strip-fill',
+                'data-countdown-bar': item.id,
+                style: 'width:' + pct.toFixed(1) + '%;background:' + barColor + ';'
+              })
+            ]);
+
+            const metaChips = [
+              el('span', { className: 'badge badge-neutral mono', textContent: item.tool })
+            ];
+
+            if (item.tool === 'apply_edits' && item.editPayload) {
+              const op = item.editPayload.dominantOp;
+              const opCls = op === 'DELETE' ? 'badge-rose-solid' : op === 'CREATE' ? 'badge-emerald' : op === 'OVERWRITE' ? 'badge-amber' : 'badge-teal';
+              metaChips.push(el('span', { className: 'badge ' + opCls, textContent: op }));
+              metaChips.push(el('span', { className: 'pill mono', textContent: item.workspace }));
+              metaChips.push(el('span', { className: 'pill mono', textContent: item.branch }));
+              metaChips.push(el('span', {
+                className: 'hint-text mono',
+                textContent: item.editPayload.files.length + ' file(s) · +' + item.editPayload.totalAdditions + ' / -' + item.editPayload.totalDeletions + ' lines'
+              }));
+              if (item.editPayload.atomicPreCheckOk) {
+                metaChips.push(el('span', { className: 'badge badge-emerald', textContent: 'Atomic Pre-Check OK (SHA-256)' }));
+              }
+            } else if (item.tool === 'run_checks' && item.checkPayload) {
+              metaChips.push(el('span', { className: 'pill mono', textContent: item.workspace }));
+              metaChips.push(el('span', { className: 'pill mono', textContent: item.branch }));
+              metaChips.push(el('span', {
+                className: 'badge badge-emerald',
+                title: (item.checkPayload.guardrailRulesChecked || []).join('\n'),
+                textContent: 'sdlc-guardrails.mjs: ' + item.checkPayload.guardrailStatus
+              }));
+            } else if (item.tool === 'oauth_authorize') {
+              metaChips.push(el('span', { className: 'badge badge-rose', textContent: 'Manual Approval Required — Never Auto-Approved' }));
+            }
+
+            if (item.highRisk && item.tool !== 'oauth_authorize') {
+              metaChips.push(el('span', { className: 'badge badge-rose', textContent: item.highRiskReason || 'High Risk' }));
+            }
+
+            const timerBox = el('div', { className: 'timer-box' }, [
+              el('div', {
+                className: 'timer-value mono tabular' + (secLeft < 10 ? ' timer-critical' : ''),
+                'data-countdown-text': item.id,
+                textContent: secLeft < 10 ? formatCountdown(remainingMs) + ' Auto-Rejecting...' : formatCountdown(remainingMs)
+              }),
+              el('div', {
+                className: 'timer-hb mono',
+                'data-heartbeat-text': item.id,
+                textContent: 'Heartbeat sent (10s)'
+              })
+            ]);
+
+            const hdr = el('div', { className: 'approval-hdr' }, [
+              el('div', { className: 'approval-meta' }, metaChips),
+              timerBox
+            ]);
+
+            let bodyNode = null;
+            if (item.tool === 'apply_edits' && item.editPayload) {
+              const files = item.editPayload.files;
+              const activeIdx = Math.min(files.length - 1, ui.activeFileIndexByApproval.get(item.id) || 0);
+              const activeFile = files[activeIdx];
+
+              const tabButtons = files.map((f, idx) => el('button', {
+                type: 'button',
+                className: 'diff-file-tab mono' + (idx === activeIdx ? ' active' : ''),
+                onClick: () => { ui.activeFileIndexByApproval.set(item.id, idx); renderApprovals(); }
+              }, [
+                el('span', { className: 'badge ' + (f.op === 'DELETE' ? 'badge-rose-solid' : 'badge-teal'), textContent: f.op }),
+                el('span', { textContent: f.path })
+              ]));
+
+              const fileTabsBar = el('div', { className: 'diff-file-tabs' }, tabButtons);
+              const metaBar = el('div', { className: 'diff-file-meta mono' }, [
+                el('span', { textContent: activeFile.path + ' · ' + activeFile.encoding + ' · ' + activeFile.lineEnding }),
+                el('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
+                  el('span', { textContent: activeFile.baseFileHash + ' · ' + activeFile.hunkCount + ' hunk(s)' }),
+                  el('button', {
+                    type: 'button',
+                    className: 'btn btn-xs',
+                    textContent: 'Copy Diff',
+                    onClick: () => {
+                      const txt = (activeFile.diffLines || []).map((l) => l.text).join('\n') || (activeFile.deletePreviewLines || []).join('\n');
+                      copyText(txt);
+                    }
+                  })
+                ])
+              ]);
+
+              const innerBody = [fileTabsBar, metaBar];
+              if (activeFile.op === 'DELETE') {
+                innerBody.push(el('div', { className: 'delete-warning-box' }, [
+                  el('div', { style: 'font-weight:700;margin-bottom:4px;', textContent: 'DELETE WARNING — Permanent File Removal' }),
+                  el('div', { className: 'mono', textContent: 'Path: ' + activeFile.path + ' · Size: ' + (activeFile.sizeBytes || 0) + ' bytes · ' + activeFile.baseFileHash })
+                ]));
+                const pre = el('div', { className: 'diff-scroll', style: 'padding:8px 12px;' });
+                for (const line of (activeFile.deletePreviewLines || [])) {
+                  pre.appendChild(el('div', { className: 'diff-del', style: 'padding:1px 6px;', textContent: line }));
+                }
+                innerBody.push(pre);
+              } else {
+                const table = el('table', { className: 'diff-table' });
+                const tbody = el('tbody');
+                for (const line of (activeFile.diffLines || [])) {
+                  const rowCls = line.type === 'hunk' ? 'diff-hunk' : line.type === 'add' ? 'diff-add' : line.type === 'del' ? 'diff-del' : 'diff-ctx';
+                  tbody.appendChild(el('tr', { className: 'diff-row ' + rowCls }, [
+                    el('td', { className: 'diff-ln', textContent: line.oldNum !== undefined ? String(line.oldNum) : '' }),
+                    el('td', { className: 'diff-ln', textContent: line.newNum !== undefined ? String(line.newNum) : '' }),
+                    el('td', { textContent: line.text })
+                  ]));
+                }
+                table.appendChild(tbody);
+                innerBody.push(el('div', { className: 'diff-scroll' }, [table]));
+              }
+              bodyNode = el('div', { className: 'tech-dark' }, innerBody);
+            } else if (item.tool === 'run_checks' && item.checkPayload) {
+              const cp = item.checkPayload;
+              bodyNode = el('div', { className: 'tech-dark inspect-kv' }, [
+                el('div', { className: 'inspect-k', textContent: 'Executable' }),
+                el('div', { className: 'inspect-v mono' }, [
+                  el('span', { textContent: cp.executable + ' ' }),
+                  el('span', { className: 'badge badge-teal', textContent: 'Direct ArgumentList · No Shell · Scrubbed Env' })
+                ]),
+                el('div', { className: 'inspect-k', textContent: 'Arguments' }),
+                el('div', { className: 'inspect-v mono', textContent: (cp.arguments || []).join(' ') }),
+                el('div', { className: 'inspect-k', textContent: 'Working Dir' }),
+                el('div', { className: 'inspect-v mono', textContent: cp.workingDir }),
+                el('div', { className: 'inspect-k', textContent: 'Process Guard' }),
+                el('div', { className: 'inspect-v mono', textContent: st.host.processGuardKind })
+              ]);
+            } else if (item.tool === 'oauth_authorize' && item.oauthPayload) {
+              const op = item.oauthPayload;
+              bodyNode = el('div', { className: 'tech-dark inspect-kv' }, [
+                el('div', { className: 'inspect-k', textContent: 'Client' }),
+                el('div', { className: 'inspect-v mono', textContent: op.clientName }),
+                el('div', { className: 'inspect-k', textContent: 'Client ID' }),
+                el('div', { className: 'inspect-v mono', textContent: op.clientId }),
+                el('div', { className: 'inspect-k', textContent: 'Redirect Host' }),
+                el('div', { className: 'inspect-v mono', textContent: op.redirectHost }),
+                el('div', { className: 'inspect-k', textContent: 'Redirect URI' }),
+                el('div', { className: 'inspect-v mono', textContent: op.redirectUri }),
+                el('div', { className: 'inspect-k', textContent: 'PKCE & Scope' }),
+                el('div', { className: 'inspect-v mono', textContent: 'PKCE: ' + op.pkceMethod + ' Verified · Scope: ' + op.scope }),
+                el('div', { className: 'inspect-k', textContent: 'Source IP' }),
+                el('div', { className: 'inspect-v mono', textContent: op.sourceIp }),
+                el('div', { className: 'inspect-k', textContent: 'Token Policy' }),
+                el('div', { className: 'inspect-v mono', textContent: 'Access ' + op.accessTokenTtlHours + 'h · Refresh ' + op.refreshTokenTtlDays + 'd (Auto-Rotate)' })
+              ]);
+            }
+
+            const reasonInput = el('input', {
+              type: 'text',
+              className: 'input',
+              style: 'width:100%;',
+              placeholder: item.tool === 'oauth_authorize'
+                ? 'Optional rejection note...'
+                : 'Rejection reason / correction guidance for Gemini Web (optional)...',
+              'aria-label': 'Optional rejection reason'
+            });
+
+            const btnOnce = el('button', {
+              type: 'button',
+              className: 'btn btn-emerald',
+              textContent: item.tool === 'oauth_authorize' ? 'Approve Connection' : 'Approve Once',
+              onClick: () => handleResolve(item.id, 'once', null, reasonInput.value)
+            });
+
+            const btnGroup = [btnOnce];
+
+            if (item.tool !== 'oauth_authorize') {
+              const scopeOpts = (item.sessionScopeOptions || []).map((o) => el('option', { value: o.scope, textContent: o.label }));
+              const scopeSelect = el('select', {
+                className: 'select',
+                'aria-label': 'Session approval scope'
+              }, scopeOpts);
+
+              const btnSession = el('button', {
+                type: 'button',
+                className: 'btn btn-teal',
+                textContent: 'Approve for Session',
+                onClick: () => handleResolve(item.id, 'session', scopeSelect.value, reasonInput.value)
+              });
+              btnGroup.push(btnSession);
+              if (scopeOpts.length > 0) btnGroup.push(scopeSelect);
+            }
+
+            const btnReject = el('button', {
+              type: 'button',
+              className: 'btn btn-rose',
+              textContent: 'Reject',
+              onClick: () => handleResolve(item.id, 'reject', null, reasonInput.value)
+            });
+
+            const footer = el('div', { className: 'approval-footer' }, [
+              reasonInput,
+              el('div', { className: 'approval-actions' }, [
+                el('div', { className: 'approval-btn-group' }, btnGroup),
+                btnReject
+              ])
+            ]);
+
+            cards.push(el('article', { className: 'approval-card', 'data-approval-id': item.id }, [
+              strip, hdr, bodyNode, footer
+            ]));
+          }
+
+          dom.approvalsList.replaceChildren(...cards);
+        }
+
+        function renderActiveProcesses() {
+          const st = ui.state;
+          if (!st) return;
+          const procs = st.activeProcesses;
+          if (procs.length === 0) {
+            dom.activeProcsPanel.replaceChildren(
+              el('div', { className: 'proc-idle' }, [
+                el('span', { textContent: 'Active Processes (0) — Idle' }),
+                el('span', { className: 'mono hint-text', textContent: st.host.processGuardKind })
+              ])
+            );
+            return;
+          }
+
+          const cards = procs.map((p) => {
+            const elapsedMs = Date.now() - new Date(p.startedUtc).getTime();
+            return el('div', { className: 'proc-card', 'data-proc-pid': p.pid }, [
+              el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;' }, [
+                el('div', { style: 'display:flex;align-items:center;gap:8px;min-width:0;' }, [
+                  el('span', { className: 'spinner' }),
+                  el('span', { className: 'badge badge-teal mono', textContent: p.workspace }),
+                  el('span', { className: 'mono truncate', textContent: p.commandSummary })
+                ]),
+                el('button', {
+                  type: 'button',
+                  className: 'btn btn-xs btn-rose',
+                  'aria-label': 'Force-Stop process ' + p.pid,
+                  onClick: () => handleKillProcess(p.pid)
+                }, [svgIcon('stop', 12), el('span', { textContent: 'Force-Stop' })])
+              ]),
+              el('div', { className: 'mono hint-text', style: 'display:flex;gap:10px;' }, [
+                el('span', { textContent: 'PID ' + p.pid }),
+                el('span', { textContent: '· ' + p.processGuard }),
+                el('span', { 'data-proc-timer': p.pid, textContent: '· ' + formatElapsed(elapsedMs) })
+              ]),
+              el('div', { className: 'proc-tail', textContent: (p.tailLines || []).join('\n') })
+            ]);
+          });
+          dom.activeProcsPanel.replaceChildren(...cards);
+        }
+
+        function renderAuditFilterPills() {
+          const statuses = [
+            { id: 'ALL', label: 'All' },
+            { id: 'ALLOWED', label: 'Allowed' },
+            { id: 'APPROVED', label: 'Approved' },
+            { id: 'SESSION', label: 'Session' },
+            { id: 'AUTO', label: 'Auto' },
+            { id: 'REJECTED', label: 'Rejected' },
+            { id: 'BLOCKED', label: 'Blocked' }
+          ];
+          const buttons = statuses.map((s) => el('button', {
+            type: 'button',
+            className: 'filter-pill' + (ui.auditFilter === s.id ? ' active' : ''),
+            textContent: s.label,
+            onClick: () => { ui.auditFilter = s.id; renderAuditFilterPills(); renderAuditLogs(); }
+          }));
+          dom.auditFilterPills.replaceChildren(...buttons);
+        }
+
+        function decisionBadgeClass(decision) {
+          switch (decision) {
+            case 'ALLOWED': return 'badge-sky';
+            case 'APPROVED': return 'badge-emerald';
+            case 'SESSION': return 'badge-teal';
+            case 'AUTO': return 'badge-amber';
+            case 'REJECTED': return 'badge-rose';
+            case 'BLOCKED': return 'badge-rose-solid';
+            default: return 'badge-neutral';
+          }
+        }
+
+        function renderAuditLogs() {
+          const st = ui.state;
+          if (!st) return;
+          const q = ui.auditSearch.trim().toLowerCase();
+          const filtered = st.auditLogs.filter((entry) => {
+            if (ui.auditClearedAtMs && new Date(entry.timestampUtc).getTime() <= ui.auditClearedAtMs) return false;
+            if (ui.auditFilter !== 'ALL' && entry.decision !== ui.auditFilter) return false;
+            if (!q) return true;
+            const hay = [
+              entry.tool, entry.workspace, entry.decision, entry.errorCode || '',
+              entry.summary, entry.details && entry.details.decisionReason ? entry.details.decisionReason : ''
+            ].join(' ').toLowerCase();
+            return hay.includes(q);
+          });
+
+          dom.auditEmpty.hidden = filtered.length > 0;
+          const nodes = filtered.map((entry) => {
+            const isExpanded = ui.expandedAuditIds.has(entry.id);
+            const mainBtn = el('button', {
+              type: 'button',
+              className: 'audit-row-main',
+              'aria-expanded': String(isExpanded),
+              onClick: () => {
+                if (ui.expandedAuditIds.has(entry.id)) ui.expandedAuditIds.delete(entry.id);
+                else ui.expandedAuditIds.add(entry.id);
+                renderAuditLogs();
+              }
+            }, [
+              el('span', { style: 'color:#71717a;', textContent: formatTimeShort(entry.timestampUtc) }),
+              el('span', { className: 'badge ' + decisionBadgeClass(entry.decision), textContent: entry.decision }),
+              el('span', { style: 'color:#2dd4bf;', className: 'truncate', textContent: '[' + entry.workspace + ']' }),
+              el('span', { className: 'audit-tool-col truncate', style: 'color:#a1a1aa;', textContent: entry.tool }),
+              el('span', { className: 'truncate', textContent: entry.summary }),
+              el('span', { style: 'color:#71717a;text-align:right;', textContent: entry.durationMs + 'ms' })
+            ]);
+
+            const children = [mainBtn];
+            if (isExpanded) {
+              const payload = {
+                requestId: entry.requestId,
+                gate: entry.gate,
+                errorCode: entry.errorCode,
+                decisionReason: entry.details ? entry.details.decisionReason : null,
+                touchedFiles: entry.details && entry.details.touchedFiles ? entry.details.touchedFiles : undefined,
+                command: entry.details && entry.details.command ? entry.details.command : undefined,
+                outputCap: entry.details && entry.details.outputBytes !== undefined
+                  ? entry.details.outputBytes + ' B / ' + entry.details.outputCapBytes + ' B cap'
+                  : undefined,
+                spillId: entry.details && entry.details.spillId ? entry.details.spillId : undefined,
+                rejectReason: entry.details && entry.details.rejectReason ? entry.details.rejectReason : undefined
+              };
+              children.push(el('div', {
+                className: 'audit-detail',
+                textContent: JSON.stringify(payload, null, 2)
+              }));
+            }
+            return el('div', { className: 'audit-row' }, children);
+          });
+
+          dom.auditList.replaceChildren(...nodes);
+          if (ui.auditAutoScroll) dom.auditList.scrollTop = 0;
+        }
+
+        function renderWorkspaces() {
+          const st = ui.state;
+          if (!st) return;
+
+          const cards = st.workspaces.map((ws) => {
+            const switchBtn = el('button', {
+              type: 'button',
+              className: 'switch-btn',
+              role: 'switch',
+              'aria-checked': String(ws.enabled),
+              'aria-label': 'Toggle workspace ' + ws.alias,
+              onClick: () => handleUpdateWorkspace(ws.alias, { enabled: !ws.enabled })
+            }, [el('span', { className: 'switch-knob' })]);
+
+            const branchText = ws.currentBranch
+              ? 'branch: ' + ws.currentBranch + (ws.isOnProtectedBranch ? ' (WRITE LOCKED)' : '')
+              : 'not a git repository';
+            const branchBadge = el('span', {
+              className: 'badge ' + (ws.isOnProtectedBranch ? 'badge-rose' : ws.currentBranch ? 'badge-teal' : 'badge-neutral'),
+              textContent: branchText
+            });
+
+            const gitignoreBadge = el('span', {
+              className: 'badge badge-neutral',
+              textContent: 'Nested .gitignore: ' + ws.gitignoreFileCount + ' files · ' + ws.gitignoreRuleCount + ' rules'
+            });
+
+            const policySel = el('select', {
+              className: 'select',
+              style: 'width:100%;',
+              'aria-label': 'Policy for ' + ws.alias,
+              onChange: (e) => handleUpdateWorkspace(ws.alias, { policy: e.target.value })
+            }, [
+              el('option', { value: 'AskApprove', selected: ws.policy === 'AskApprove', textContent: 'AskApprove' }),
+              el('option', { value: 'ReadOnly', selected: ws.policy === 'ReadOnly', textContent: 'ReadOnly' })
+            ]);
+
+            const overrideSel = el('select', {
+              className: 'select',
+              style: 'width:100%;',
+              title: 'Gate 3 precedence: AlwaysAsk overrides Global Safe/Full; Safe caps Global Full at Safe',
+              'aria-label': 'Auto-Approve override for ' + ws.alias,
+              onChange: (e) => handleUpdateWorkspace(ws.alias, { autoApproveOverride: e.target.value })
+            }, [
+              el('option', { value: 'FollowGlobal', selected: ws.autoApproveOverride === 'FollowGlobal', textContent: 'FollowGlobal' }),
+              el('option', { value: 'AlwaysAsk', selected: ws.autoApproveOverride === 'AlwaysAsk', textContent: 'AlwaysAsk' }),
+              el('option', { value: 'Safe', selected: ws.autoApproveOverride === 'Safe', textContent: 'Safe (Cap)' })
+            ]);
+
+            const branchChips = (ws.protectedBranches || []).map((b) => el('span', { className: 'badge badge-neutral mono', textContent: b }));
+
+            let footerRight;
+            if (ui.confirmRemoveAlias === ws.alias) {
+              footerRight = el('div', { style: 'display:flex;align-items:center;gap:6px;' }, [
+                el('span', { className: 'hint-text', textContent: 'Confirm?' }),
+                el('button', {
+                  type: 'button',
+                  className: 'btn btn-xs btn-rose',
+                  textContent: 'Remove',
+                  onClick: () => handleDeleteWorkspace(ws.alias)
+                }),
+                el('button', {
+                  type: 'button',
+                  className: 'btn btn-xs',
+                  textContent: 'Cancel',
+                  onClick: () => { ui.confirmRemoveAlias = null; renderWorkspaces(); }
+                })
+              ]);
+            } else {
+              footerRight = el('button', {
+                type: 'button',
+                className: 'btn btn-xs btn-rose-outline',
+                textContent: 'Remove',
+                onClick: () => { ui.confirmRemoveAlias = ws.alias; renderWorkspaces(); }
+              });
+            }
+
+            return el('article', { className: 'ws-card' }, [
+              el('div', { className: 'ws-card-hdr' }, [
+                el('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
+                  el('strong', { className: 'mono', style: 'font-size:14px;', textContent: ws.alias }),
+                  el('span', { className: 'badge ' + (ws.enabled ? 'badge-emerald' : 'badge-neutral'), textContent: ws.enabled ? 'Enabled' : 'Disabled' })
+                ]),
+                switchBtn
+              ]),
+              el('div', { className: 'mono break-all hint-text', textContent: ws.rootPath }),
+              el('div', { className: 'chips-wrap' }, [branchBadge, gitignoreBadge]),
+              el('div', { className: 'ws-controls-grid' }, [
+                el('div', null, [
+                  el('span', { className: 'field-label', textContent: 'Policy' }),
+                  policySel
+                ]),
+                el('div', null, [
+                  el('span', { className: 'field-label', textContent: 'Auto-Approve Override' }),
+                  overrideSel
+                ])
+              ]),
+              el('div', null, [
+                el('span', { className: 'field-label', textContent: 'Protected Branches' }),
+                el('div', { className: 'chips-wrap' }, branchChips)
+              ]),
+              el('div', { style: 'display:flex;align-items:center;justify-content:space-between;padding-top:6px;border-top:1px solid var(--border);' }, [
+                el('button', {
+                  type: 'button',
+                  className: 'btn btn-xs',
+                  textContent: 'Edit',
+                  onClick: () => openWorkspaceModal(ws)
+                }),
+                footerRight
+              ])
+            ]);
+          });
+
+          dom.workspacesGrid.replaceChildren(...cards);
+
+          dom.guardrailDenylist.replaceChildren(
+            ...(st.hardGuardrails || []).map((pat) => el('span', { className: 'badge badge-rose mono', textContent: pat }))
+          );
+          dom.guardrailSdlcStatus.textContent = st.host.sdlcGuardrailStatus + ' · sdlc-guardrails.mjs (Fail-Closed)';
+          dom.guardrailAllowedHosts.replaceChildren(
+            ...(st.host.allowedHosts || []).map((h) => el('span', { className: 'badge badge-neutral mono', textContent: h }))
+          );
+        }
+
+        function renderCredentials() {
+          const st = ui.state;
+          if (!st) return;
+          const ts = st.tokenStatus;
+          const oauth = ts.oauth;
+
+          dom.oauthMcpUrl.textContent = st.host.mcpPublicUrl;
+          dom.oauthClientId.textContent = oauth.clientId;
+          dom.oauthSecretFp.textContent = oauth.clientSecretFingerprint;
+          dom.oauthSessionsBadge.textContent = 'Active Sessions: ' + oauth.activeSessionsCount;
+
+          if (oauth.previousClientSecretExpiresUtc) {
+            const rem = Math.max(0, new Date(oauth.previousClientSecretExpiresUtc).getTime() - Date.now());
+            dom.oauthGraceBox.hidden = rem <= 0;
+            dom.oauthGraceTimer.textContent = formatCountdown(rem);
+          } else {
+            dom.oauthGraceBox.hidden = true;
+          }
+
+          dom.tokenFp.textContent = ts.activeFingerprint;
+          dom.tokenStorage.textContent = ts.storageKind;
+          dom.tokenCreated.textContent = formatDateTime(ts.createdUtc);
+          dom.tokenLastUsed.textContent = formatDateTime(ts.lastUsedUtc);
+
+          if (ts.previousExpiresUtc) {
+            const rem = Math.max(0, new Date(ts.previousExpiresUtc).getTime() - Date.now());
+            dom.tokenGraceBox.hidden = rem <= 0;
+            dom.tokenGraceTimer.textContent = formatCountdown(rem);
+          } else {
+            dom.tokenGraceBox.hidden = true;
+          }
+        }
+
+        function renderSessionDrawer() {
+          const st = ui.state;
+          if (!st) return;
+          dom.sessionRulesEmpty.hidden = st.sessionRules.length > 0;
+          const rows = st.sessionRules.map((rule) => el('div', {
+            className: 'card',
+            style: 'padding:10px 12px;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;'
+          }, [
+            el('div', { style: 'display:flex;flex-direction:column;gap:4px;min-width:0;' }, [
+              el('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;' }, [
+                el('span', { className: 'badge badge-teal mono', textContent: rule.tool }),
+                el('span', { className: 'pill mono', textContent: rule.workspace }),
+                el('span', { className: 'badge badge-neutral tabular', textContent: 'Hit: ' + rule.hitCount + 'x' })
+              ]),
+              el('div', { className: 'mono break-all', style: 'font-size:12px;', textContent: rule.pattern }),
+              el('div', { className: 'hint-text', textContent: rule.label })
+            ]),
+            el('button', {
+              type: 'button',
+              className: 'btn btn-xs btn-icon',
+              'aria-label': 'Delete session rule ' + rule.pattern,
+              textContent: '×',
+              onClick: async () => {
+                ui.state.sessionRules = await client.deleteSessionRule(rule.id);
+                renderHeaderAndBanners();
+                renderSessionDrawer();
+                toast('Session rule removed', 'ok');
+              }
+            })
+          ]));
+          dom.sessionRulesList.replaceChildren(...rows);
+        }
+
+        function renderAll() {
+          renderHeaderAndBanners();
+          renderApprovals();
+          renderActiveProcesses();
+          renderAuditLogs();
+          renderWorkspaces();
+          renderCredentials();
+          renderSessionDrawer();
+        }
+
+        /* Action Handlers */
+        async function handleResolve(id, decision, sessionScope, reason) {
+          if (ui.busyActions.has('resolve:' + id)) return;
+          ui.busyActions.add('resolve:' + id);
+          try {
+            await client.resolveApproval(id, { decision, sessionScope, reason });
+            toast(
+              decision === 'reject' ? 'Request rejected' : decision === 'session' ? 'Approved and session rule created' : 'Approved once',
+              decision === 'reject' ? 'warn' : 'ok'
+            );
+          } catch (err) {
+            toast(err.message || 'Failed to resolve approval', 'error');
+          } finally {
+            ui.busyActions.delete('resolve:' + id);
+          }
+        }
+
+        async function handleKillProcess(pid) {
+          try {
+            await client.killProcess(pid);
+            toast('Process PID ' + pid + ' killed', 'warn');
+          } catch (err) {
+            toast(err.message || 'Failed to kill process', 'error');
+          }
+        }
+
+        async function handleSetAutoApprove(mode) {
+          try {
+            await client.setAutoApprove({ mode });
+            toast('Auto-Approve set to ' + mode.toUpperCase(), mode === 'off' ? 'ok' : 'warn');
+          } catch (err) {
+            toast(err.message || 'Failed to change Auto-Approve mode', 'error');
+          }
+        }
+
+        async function handleTogglePause(forceValue) {
+          if (!ui.state) return;
+          const next = forceValue !== undefined ? forceValue : !ui.state.mode.isPaused;
+          try {
+            await client.setPaused(next);
+            toast(next ? 'All MCP calls PAUSED' : 'MCP calls resumed', next ? 'warn' : 'ok');
+          } catch (err) {
+            toast(err.message || 'Failed to toggle pause', 'error');
+          }
+        }
+
+        async function handleUpdateWorkspace(alias, patch) {
+          try {
+            await client.updateWorkspace(alias, patch);
+            toast('Workspace "' + alias + '" updated', 'ok');
+          } catch (err) {
+            toast(err.message || 'Failed to update workspace', 'error');
+            renderWorkspaces();
+          }
+        }
+
+        async function handleDeleteWorkspace(alias) {
+          try {
+            await client.deleteWorkspace(alias);
+            ui.confirmRemoveAlias = null;
+            toast('Workspace "' + alias + '" removed', 'warn');
+          } catch (err) {
+            toast(err.message || 'Failed to remove workspace', 'error');
+          }
+        }
+
+        function openWorkspaceModal(ws) {
+          ui.editingWorkspaceAlias = ws ? ws.alias : null;
+          dom.wsFormError.hidden = true;
+          dom.wsDlgTitle.textContent = ws ? 'Edit Workspace: ' + ws.alias : 'Add Workspace';
+          dom.wsAlias.value = ws ? ws.alias : '';
+          dom.wsAlias.disabled = Boolean(ws);
+          dom.wsRootPath.value = ws ? ws.rootPath : '';
+          dom.wsPolicy.value = ws ? ws.policy : 'AskApprove';
+          dom.wsAutoOverride.value = ws ? ws.autoApproveOverride : 'FollowGlobal';
+          dom.wsBranches.value = ws ? (ws.protectedBranches || []).join(', ') : 'main, master, production';
+          dom.wsEnabled.checked = ws ? Boolean(ws.enabled) : true;
+          dom.dlgWorkspace.showModal();
+          (ws ? dom.wsRootPath : dom.wsAlias).focus();
+        }
+
+        dom.wsForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const alias = dom.wsAlias.value.trim();
+          const rootPath = dom.wsRootPath.value.trim();
+          const branches = dom.wsBranches.value.split(',').map((s) => s.trim()).filter(Boolean);
+          const dto = {
+            alias,
+            rootPath,
+            policy: dom.wsPolicy.value,
+            autoApproveOverride: dom.wsAutoOverride.value,
+            protectedBranches: branches.length ? branches : ['main', 'master', 'production'],
+            enabled: dom.wsEnabled.checked
+          };
+          if (!ui.editingWorkspaceAlias && !isValidAlias(alias)) {
+            dom.wsFormError.textContent = 'Alias must match ^[a-z0-9][a-z0-9-]{1,31}$';
+            dom.wsFormError.hidden = false;
+            return;
+          }
+          const pathErr = validateRootPath(rootPath);
+          if (pathErr) {
+            dom.wsFormError.textContent = pathErr;
+            dom.wsFormError.hidden = false;
+            return;
+          }
+          try {
+            if (ui.editingWorkspaceAlias) {
+              await client.updateWorkspace(ui.editingWorkspaceAlias, dto);
+              toast('Workspace "' + ui.editingWorkspaceAlias + '" saved', 'ok');
+            } else {
+              await client.createWorkspace(dto);
+              toast('Workspace "' + alias + '" added', 'ok');
+            }
+            dom.dlgWorkspace.close();
+          } catch (err) {
+            dom.wsFormError.textContent = err.message || 'Validation failed';
+            dom.wsFormError.hidden = false;
+          }
+        });
+
+        function showOAuthReveal(res) {
+          dom.revealOAuthUrl.value = res.mcpEndpointUrl;
+          dom.revealOAuthClientId.value = res.clientId;
+          dom.revealOAuthSecret.value = res.plaintextClientSecret;
+          dom.oauthRevealAck.checked = false;
+          dom.btnOAuthRevealClose.disabled = true;
+          dom.dlgOAuthReveal.showModal();
+        }
+
+        function showTokenReveal(res) {
+          dom.revealTokenValue.value = res.plaintextToken;
+          dom.revealTokenHeader.value = 'Authorization: Bearer ' + res.plaintextToken;
+          dom.tokenRevealAck.checked = false;
+          dom.btnTokenRevealClose.disabled = true;
+          dom.dlgTokenReveal.showModal();
+        }
+
+        function openRevokeConfirm(action, title, desc) {
+          ui.pendingRevokeAction = action;
+          dom.revokeDlgTitle.textContent = title;
+          dom.revokeDlgDesc.textContent = desc;
+          dom.dlgRevokeConfirm.showModal();
+        }
+
+        /* Bind Header, Banners & Controls */
+        dom.autoOff.addEventListener('click', () => handleSetAutoApprove('off'));
+        dom.autoSafe.addEventListener('click', () => handleSetAutoApprove('safe'));
+        dom.autoFull.addEventListener('click', () => handleSetAutoApprove('full'));
+        dom.btnBannerAutoOff.addEventListener('click', () => handleSetAutoApprove('off'));
+        dom.btnPause.addEventListener('click', () => handleTogglePause());
+        dom.btnBannerResume.addEventListener('click', () => handleTogglePause(false));
+        dom.btnBannerLbDismiss.addEventListener('click', async () => {
+          await client.dismissLoopBreaker();
+          toast('Loop Breaker alert dismissed', 'ok');
+        });
+
+        dom.btnSessionRules.addEventListener('click', () => {
+          dom.drawerBackdrop.hidden = false;
+          renderSessionDrawer();
+        });
+        document.getElementById('btn-close-drawer').addEventListener('click', () => { dom.drawerBackdrop.hidden = true; });
+        dom.drawerBackdrop.addEventListener('click', (e) => {
+          if (e.target === dom.drawerBackdrop) dom.drawerBackdrop.hidden = true;
+        });
+        document.getElementById('btn-reset-session-rules').addEventListener('click', async () => {
+          await client.resetSessionRules();
+          toast('All session rules cleared', 'warn');
+        });
+
+        dom.btnSync.addEventListener('click', async () => {
+          dom.approvalsSkeleton.hidden = false;
+          dom.workspacesSkeleton.hidden = false;
+          setTimeout(async () => {
+            ui.state = await client.getState();
+            dom.approvalsSkeleton.hidden = true;
+            dom.workspacesSkeleton.hidden = true;
+            renderAll();
+            toast('State synchronized', 'ok');
+          }, 260);
+        });
+
+        dom.btnToggleSim.addEventListener('click', () => {
+          ui.simVisible = !ui.simVisible;
+          dom.simulatorBar.hidden = !ui.simVisible;
+        });
+
+        /* Audit Controls */
+        dom.auditSearch.addEventListener('input', (e) => {
+          ui.auditSearch = e.target.value;
+          renderAuditLogs();
+        });
+        dom.btnAuditAutoscroll.addEventListener('click', () => {
+          ui.auditAutoScroll = !ui.auditAutoScroll;
+          dom.btnAuditAutoscroll.textContent = 'Auto-Scroll: ' + (ui.auditAutoScroll ? 'ON' : 'OFF');
+          dom.btnAuditAutoscroll.className = 'btn btn-xs' + (ui.auditAutoScroll ? ' btn-teal' : '');
+          dom.btnAuditAutoscroll.setAttribute('aria-pressed', String(ui.auditAutoScroll));
+        });
+        dom.auditList.addEventListener('scroll', () => {
+          if (dom.auditList.scrollTop > 24 && ui.auditAutoScroll) {
+            ui.auditAutoScroll = false;
+            dom.btnAuditAutoscroll.textContent = 'Auto-Scroll: OFF';
+            dom.btnAuditAutoscroll.className = 'btn btn-xs';
+            dom.btnAuditAutoscroll.setAttribute('aria-pressed', 'false');
+          }
+        });
+        dom.btnAuditExport.addEventListener('click', async () => {
+          await client.exportAuditJsonl();
+          toast('Exported audit log (.jsonl)', 'ok');
+        });
+        dom.btnAuditClear.addEventListener('click', () => {
+          ui.auditClearedAtMs = Date.now();
+          renderAuditLogs();
+          toast('Audit terminal view cleared (server history preserved)', 'ok');
+        });
+
+        /* Workspace & Credential Buttons */
+        dom.btnAddWorkspace.addEventListener('click', () => openWorkspaceModal(null));
+        document.getElementById('btn-ws-close-x').addEventListener('click', () => dom.dlgWorkspace.close());
+        document.getElementById('btn-ws-cancel').addEventListener('click', () => dom.dlgWorkspace.close());
+
+        document.getElementById('btn-copy-mcp-url').addEventListener('click', () => copyText(dom.oauthMcpUrl.textContent));
+        document.getElementById('btn-copy-client-id').addEventListener('click', () => copyText(dom.oauthClientId.textContent));
+
+        document.getElementById('btn-oauth-rotate-grace').addEventListener('click', async () => {
+          const res = await client.rotateOAuthSecret('grace_10m');
+          showOAuthReveal(res);
+          toast('OAuth client secret rotated (10m grace period)', 'ok');
+        });
+        document.getElementById('btn-oauth-revoke-now').addEventListener('click', () => {
+          openRevokeConfirm(
+            'oauth_secret_now',
+            'Immediate Revoke OAuth Client Secret',
+            'Immediately invalidates the current OAuth client secret and generates a new one. Existing active sessions remain valid until revoked.'
+          );
+        });
+        document.getElementById('btn-oauth-revoke-sessions').addEventListener('click', () => {
+          openRevokeConfirm(
+            'oauth_sessions',
+            'Revoke All OAuth 2.1 Sessions',
+            'Immediately invalidates all active OAuth access tokens (24h) and refresh tokens (30d). Gemini Web will need to re-authorize.'
+          );
+        });
+        document.getElementById('btn-oauth-revoke-prev').addEventListener('click', async () => {
+          await client.revokePreviousOAuthSecret();
+          toast('Previous OAuth secret revoked immediately', 'warn');
+        });
+
+        document.getElementById('btn-token-rotate-grace').addEventListener('click', async () => {
+          const res = await client.rotateToken('grace_10m');
+          showTokenReveal(res);
+          toast('Static PAT rotated (10m grace period)', 'ok');
+        });
+        document.getElementById('btn-token-revoke-now').addEventListener('click', () => {
+          openRevokeConfirm(
+            'pat_now',
+            'Immediate Revoke & Rotate Static Token',
+            'Immediately invalidates the current Static PAT (401 Unauthorized) and issues a new 256-bit bearer token.'
+          );
+        });
+        document.getElementById('btn-token-revoke-prev').addEventListener('click', async () => {
+          await client.revokePreviousToken();
+          toast('Previous Static PAT revoked immediately', 'warn');
+        });
+
+        document.getElementById('btn-revoke-cancel').addEventListener('click', () => dom.dlgRevokeConfirm.close());
+        document.getElementById('btn-revoke-confirm').addEventListener('click', async () => {
+          const act = ui.pendingRevokeAction;
+          dom.dlgRevokeConfirm.close();
+          if (act === 'oauth_secret_now') {
+            const res = await client.rotateOAuthSecret('revoke_now');
+            showOAuthReveal(res);
+            toast('OAuth client secret revoked & rotated immediately', 'warn');
+          } else if (act === 'oauth_sessions') {
+            await client.revokeOAuthSessions();
+            toast('All OAuth sessions revoked', 'warn');
+          } else if (act === 'pat_now') {
+            const res = await client.rotateToken('revoke_now');
+            showTokenReveal(res);
+            toast('Static PAT revoked & rotated immediately', 'warn');
+          }
+        });
+
+        /* Reveal Modals Copy & Ack */
+        dom.oauthRevealAck.addEventListener('change', () => {
+          dom.btnOAuthRevealClose.disabled = !dom.oauthRevealAck.checked;
+        });
+        dom.btnOAuthRevealClose.addEventListener('click', () => dom.dlgOAuthReveal.close());
+        dom.dlgOAuthReveal.addEventListener('cancel', (e) => { if (!dom.oauthRevealAck.checked) e.preventDefault(); });
+        document.getElementById('btn-copy-reveal-url').addEventListener('click', () => copyText(dom.revealOAuthUrl.value, dom.revealOAuthUrl));
+        document.getElementById('btn-copy-reveal-id').addEventListener('click', () => copyText(dom.revealOAuthClientId.value, dom.revealOAuthClientId));
+        document.getElementById('btn-copy-reveal-secret').addEventListener('click', () => copyText(dom.revealOAuthSecret.value, dom.revealOAuthSecret));
+        document.getElementById('btn-copy-reveal-all').addEventListener('click', () => {
+          const bundle = 'MCP Server URL: ' + dom.revealOAuthUrl.value + '\nClient ID: ' + dom.revealOAuthClientId.value + '\nClient secret: ' + dom.revealOAuthSecret.value;
+          copyText(bundle);
+        });
+
+        dom.tokenRevealAck.addEventListener('change', () => {
+          dom.btnTokenRevealClose.disabled = !dom.tokenRevealAck.checked;
+        });
+        dom.btnTokenRevealClose.addEventListener('click', () => dom.dlgTokenReveal.close());
+        dom.dlgTokenReveal.addEventListener('cancel', (e) => { if (!dom.tokenRevealAck.checked) e.preventDefault(); });
+        document.getElementById('btn-copy-reveal-token').addEventListener('click', () => copyText(dom.revealTokenValue.value, dom.revealTokenValue));
+        document.getElementById('btn-copy-reveal-header').addEventListener('click', () => copyText(dom.revealTokenHeader.value, dom.revealTokenHeader));
+
+        /* Simulator Buttons */
+        if (!isLive) {
+          document.getElementById('sim-readonly').addEventListener('click', () => {
+            client.simReadOnlyBurst();
+            toast('Read-Only Burst executed (3 calls)', 'ok');
+          });
+          document.getElementById('sim-edit').addEventListener('click', () => {
+            const res = client.simEditDiff();
+            toast('Edit Diff: ' + res.status.toUpperCase(), res.status === 'blocked' ? 'error' : 'ok');
+          });
+          document.getElementById('sim-cli').addEventListener('click', () => {
+            const res = client.simCliCheck();
+            toast('CLI Check: ' + res.status.toUpperCase(), res.status === 'blocked' ? 'error' : 'ok');
+          });
+          document.getElementById('sim-delete').addEventListener('click', () => {
+            const res = client.simDeleteFile();
+            toast('Delete File: ' + res.status.toUpperCase(), res.status === 'blocked' ? 'error' : 'warn');
+          });
+          document.getElementById('sim-block').addEventListener('click', () => {
+            const sc = client.simGuardrailBlock();
+            toast('Blocked at Gate 2: ' + sc.errorCode, 'error');
+          });
+          document.getElementById('sim-loop').addEventListener('click', () => {
+            client.simLoopBreaker();
+            toast('Loop Breaker triggered — Auto-Approve reset to OFF', 'error');
+          });
+          document.getElementById('sim-oauth').addEventListener('click', () => {
+            const res = client.simOAuthConnect();
+            toast('OAuth Connect: ' + res.status.toUpperCase(), res.status === 'blocked' ? 'error' : 'ok');
+          });
+          document.getElementById('sim-ff').addEventListener('click', () => {
+            const ok = client.simFastForward();
+            toast(ok ? 'Top approval countdown fast-forwarded to 5s' : 'No pending approval to fast-forward', ok ? 'warn' : 'ok');
+          });
+          dom.simOsToggle.addEventListener('click', () => {
+            const nextOs = client.toggleOs();
+            toast('Simulated OS switched to ' + nextOs, 'ok');
+          });
+        }
+
+        /* Keyboard Shortcuts (A / S / R + Escape) */
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && !dom.drawerBackdrop.hidden) {
+            dom.drawerBackdrop.hidden = true;
+            return;
+          }
+          if (e.ctrlKey || e.metaKey || e.altKey) return;
+          const tag = document.activeElement ? document.activeElement.tagName : '';
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable)) return;
+          if (document.querySelector('dialog[open]')) return;
+          if (!dom.drawerBackdrop.hidden) return;
+          if (ui.activeTab !== 'console') return;
+          if (!ui.state || ui.state.pendingApprovals.length === 0) return;
+
+          const top = ui.state.pendingApprovals[0];
+          const k = e.key.toUpperCase();
+          if (k === 'A') {
+            e.preventDefault();
+            handleResolve(top.id, 'once', null, '');
+          } else if (k === 'S' && top.tool !== 'oauth_authorize') {
+            e.preventDefault();
+            const card = dom.approvalsList.querySelector('[data-approval-id="' + top.id + '"]');
+            const sel = card ? card.querySelector('select') : null;
+            handleResolve(top.id, 'session', sel ? sel.value : null, '');
+          } else if (k === 'R') {
+            e.preventDefault();
+            const card = dom.approvalsList.querySelector('[data-approval-id="' + top.id + '"]');
+            const inp = card ? card.querySelector('input') : null;
+            handleResolve(top.id, 'reject', null, inp ? inp.value : '');
+          }
+        });
+
+        /* Lightweight Live UI Countdown / Process Timer Loop */
+        setInterval(() => {
+          if (!ui.state) return;
+          const now = Date.now();
+          for (const item of ui.state.pendingApprovals) {
+            const rem = Math.max(0, new Date(item.expiresUtc).getTime() - now);
+            const sec = rem / 1000;
+            const total = (item.timeoutSeconds || 75) * 1000;
+            const pct = Math.max(0, Math.min(100, (rem / total) * 100));
+            const txtEl = document.querySelector('[data-countdown-text="' + item.id + '"]');
+            const barEl = document.querySelector('[data-countdown-bar="' + item.id + '"]');
+            if (txtEl) {
+              txtEl.textContent = sec < 10 ? formatCountdown(rem) + ' Auto-Rejecting...' : formatCountdown(rem);
+              txtEl.classList.toggle('timer-critical', sec < 10);
+            }
+            if (barEl) {
+              barEl.style.width = pct.toFixed(1) + '%';
+              barEl.style.background = sec < 10 ? 'var(--rose-600)' : sec < 20 ? 'var(--amber-500)' : 'var(--teal-500)';
+            }
+          }
+          for (const proc of ui.state.activeProcesses) {
+            const tEl = document.querySelector('[data-proc-timer="' + proc.pid + '"]');
+            if (tEl) tEl.textContent = '· ' + formatElapsed(now - new Date(proc.startedUtc).getTime());
+          }
+          if (ui.state.tokenStatus.previousExpiresUtc) {
+            const rem = Math.max(0, new Date(ui.state.tokenStatus.previousExpiresUtc).getTime() - now);
+            dom.tokenGraceTimer.textContent = formatCountdown(rem);
+            if (rem <= 0) dom.tokenGraceBox.hidden = true;
+          }
+          if (ui.state.tokenStatus.oauth.previousClientSecretExpiresUtc) {
+            const rem = Math.max(0, new Date(ui.state.tokenStatus.oauth.previousClientSecretExpiresUtc).getTime() - now);
+            dom.oauthGraceTimer.textContent = formatCountdown(rem);
+            if (rem <= 0) dom.oauthGraceBox.hidden = true;
+          }
+        }, 250);
+
+        /* Subscribe to SSE / Mock Event Engine */
+        renderAuditFilterPills();
+        client.subscribe((eventType, payload) => {
+          if (eventType === '_stream_open') {
+            dom.statusSse.textContent = 'SSE Stream: Connected';
+            dom.statusSse.style.color = 'var(--emerald-400)';
+            return;
+          }
+          if (eventType === '_stream_error') {
+            dom.statusSse.textContent = 'SSE Stream: Reconnecting...';
+            dom.statusSse.style.color = 'var(--amber-400)';
+            return;
+          }
+          if (eventType === 'snapshot') {
+            ui.state = payload;
+            renderAll();
+            return;
+          }
+          if (!ui.state) return;
+
+          if (eventType === 'pending_approval') {
+            const idx = ui.state.pendingApprovals.findIndex((a) => a.id === payload.id);
+            if (idx >= 0) ui.state.pendingApprovals[idx] = payload;
+            else ui.state.pendingApprovals.push(payload);
+            renderHeaderAndBanners();
+            renderApprovals();
+          } else if (eventType === 'approval_heartbeat') {
+            const item = ui.state.pendingApprovals.find((a) => a.id === payload.id);
+            if (item) item.lastHeartbeatUtc = payload.lastHeartbeatUtc;
+          } else if (eventType === 'approval_resolved') {
+            ui.state.pendingApprovals = ui.state.pendingApprovals.filter((a) => a.id !== payload.id);
+            if (payload.decision === 'timeout') toast('Approval request timed out (Auto-Rejected)', 'warn');
+            renderHeaderAndBanners();
+            renderApprovals();
+          } else if (eventType === 'process_state') {
+            if (payload.status === 'running') {
+              const idx = ui.state.activeProcesses.findIndex((p) => p.pid === payload.pid);
+              if (idx >= 0) ui.state.activeProcesses[idx] = payload;
+              else ui.state.activeProcesses.push(payload);
+            } else {
+              ui.state.activeProcesses = ui.state.activeProcesses.filter((p) => p.pid !== payload.pid);
+            }
+            renderHeaderAndBanners();
+            renderActiveProcesses();
+          } else if (eventType === 'audit_entry') {
+            ui.state.auditLogs.unshift(payload);
+            if (ui.state.auditLogs.length > 200) ui.state.auditLogs.length = 200;
+            renderHeaderAndBanners();
+            renderAuditLogs();
+          } else if (eventType === 'mode_changed') {
+            ui.state.mode = payload;
+            renderHeaderAndBanners();
+          } else if (eventType === 'session_rules_updated') {
+            ui.state.sessionRules = payload;
+            renderHeaderAndBanners();
+            renderSessionDrawer();
+          } else if (eventType === 'workspaces_updated') {
+            ui.state.workspaces = payload;
+            renderHeaderAndBanners();
+            renderWorkspaces();
+          } else if (eventType === 'token_status_changed') {
+            ui.state.tokenStatus = payload;
+            renderCredentials();
+          }
+        });
+      }
+
+      if (typeof globalThis !== 'undefined') {
+        globalThis.HaspraApp = {
+          LiveHaspraClient,
+          MockHaspraClient,
+          isValidAlias,
+          validateRootPath
+        };
+      }
+
+      if (typeof document !== 'undefined' && document.getElementById('app-shell')) {
+        initApp();
+      }
+    })();
+  </script>
+</body>
+</html>

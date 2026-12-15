@@ -1,0 +1,23 @@
+# Local AI / SDLC planning artifacts
+.gemini/plans/
+graphify-out/
+
+# .NET build outputs
+bin/
+obj/
+*.user
+*.suo
+*.vs/
+.vs/
+TestResults/
+
+# Node / frontend tooling (if any added later)
+node_modules/
+dist/
+build/
+
+# Secrets & local runtime data
+secrets.dat
+*.env
+.env*
+appsettings.Secrets.json

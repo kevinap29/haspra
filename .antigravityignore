@@ -1,0 +1,9 @@
+bin/
+obj/
+node_modules/
+dist/
+build/
+TestResults/
+.vs/
+graphify-out/*
+!graphify-out/GRAPH_REPORT.md
