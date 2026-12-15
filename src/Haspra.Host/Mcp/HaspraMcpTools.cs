@@ -123,7 +123,11 @@ public sealed class HaspraMcpTools(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             var safeMsg = outputRedactor.Redact(ex.Message);
-            logger.LogError(ex, "Unhandled exception while executing MCP tool {Tool}: {SafeMessage}", toolName, safeMsg);
+            logger.LogError(
+                "Unhandled {ExceptionType} while executing MCP tool {Tool}: {SafeMessage}",
+                ex.GetType().Name,
+                toolName,
+                safeMsg);
             return ErrorResult(new HaspraError(
                 HaspraErrorCodes.InternalError,
                 Gate: 5,

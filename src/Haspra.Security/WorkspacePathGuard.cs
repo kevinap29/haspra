@@ -35,7 +35,7 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, "Workspace root path contains forbidden NTFS ADS, device name, or trailing dot/space.", false));
 
         string? fullRoot;
-        try { fullRoot = ResolveCanonicalTargetSegmentBySegment(Path.GetFullPath(trimmed)); }
+        try { fullRoot = ResolveCanonicalTargetSegmentBySegment(Path.GetFullPath(trimmed), allowNonExistentTarget: false); }
         catch (Exception ex)
         {
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Invalid workspace root path: {ex.Message}", false));
@@ -85,7 +85,7 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
 
         // Top-down segment-by-segment symlink/junction resolution catches intermediate directory symlinks,
         // dangling symlinks, symlink loops, and non-existent create targets under external junctions.
-        var canonicalTarget = ResolveCanonicalTargetSegmentBySegment(combined);
+        var canonicalTarget = ResolveCanonicalTargetSegmentBySegment(combined, allowNonExistentTarget);
         if (canonicalTarget is null || !IsSubPathOrEqual(canonicalRoot, canonicalTarget))
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Symlink or ancestor target escapes workspace root: '{relativePath}'.", false));
 
@@ -225,11 +225,11 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
 
     private static string CanonicalizeExistingOrAncestorPath(string fullPath)
     {
-        var resolved = ResolveCanonicalTargetSegmentBySegment(Path.GetFullPath(fullPath)) ?? Path.GetFullPath(fullPath);
+        var resolved = ResolveCanonicalTargetSegmentBySegment(Path.GetFullPath(fullPath), allowNonExistentTarget: true) ?? Path.GetFullPath(fullPath);
         return CanonicalizeMacOsSystemPrefix(resolved);
     }
 
-    private static string? ResolveCanonicalTargetSegmentBySegment(string fullPath)
+    private static string? ResolveCanonicalTargetSegmentBySegment(string fullPath, bool allowNonExistentTarget)
     {
         var current = CanonicalizeMacOsSystemPrefix(Path.GetFullPath(fullPath));
         var hops = 0;
@@ -259,6 +259,11 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
 
                 if (linkResolution.WasLink)
                 {
+                    if (!linkResolution.Exists && !allowNonExistentTarget)
+                    {
+                        return null;
+                    }
+
                     hops++;
                     if (hops > MaxSymlinkHops)
                     {

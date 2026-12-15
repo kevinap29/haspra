@@ -53,12 +53,12 @@ Menghidupkan kemampuan mutasi file atomik (`apply_edits`), eksekusi CLI terkenda
   - `McpTools/ApplyEdits`, `McpTools/RunChecks`.
   - `Approvals/ResolveApproval`.
   - `Workspaces/`: `GetWorkspaces` (incl. runtime Git branch & `.gitignore` counts), `CreateWorkspace` (wajib `Directory.Exists`), `UpdateWorkspace`, `DeleteWorkspace`.
-  - `Security/`: `SetAutoApprove`, `SetPaused`, `DismissLoopBreaker`, `RotateOAuthSecret`, `RevokePreviousOAuthSecret`, `RevokeOAuthSessions`, `RotateToken`, `RevokePreviousToken`.
+ - `Security/`: `SetAutoApprove`, `SetPaused` *(endpoint dasar sudah aktif di Fase 1; di Fase 2 tambahkan SSE `mode_changed` broadcast)*, `DismissLoopBreaker`, `RotateOAuthSecret`, `RevokePreviousOAuthSecret`, `RevokeOAuthSessions`, `RotateToken`, `RevokePreviousToken`.
   - `Processes/`: `GetActiveProcesses`, `KillProcess`.
   - `Audit/`: `GetBootstrapState` (`BootstrapStateDto`, maks 200 `auditLogs` terbaru), `GetAuditLogs` (`?limit&decision&workspace&q`), `ExportAuditJsonl`, plus background retention pruner (`> 30` hari / `> 50.000` baris).
 
 ### D. `Haspra.Host` — Admin REST/SSE API, CLI Rotate & Graceful Shutdown
-- [ ] Petakan seluruh **18 endpoint `/admin/api/*`** (semua tipis → `IMediator.Send(...)`) + format error JSON seragam (`{ errorCode, message, validationErrors? }`).
+- [ ] Petakan seluruh sisa **18 endpoint `/admin/api/*`** (melengkapi `GET /admin/api/health` & `POST /admin/api/controls/pause` dari Fase 1; semua tipis → `IMediator.SendAsync(...)` melalui pipeline `Logging → Audit (post-execution unwind) → Validation → SecurityGate → Handler`) + format error JSON seragam (`{ errorCode, message, validationErrors? }`).
 - [ ] SSE Hub `GET /admin/api/stream`: `retry: 3000`, monotonic event `id:`, `: keepalive\n\n` tiap `15s`, `Last-Event-ID` replay + otomatis kirim `event: snapshot` saat koneksi baru atau `Last-Event-ID` usang/boot lama.
 - [ ] CLI `haspra token rotate --mode grace_10m|revoke_now` (tulis atomik `secrets.dat` → daemon hot-reload & broadcast `token_status_changed`).
 - [ ] Graceful shutdown (`SIGTERM`/`SIGINT`): tolak pending Gate 4 → kill seluruh active process trees → checkpoint/tutup SQLite WAL → bersihkan `<cache>/spills/`.

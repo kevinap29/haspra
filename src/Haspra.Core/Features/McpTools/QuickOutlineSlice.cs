@@ -102,22 +102,30 @@ public sealed class QuickOutlineHandler(
             files.Add(new OutlineFileDto(outputRedactor.Redact(rawFile.Path), rawFile.Language, redactedSymbols));
         }
 
+        var fullEnvelope = new QuickOutlineOutput(files, false);
         var maxInlineBytes = options.Value.SpillCache.MaxInlineBytes;
-        var compactBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(files, CompactJsonOptions));
-        if (compactBytes <= maxInlineBytes)
+        var envelopeBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(fullEnvelope, CompactJsonOptions));
+        if (envelopeBytes <= maxInlineBytes)
         {
-            return Result<QuickOutlineOutput>.Success(new QuickOutlineOutput(files, false));
+            return Result<QuickOutlineOutput>.Success(fullEnvelope);
         }
 
+        const string spillHint = "Use read_slices with spillId + startLine/endLine";
         var indentedForSpill = outputRedactor.Redact(JsonSerializer.Serialize(files, IndentedJsonOptions));
         var budget = await spillCacheStore.ApplyBudgetAsync(indentedForSpill, ct).ConfigureAwait(false);
 
-        var envelopeBudget = Math.Max(512, maxInlineBytes - 320);
         var trimmed = new List<OutlineFileDto>();
         foreach (var file in files)
         {
             trimmed.Add(file);
-            if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(trimmed, CompactJsonOptions)) > envelopeBudget)
+            var candidateEnvelope = new QuickOutlineOutput(
+                Files: trimmed,
+                Truncated: true,
+                SpillId: budget.SpillId,
+                TotalLines: budget.TotalLines,
+                TotalBytes: budget.TotalBytes,
+                Hint: spillHint);
+            if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(candidateEnvelope, CompactJsonOptions)) > maxInlineBytes)
             {
                 trimmed.RemoveAt(trimmed.Count - 1);
                 // If even the first file exceeds budget, trim its symbol list to fit within UTF-8 byte budget
@@ -127,8 +135,14 @@ public sealed class QuickOutlineHandler(
                     foreach (var sym in file.Symbols)
                     {
                         partialSymbols.Add(sym);
-                        var probe = new[] { new OutlineFileDto(file.Path, file.Language, partialSymbols) };
-                        if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(probe, CompactJsonOptions)) > envelopeBudget)
+                        var probeEnvelope = new QuickOutlineOutput(
+                            Files: [new OutlineFileDto(file.Path, file.Language, partialSymbols)],
+                            Truncated: true,
+                            SpillId: budget.SpillId,
+                            TotalLines: budget.TotalLines,
+                            TotalBytes: budget.TotalBytes,
+                            Hint: spillHint);
+                        if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(probeEnvelope, CompactJsonOptions)) > maxInlineBytes)
                         {
                             partialSymbols.RemoveAt(partialSymbols.Count - 1);
                             break;
@@ -146,6 +160,6 @@ public sealed class QuickOutlineHandler(
             SpillId: budget.SpillId,
             TotalLines: budget.TotalLines,
             TotalBytes: budget.TotalBytes,
-            Hint: "Use read_slices with spillId + startLine/endLine"));
+            Hint: spillHint));
     }
 }

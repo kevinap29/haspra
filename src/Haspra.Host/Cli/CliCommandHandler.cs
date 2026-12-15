@@ -72,7 +72,17 @@ public static class CliCommandHandler
         if (cmd == "check-config")
         {
             var failures = new List<string>();
-            var opts = options.Value;
+            HaspraOptions opts;
+            try
+            {
+                opts = options.Value;
+            }
+            catch (OptionsValidationException ex)
+            {
+                errWriter.WriteLine("Configuration validation failed:");
+                foreach (var failure in ex.Failures) errWriter.WriteLine($"  - {failure}");
+                return 1;
+            }
 
             var result = new HaspraOptionsValidator().Validate(null, opts);
             if (result.Failed && result.Failures is not null)

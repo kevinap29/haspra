@@ -188,6 +188,31 @@ public sealed class PathAndSecretGuardTests : IDisposable
         Assert.Contains("[REDACTED]", redacted);
     }
 
+
+    [Fact]
+    public void ResolveAndValidatePath_RejectsDanglingSymlink_WhenAllowNonExistentTargetIsFalse()
+    {
+        var danglingLink = Path.Combine(_fixture.WorkspaceDir, "dangling-link.txt");
+        var missingTarget = Path.Combine(_fixture.WorkspaceDir, "does-not-exist-yet.txt");
+
+        try
+        {
+            File.CreateSymbolicLink(danglingLink, missingTarget);
+        }
+        catch
+        {
+            // Skip if OS/user policy prohibits file symlinks in unprivileged test runner
+            return;
+        }
+
+        var readRes = _guard.ResolveAndValidatePath(_fixture.WorkspaceDir, "dangling-link.txt", allowNonExistentTarget: false);
+        Assert.False(readRes.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.PathEscape, readRes.Error!.ErrorCode);
+
+        var createRes = _guard.ResolveAndValidatePath(_fixture.WorkspaceDir, "dangling-link.txt", allowNonExistentTarget: true);
+        Assert.True(createRes.IsAllowed);
+    }
+
     private static void CreateDirectoryLinkOrJunction(string linkPath, string targetDir)
     {
         try

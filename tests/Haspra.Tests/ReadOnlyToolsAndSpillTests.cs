@@ -403,6 +403,60 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
         Assert.Equal(8, Encoding.UTF8.GetByteCount(truncated));
     }
 
+
+    [Fact]
+    public void NormalizeRgRelativeLine_NormalizesPathSeparators_WithoutCorruptingCodeBackslashes()
+    {
+        var contentLine = @".\src\Sub\WindowsPaths.cs:14:var dir = @""C:\Temp\Haspra\data"";";
+        var normalizedContent = CodeSearchEngine.NormalizeRgRelativeLine(contentLine, "content");
+        Assert.Equal(@"src/Sub/WindowsPaths.cs:14:var dir = @""C:\Temp\Haspra\data"";", normalizedContent);
+
+        var contextLine = @"src\Sub\WindowsPaths.cs-13-// Path example C:\Temp\Haspra";
+        var normalizedCtx = CodeSearchEngine.NormalizeRgRelativeLine(contextLine, "content");
+        Assert.Equal(@"src/Sub/WindowsPaths.cs-13-// Path example C:\Temp\Haspra", normalizedCtx);
+
+        var countLine = @".\src\Sub\WindowsPaths.cs:7";
+        Assert.Equal("src/Sub/WindowsPaths.cs:7", CodeSearchEngine.NormalizeRgRelativeLine(countLine, "count"));
+
+        var filesLine = @".\src\Sub\WindowsPaths.cs";
+        Assert.Equal("src/Sub/WindowsPaths.cs", CodeSearchEngine.NormalizeRgRelativeLine(filesLine, "files_with_matches"));
+
+        Assert.Equal("--", CodeSearchEngine.NormalizeRgRelativeLine("--", "content"));
+    }
+
+    [Fact]
+    public async Task ExecuteManagedFallbackSearch_OrdersContextLinesNumerically_AcrossMultiDigitLines()
+    {
+        var srcDir = Path.Combine(_fixture.WorkspaceDir, "src");
+        Directory.CreateDirectory(srcDir);
+        var numberedLines = Enumerable.Range(1, 15)
+            .Select(n => n == 10 ? "var needle = \"TARGET_LINE_TEN\";" : $"// filler line {n}")
+            .ToArray();
+        await File.WriteAllLinesAsync(Path.Combine(srcDir, "Ctx.cs"), numberedLines);
+
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var engine = new CodeSearchEngine(
+            new WorkspacePathGuard(paths),
+            new NestedGitIgnoreMatcher(),
+            NullLogger<CodeSearchEngine>.Instance);
+
+        var matches = engine.ExecuteManagedFallbackSearch(
+            _fixture.WorkspaceDir,
+            _fixture.WorkspaceDir,
+            new CodeSearchQuery("text", "TARGET_LINE_TEN", ContextLines: 2),
+            CancellationToken.None);
+
+        Assert.Equal(
+            [
+                "src/Ctx.cs-8-// filler line 8",
+                "src/Ctx.cs-9-// filler line 9",
+                "src/Ctx.cs:10:var needle = \"TARGET_LINE_TEN\";",
+                "src/Ctx.cs-11-// filler line 11",
+                "src/Ctx.cs-12-// filler line 12"
+            ],
+            matches);
+    }
+
     private static void RunGit(string cwd, params string[] args)
     {
         var psi = new ProcessStartInfo

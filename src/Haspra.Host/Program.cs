@@ -90,9 +90,14 @@ var app = builder.Build();
 var pathProvider = app.Services.GetRequiredService<IHaspraPathProvider>();
 var authService = app.Services.GetRequiredService<IBearerTokenAuthService>();
 var pathGuard = app.Services.GetRequiredService<IWorkspacePathGuard>();
-var optsMonitor = app.Services.GetRequiredService<IOptions<HaspraOptions>>();
 
-var cliExitCode = await CliCommandHandler.TryHandleAsync(args, pathProvider, authService, pathGuard, optsMonitor);
+// Pass pre-bound configuredOptions so 'haspra check-config' / 'haspra init' never crash with unhandled OptionsValidationException
+var cliExitCode = await CliCommandHandler.TryHandleAsync(
+    args,
+    pathProvider,
+    authService,
+    pathGuard,
+    Options.Create(configuredOptions));
 if (cliExitCode.HasValue)
 {
     Environment.ExitCode = cliExitCode.Value;
@@ -132,7 +137,14 @@ app.Use(async (context, next) =>
     catch (Exception ex) when (ex is not OperationCanceledException)
     {
         var logger = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Haspra.HttpBoundary");
-        logger.LogError(ex, "Unhandled exception while processing HTTP {Method} {Path}", context.Request.Method, context.Request.Path);
+        var redactor = context.RequestServices.GetService<IOutputRedactor>();
+        var safeMsg = redactor is not null ? redactor.Redact(ex.Message) : "[REDACTED_ERROR]";
+        logger.LogError(
+            "Unhandled {ExceptionType} while processing HTTP {Method} {Path}: {SafeMessage}",
+            ex.GetType().Name,
+            context.Request.Method,
+            context.Request.Path,
+            safeMsg);
         if (!context.Response.HasStarted)
         {
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
@@ -174,7 +186,7 @@ catch (Exception ex) when (
     ex.InnerException is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse })
 {
     Console.Error.WriteLine(
-        $"Port {optsMonitor.Value.McpPort}/{optsMonitor.Value.AdminPort} already in use — another Haspra instance may already be running.");
+        $"Port {configuredOptions.McpPort}/{configuredOptions.AdminPort} already in use — another Haspra instance may already be running.");
     Environment.ExitCode = 1;
 }
 

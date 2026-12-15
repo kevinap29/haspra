@@ -1,11 +1,15 @@
 using System.Text;
 using System.Text.Json;
+using Haspra.Core;
 using Haspra.Core.Common;
 using System.Net;
 using Haspra.Host.Authentication;
 using Haspra.Host.Cli;
 using Microsoft.AspNetCore.Http;
 using Haspra.Security;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -232,6 +236,67 @@ public sealed class AuthAndCliTests : IDisposable
         ctxUntrusted.Items[HaspraMcpBearerAuthenticationHandler.DirectPeerIsLoopbackItemKey] = false;
         ctxUntrusted.Request.Headers["CF-Connecting-IP"] = "203.0.113.42";
         Assert.Equal("198.51.100.99", HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(ctxUntrusted));
+    }
+
+
+    [Fact]
+    public async Task CliCheckConfig_FullOptionsPipeline_InvalidConfigAndMissingSdlcBundlePath_ReturnsExit1WithoutThrowing()
+    {
+        var missingSdlcDir = Path.Combine(_tempRoot, "missing-sdlc-bundle");
+        var missingWorkspaceDir = Path.Combine(_tempRoot, "missing-ws");
+
+        var configJson = JsonSerializer.Serialize(new
+        {
+            mcpPort = 5100,
+            adminPort = 5100, // Invalid: same as McpPort
+            sdlcBundlePath = missingSdlcDir,
+            workspaces = new[]
+            {
+                new { alias = "badws", rootPath = missingWorkspaceDir }
+            }
+        });
+        await File.WriteAllTextAsync(_paths.ConfigFilePath, configJson);
+
+        var configuration = new ConfigurationBuilder()
+            .AddJsonFile(_paths.ConfigFilePath, optional: false, reloadOnChange: false)
+            .Build();
+
+        // Register full DI options pipeline with IValidateOptions<HaspraOptions> + ValidateOnStart()
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
+        services.AddOptions<HaspraOptions>()
+            .Bind(configuration)
+            .Bind(configuration.GetSection(HaspraOptions.SectionName))
+            .ValidateOnStart();
+        services.AddHaspraSecurity(overrideDataDir: _dataDir);
+        services.AddHaspraCore();
+        using var sp = services.BuildServiceProvider();
+
+        // Bind configuredOptions as Program.cs does and wrap via Options.Create(...)
+        var configuredOptions = new HaspraOptions();
+        configuration.Bind(configuredOptions);
+        configuration.GetSection(HaspraOptions.SectionName).Bind(configuredOptions);
+
+        var svc = sp.GetRequiredService<IBearerTokenAuthService>();
+        var guard = sp.GetRequiredService<IWorkspacePathGuard>();
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        var exit = await CliCommandHandler.TryHandleAsync(
+            ["check-config"],
+            _paths,
+            svc,
+            guard,
+            Options.Create(configuredOptions),
+            CancellationToken.None,
+            stdout,
+            stderr);
+
+        Assert.Equal(1, exit);
+        var errText = stderr.ToString();
+        Assert.Contains("McpPort and AdminPort must be distinct", errText);
+        Assert.Contains("does not exist on disk", errText);
+        Assert.Contains("SdlcBundlePath directory does not exist", errText);
     }
 
     public void Dispose()

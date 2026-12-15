@@ -110,18 +110,19 @@ public sealed class BatchSearchHandler(
             r.Matches.Select(outputRedactor.Redact).ToList(),
             r.MatchCount)).ToList();
 
-        var compactBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(redactedResults, CompactJsonOptions));
+        var fullEnvelope = new BatchSearchOutput(redactedResults, false);
+        var envelopeBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(fullEnvelope, CompactJsonOptions));
         var maxInlineBytes = options.Value.SpillCache.MaxInlineBytes;
-        if (compactBytes <= maxInlineBytes)
+        if (envelopeBytes <= maxInlineBytes)
         {
-            return Result<BatchSearchOutput>.Success(new BatchSearchOutput(redactedResults, false));
+            return Result<BatchSearchOutput>.Success(fullEnvelope);
         }
 
         // Write multi-line indented JSON to spill file so read_slices(spillId, startLine, endLine) can paginate cleanly
+        const string spillHint = "Use read_slices with spillId + startLine/endLine";
         var indentedForSpill = JsonSerializer.Serialize(redactedResults, IndentedJsonOptions);
         var budget = await spillCacheStore.ApplyBudgetAsync(indentedForSpill, ct).ConfigureAwait(false);
 
-        var envelopeBudget = Math.Max(512, maxInlineBytes - 320);
         var trimmedResults = new List<BatchSearchResultItemDto>(redactedResults.Count);
 
         foreach (var item in redactedResults)
@@ -130,11 +131,18 @@ public sealed class BatchSearchHandler(
             foreach (var match in item.Matches)
             {
                 fittedMatches.Add(match);
-                var candidate = new List<BatchSearchResultItemDto>(trimmedResults)
+                var candidateResults = new List<BatchSearchResultItemDto>(trimmedResults)
                 {
                     new(item.QueryIndex, fittedMatches, item.MatchCount)
                 };
-                if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(candidate, CompactJsonOptions)) > envelopeBudget)
+                var probeEnvelope = new BatchSearchOutput(
+                    Results: candidateResults,
+                    Truncated: true,
+                    SpillId: budget.SpillId,
+                    TotalLines: budget.TotalLines,
+                    TotalBytes: budget.TotalBytes,
+                    Hint: spillHint);
+                if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(probeEnvelope, CompactJsonOptions)) > maxInlineBytes)
                 {
                     fittedMatches.RemoveAt(fittedMatches.Count - 1);
                     break;
@@ -149,6 +157,6 @@ public sealed class BatchSearchHandler(
             SpillId: budget.SpillId,
             TotalLines: budget.TotalLines,
             TotalBytes: budget.TotalBytes,
-            Hint: "Use read_slices with spillId + startLine/endLine"));
+            Hint: spillHint));
     }
 }

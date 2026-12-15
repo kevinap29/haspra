@@ -20,9 +20,9 @@ Satu proses **Haspra** membuka dua listener Kestrel yang diisolasi ketat berdasa
 
 ### Integrasi `ModelContextProtocol.AspNetCore`, Built-In OAuth 2.1 + PKCE & `EmbeddedResource` UI
 1. **MCP Streamable HTTP (`:5100`):**
-   - Konfigurasi SDK: `AddAuthentication(...).AddScheme<...>("HaspraMcpBearer", ...).AddMcp(o => o.ResourceMetadata = ...)` + `AddMcpServer().WithHttpTransport(o => o.SessionMode = HttpServerSessionMode.Stateless).AddAuthorizationFilters().WithTools<HaspraMcpTools>()`, dipetakan eksplisit ke **`app.MapMcp("/mcp").RequireAuthorization("HaspraMcpBearer")`** (bukan root `/`).
-   - **Mode `Stateless`:** Dipilih agar tahan terhadap reconnect Gemini Web dan restart daemon di balik Cloudflare Tunnel tanpa bergantung pada `Mcp-Session-Id` in-memory.
-   - **Dual-Auth Opaque Bearer (`HaspraMcpBearer`):** Custom `AuthenticationHandler` memverifikasi token secara *constant-time* (`FixedTimeEquals`) terhadap SHA-256 hash di `secrets.dat` untuk dua tipe token: (a) **OAuth 2.1 Access Token (`haspra_at_*`)** dari Gemini Web / MCP client OAuth, dan (b) **Static Personal Access Token (`haspra_live_*`)** untuk CLI/Cursor/Antigravity/`curl`. Respons `401` dipicu via `McpAuthenticationDefaults` sehingga menyertakan header RFC 9728 `WWW-Authenticate: Bearer resource_metadata="..."`.
+   - Konfigurasi SDK (`ModelContextProtocol.AspNetCore 1.4.2`): `AddAuthentication(HaspraMcpBearerAuthenticationOptions.SchemeName).AddScheme<...>(...)` + `AddMcpServer(...).WithHttpTransport(o => o.Stateless = true).AddAuthorizationFilters().WithTools<HaspraMcpTools>()`, dipetakan eksplisit ke **`app.MapMcp("/mcp").RequireAuthorization("HaspraMcpBearer")`** (bukan root `/`).
+   - **Mode `Stateless`:** Dipilih agar `POST /mcp` tahan terhadap reconnect Gemini Web dan restart daemon di balik Cloudflare Tunnel tanpa bergantung pada `Mcp-Session-Id` in-memory.
+   - **Dual-Auth Opaque Bearer (`HaspraMcpBearer`):** Custom `AuthenticationHandler` memverifikasi token secara *constant-time* (`FixedTimeEquals`) terhadap SHA-256 hash di `secrets.dat` untuk dua tipe token: (a) **OAuth 2.1 Access Token (`haspra_at_*`)** dari Gemini Web / MCP client OAuth, dan (b) **Static Personal Access Token (`haspra_live_*`)** untuk CLI/Cursor/Antigravity/`curl`. Respons `401` (menyertakan header RFC 9728 `WWW-Authenticate: Bearer resource_metadata="..."`) dan rate-limit `429` ditangani langsung oleh `HaspraMcpBearerAuthenticationHandler.HandleChallengeAsync` bersama endpoint eksplisit `/.well-known/oauth-protected-resource` (+ `/mcp`) dan `/.well-known/oauth-authorization-server`.
    - **Keepalive Gate 4 (`notifications/progress` + SSE Comment Fallback):** Di MCP C# SDK, `IProgress<ProgressNotificationValue>` hanya mengirim `notifications/progress` jika client mengirim `progressToken` (jika tidak, SDK mengikat `NullProgress`). Oleh karena itu, selama menunggu Gate 4 (`75s`), Haspra: (a) melaporkan progress via `IProgress<ProgressNotificationValue>` setiap `10s` bila tersedia, **dan** (b) mengaktifkan SSE keepalive / dokumentasi `proxy-read-timeout >= 120s` pada tunnel/reverse proxy agar koneksi HTTP tidak diputus di detik ke-60.
 2. **Built-In OAuth 2.1 + PKCE Server (`:5100` — Kompatibel Penuh Modal *Connect to an MCP server* Gemini Web, Nol External IdP):**
    - **Discovery (RFC 9728 & RFC 8414):**
@@ -102,13 +102,13 @@ haspra/
 
 ### Pola Arsitektur Inti (`Haspra.Core`)
 1. **Custom CQRS Mediator & Urutan Pipeline Behaviors:**
-   - Seluruh endpoint Admin REST (`/admin/api/*`) dan handler 8 MCP tools di `Haspra.Host` bersifat tipis (*thin adapter*): memetakan input ke Command/Query, lalu memanggil `IMediator.Send(request, ct)`.
+   - Seluruh endpoint Admin REST (`/admin/api/*`) dan handler 8 MCP tools di `Haspra.Host` bersifat tipis (*thin adapter*): memetakan input ke Command/Query, lalu memanggil `IMediator.SendAsync(request, ct)`.
    - **Batas Auth vs Mediator:** Gate 1 **Bearer Token Auth** dieksekusi di **HTTP Middleware / Authentication layer `:5100`** sebelum MCP JSON-RPC masuk ke tool handler (mengembalikan HTTP `401` dan mencatat `AUTH_INVALID` ke audit). Gate 1 **Pause Switch** + **Gate 2–4** dieksekusi oleh `SecurityGateBehavior` di dalam pipeline Mediator.
-   - Urutan eksekusi `IPipelineBehavior<TRequest, TResponse>`:
-     1. **`LoggingBehavior`:** Logging terstruktur via `Microsoft.Extensions.Logging` (durasi, `RequestId`, nama slice, status `Success`/`Failure`, tanpa pernah mencatat raw token/secret).
-     2. **`ValidationBehavior`:** Menjalankan seluruh `IValidator<TRequest>` (**FluentValidation**) secara otomatis; kegagalan validasi langsung mengembalikan `Result<T>.Failure(HaspraError)` (tidak melempar exception).
-     3. **`SecurityGateBehavior`:** Khusus request yang mengimplementasi marker `IMcpToolRequest` (Read-Only & `apply_edits(dryRun: true)` → Gate 1 Pause + Gate 2; Mutasi/Eksekusi `IMutatingMcpRequest` → Gate 1 Pause + Gate 2–4 lengkap termasuk `ApprovalGateService`, `SessionRuleStore`, `LoopBreaker`).
-     4. **`AuditBehavior`:** Menjalankan pencatatan Gate 5 ke SQLite `audit_entries` (EF Core) + broadcast SSE `audit_entry` ke Admin UI.
+   - Urutan registrasi DI `IPipelineBehavior<TRequest, TResponse>` (`Logging → Audit (post-execution unwind) → Validation → SecurityGate → Handler`, sehingga penolakan Gate 1–2 tetap teraudit saat *unwind*):
+     1. **`LoggingBehavior` (outer):** Logging terstruktur via `Microsoft.Extensions.Logging` (durasi, `RequestId` bersama via `IHaspraRequestContext`, nama slice, status `Success`/`Failure`, tanpa pernah mencatat raw token/secret).
+     2. **`AuditBehavior` (post-execution unwind):** Menjalankan pencatatan hasil akhir (`ALLOWED` maupun `BLOCKED` dari Gate 1–2) ke SQLite `audit_entries` (EF Core) + broadcast SSE `audit_entry` (`AuditEntryDto`) ke Admin UI saat pipeline kembali (*unwind*).
+     3. **`ValidationBehavior`:** Menjalankan seluruh `IValidator<TRequest>` (**FluentValidation**) secara otomatis; kegagalan validasi langsung mengembalikan `Result<T>.Failure(HaspraError)` (tidak melempar exception).
+     4. **`SecurityGateBehavior`:** Khusus request yang mengimplementasi marker `IMcpToolRequest` (Read-Only & `apply_edits(dryRun: true)` → Gate 1 Pause + Gate 2; Mutasi/Eksekusi `IMutatingMcpRequest` → Gate 1 Pause + Gate 2–4 lengkap termasuk `ApprovalGateService`, `SessionRuleStore`, `LoopBreaker`).
      5. **`IRequestHandler<TRequest, TResponse>`:** Eksekusi slice inti dengan akses `IDbContextFactory<HaspraDbContext>` / abstraksi `Haspra.Execution`.
 2. **Typed `Result<T>` & `HaspraError` (Zero Exception-as-Control-Flow):**
    - Semua kegagalan validasi, penolakan Gate 1–4, konflik `CONFLICT_MODIFIED_ON_DISK`, maupun pembatalan proses dikembalikan sebagai `Result<T>.Failure(new HaspraError(ErrorCode, Gate, Message, Retryable, ValidationErrors?))`.
@@ -468,7 +468,7 @@ Seluruh abstraksi OS dipisahkan lewat 3 interface kecil (`IHaspraPathProvider`, 
 
 ### `config.json` *(Bootstrap Config — Fail-Fast via `IValidateOptions` + `ValidateOnStart()`)*
 
-> `Workspaces` pada `config.json` hanya berfungsi sebagai **initial seed** apabila tabel `workspaces` di `haspra.db` masih kosong saat startup pertama; mutasi selanjutnya melalui Admin Dashboard disimpan secara transaksional di SQLite (`haspra.db`).
+> `Workspaces` pada `config.json` hanya berfungsi sebagai **initial seed** apabila tabel `workspaces` di `haspra.db` masih kosong saat startup pertama; mutasi selanjutnya melalui Admin Dashboard disimpan secara transaksional di SQLite (`haspra.db`). Perintah `haspra init` menghasilkan format flat JSON `camelCase` yang 100% kompatibel dengan contoh `PascalCase` di bawah karena binder `IConfiguration` bersifat *case-insensitive*.
 
 ```json
 {

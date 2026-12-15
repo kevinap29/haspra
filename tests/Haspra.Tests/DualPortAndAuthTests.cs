@@ -341,6 +341,26 @@ public sealed class DualPortAndAuthTests : IDisposable
         Assert.False(_factory.Services.GetRequiredService<ISystemControlState>().IsPaused);
     }
 
+
+    [Fact]
+    public async Task McpPort_PayloadExceedingMaxRequestBodyBytes_Returns413PayloadTooLarge()
+    {
+        var client = _factory.CreateClient();
+        var authSvc = _factory.Services.GetRequiredService<BearerTokenAuthService>();
+        var pat = BearerTokenAuthService.GenerateToken("haspra_live_", 32);
+        await authSvc.RotateStaticTokenForTestingAsync(pat, keepPreviousWithGrace: false);
+
+        // Default MaxRequestBodyBytes is 2 MiB (2,097,152 bytes); send > 2 MiB payload
+        var oversizedBody = new string('x', (2 * 1024 * 1024) + 1024);
+        using var req = BuildMcpRequest(oversizedBody, bearerToken: pat);
+        using var res = await client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, res.StatusCode);
+        var json = await res.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(json);
+        Assert.Equal(HaspraErrorCodes.PayloadTooLarge, doc.RootElement.GetProperty("errorCode").GetString());
+    }
+
     private static HttpRequestMessage BuildMcpRequest(string jsonBody, string? bearerToken = null, string? origin = null)
     {
         var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/mcp")

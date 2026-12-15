@@ -181,7 +181,7 @@ public sealed partial class CodeSearchEngine(
                     continue;
                 }
 
-                filtered.Add(NormalizeRgRelativeLine(line));
+                filtered.Add(NormalizeRgRelativeLine(line, query.OutputMode));
                 if (filtered.Count >= query.MaxResults)
                 {
                     break;
@@ -245,13 +245,54 @@ public sealed partial class CodeSearchEngine(
         return trimmed;
     }
 
-    private static string NormalizeRgRelativeLine(string line)
+    internal static string NormalizeRgRelativeLine(string line, string outputMode = "content")
     {
+        if (string.IsNullOrEmpty(line) || line == "--")
+        {
+            return line;
+        }
+
+        if (outputMode == "files_with_matches")
+        {
+            return NormalizeRelativePathSegment(line);
+        }
+
+        if (outputMode == "count")
+        {
+            var countMatch = RgCountLineRegex().Match(line);
+            if (countMatch.Success)
+            {
+                var pathPart = countMatch.Groups["path"].Value;
+                var rest = line[pathPart.Length..];
+                return NormalizeRelativePathSegment(pathPart) + rest;
+            }
+            return NormalizeRelativePathSegment(line);
+        }
+
+        var contentMatch = RgContentLineRegex().Match(line);
+        if (contentMatch.Success)
+        {
+            var pathPart = contentMatch.Groups["path"].Value;
+            var rest = line[pathPart.Length..];
+            return NormalizeRelativePathSegment(pathPart) + rest;
+        }
+
         if (line.StartsWith("./", StringComparison.Ordinal) || line.StartsWith(@".\", StringComparison.Ordinal))
         {
-            return line[2..].Replace('\\', '/');
+            return line[2..];
         }
+
         return line;
+    }
+
+    private static string NormalizeRelativePathSegment(string rawPath)
+    {
+        var p = rawPath;
+        while (p.StartsWith("./", StringComparison.Ordinal) || p.StartsWith(@".\", StringComparison.Ordinal))
+        {
+            p = p[2..];
+        }
+        return p.Replace('\\', '/');
     }
 
     internal List<string> ExecuteManagedFallbackSearch(
@@ -266,7 +307,7 @@ public sealed partial class CodeSearchEngine(
 
         var comparison = query.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         var files = EnumerateSafeFiles(workspaceRoot, searchRoot).ToList();
-        var bag = new ConcurrentBag<string>();
+        var bag = new ConcurrentBag<(string RelPath, int LineNo, string Line)>();
         var contextLines = Math.Clamp(query.ContextLines, 0, 10);
 
         Parallel.ForEach(
@@ -291,7 +332,7 @@ public sealed partial class CodeSearchEngine(
                         matchIndices.Add(lineIdx);
                         if (query.OutputMode == "files_with_matches")
                         {
-                            bag.Add(rel);
+                            bag.Add((rel, 0, rel));
                             return;
                         }
                     }
@@ -301,7 +342,7 @@ public sealed partial class CodeSearchEngine(
 
                 if (query.OutputMode == "count")
                 {
-                    bag.Add($"{rel}:{matchIndices.Count}");
+                    bag.Add((rel, 0, $"{rel}:{matchIndices.Count}"));
                     return;
                 }
 
@@ -309,7 +350,7 @@ public sealed partial class CodeSearchEngine(
                 {
                     foreach (var idx in matchIndices)
                     {
-                        bag.Add($"{rel}:{idx + 1}:{lines[idx]}");
+                        bag.Add((rel, idx + 1, $"{rel}:{idx + 1}:{lines[idx]}"));
                         if (bag.Count >= query.MaxResults) { loopState.Stop(); return; }
                     }
                 }
@@ -330,13 +371,18 @@ public sealed partial class CodeSearchEngine(
                     foreach (var k in emitted)
                     {
                         var sep = matchSet.Contains(k) ? ':' : '-';
-                        bag.Add($"{rel}{sep}{k + 1}{sep}{lines[k]}");
+                        bag.Add((rel, k + 1, $"{rel}{sep}{k + 1}{sep}{lines[k]}"));
                         if (bag.Count >= query.MaxResults) { loopState.Stop(); return; }
                     }
                 }
             });
 
-        return bag.OrderBy(s => s, StringComparer.Ordinal).Take(query.MaxResults).ToList();
+        return bag
+            .OrderBy(item => item.RelPath, StringComparer.Ordinal)
+            .ThenBy(item => item.LineNo)
+            .Take(query.MaxResults)
+            .Select(item => item.Line)
+            .ToList();
     }
 
     private IEnumerable<string> EnumerateSafeFiles(string workspaceRoot, string searchRoot)
