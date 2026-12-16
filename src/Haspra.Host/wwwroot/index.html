@@ -1175,6 +1175,8 @@
 
         <button id="btn-pause" type="button" class="btn btn-rose-outline">Pause All Calls</button>
 
+        <button id="btn-notify" type="button" class="btn" aria-pressed="false" title="Toggle Desktop Approval Notifications">Alerts: OFF</button>
+
         <button id="btn-theme" type="button" class="btn btn-icon" aria-label="Toggle color theme" title="Toggle Dark / Light Mode">
           <svg id="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4" />
@@ -1788,6 +1790,27 @@
         return item.oAuthPayload || item.oauthPayload || null;
       }
 
+      function buildApprovalNotificationBody(item) {
+        if (!item) return 'Approval required';
+        const workspace = item.workspace || 'workspace';
+        if (item.tool === 'apply_edits') {
+          const ep = item.editPayload || {};
+          const dominantOp = ep.dominantOp || 'EDIT';
+          const fileCount = Array.isArray(ep.files) ? ep.files.length : 0;
+          return workspace + ' · ' + dominantOp + ' (' + fileCount + ' file(s))';
+        }
+        if (item.tool === 'run_checks') {
+          const cp = item.checkPayload || {};
+          const target = cp.preset ? ('preset:' + cp.preset) : (cp.executable || 'command');
+          return workspace + ' · ' + target;
+        }
+        if (item.tool === 'oauth_authorize') {
+          const oauthPayload = getOAuthPayload(item) || {};
+          return 'OAuth 2.1 Connect · ' + (oauthPayload.redirectHost || 'external client');
+        }
+        return workspace + ' · Approval required';
+      }
+
       /* =====================================================================
          Live Transport Client (Local Admin API :5101)
       ===================================================================== */
@@ -1898,6 +1921,9 @@
           confirmRemoveAlias: null,
           pendingRevokeAction: null,
           busyActions: new Set(),
+          notificationsEnabled: false,
+          notifiedApprovalIds: new Set(),
+          activeNotifications: new Map(),
           state: null
         };
 
@@ -1912,6 +1938,7 @@
           btnSessionRules: document.getElementById('btn-session-rules'),
           sessionRulesCount: document.getElementById('session-rules-count'),
           btnPause: document.getElementById('btn-pause'),
+          btnNotify: document.getElementById('btn-notify'),
           btnTheme: document.getElementById('btn-theme'),
           iconSun: document.getElementById('icon-sun'),
           iconMoon: document.getElementById('icon-moon'),
@@ -2060,6 +2087,176 @@
           applyTheme(cur === 'dark' ? 'light' : 'dark');
         });
 
+        function readInitialNotifyEnabled() {
+          const granted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
+          let saved = null;
+          try { saved = localStorage.getItem('haspra_notify_enabled'); } catch (_) { /* ignore */ }
+          if (saved === 'true') return granted;
+          if (saved === 'false') return false;
+          return granted;
+        }
+
+        function renderNotifyButton() {
+          if (!dom.btnNotify) return;
+          if (typeof Notification === 'undefined') {
+            dom.btnNotify.textContent = 'Alerts: N/A';
+            dom.btnNotify.className = 'btn';
+            dom.btnNotify.disabled = true;
+            dom.btnNotify.setAttribute('aria-pressed', 'false');
+            dom.btnNotify.title = 'Desktop notifications are not supported by this browser';
+            return;
+          }
+          const perm = Notification.permission;
+          if (perm === 'denied') {
+            dom.btnNotify.textContent = 'Alerts: Blocked';
+            dom.btnNotify.className = 'btn';
+            dom.btnNotify.disabled = false;
+            dom.btnNotify.setAttribute('aria-pressed', 'false');
+            dom.btnNotify.title = 'Notifications are blocked — allow notifications for 127.0.0.1:5101 in browser site settings';
+            return;
+          }
+          if (perm === 'granted' && ui.notificationsEnabled) {
+            dom.btnNotify.textContent = 'Alerts: ON';
+            dom.btnNotify.className = 'btn btn-teal';
+            dom.btnNotify.disabled = false;
+            dom.btnNotify.setAttribute('aria-pressed', 'true');
+            dom.btnNotify.title = 'Desktop approval alerts are ON (fires when tab is unfocused). Click to disable.';
+            return;
+          }
+          dom.btnNotify.textContent = 'Alerts: OFF';
+          dom.btnNotify.className = 'btn';
+          dom.btnNotify.disabled = false;
+          dom.btnNotify.setAttribute('aria-pressed', 'false');
+          dom.btnNotify.title = perm === 'granted'
+            ? 'Desktop approval alerts are OFF. Click to enable.'
+            : 'Click to enable Desktop approval alerts';
+        }
+
+        function setNotifyEnabled(enabled) {
+          ui.notificationsEnabled = Boolean(enabled);
+          try { localStorage.setItem('haspra_notify_enabled', ui.notificationsEnabled ? 'true' : 'false'); } catch (_) { /* ignore */ }
+          renderNotifyButton();
+        }
+
+        function closeApprovalNotification(id) {
+          if (!id) return;
+          const existing = ui.activeNotifications.get(id);
+          if (existing) {
+            ui.activeNotifications.delete(id);
+            try { existing.close(); } catch (_) { /* ignore */ }
+          }
+        }
+
+        function closeAllNotifications() {
+          for (const [id, notif] of ui.activeNotifications.entries()) {
+            ui.activeNotifications.delete(id);
+            try { notif.close(); } catch (_) { /* ignore */ }
+          }
+        }
+
+        function syncNotificationsWithSnapshot(pendingList) {
+          const list = Array.isArray(pendingList) ? pendingList : [];
+          const currentIds = new Set();
+          for (const item of list) {
+            if (item && item.id) {
+              currentIds.add(item.id);
+              ui.notifiedApprovalIds.add(item.id);
+            }
+          }
+          for (const [id, notif] of ui.activeNotifications.entries()) {
+            if (!currentIds.has(id)) {
+              ui.activeNotifications.delete(id);
+              try { notif.close(); } catch (_) { /* ignore */ }
+            }
+          }
+          for (const id of Array.from(ui.notifiedApprovalIds)) {
+            if (!currentIds.has(id)) {
+              ui.notifiedApprovalIds.delete(id);
+            }
+          }
+        }
+
+        function notifyPendingApproval(item) {
+          if (!item || !item.id) return;
+          if (typeof Notification === 'undefined') return;
+          if (Notification.permission !== 'granted' || !ui.notificationsEnabled) return;
+          const isUnfocused = Boolean(document.hidden) || (typeof document.hasFocus === 'function' && !document.hasFocus());
+          if (!isUnfocused) return;
+
+          const title = 'Haspra Approval Required (' + (item.tool || 'tool') + ')';
+          const body = buildApprovalNotificationBody(item);
+          try {
+            const notif = new Notification(title, {
+              body,
+              tag: 'haspra-approval-' + item.id,
+              requireInteraction: true
+            });
+            ui.activeNotifications.set(item.id, notif);
+            notif.onclick = () => {
+              try { window.focus(); } catch (_) { /* ignore */ }
+              switchTab('console');
+              try { notif.close(); } catch (_) { /* ignore */ }
+            };
+            notif.onclose = () => {
+              if (ui.activeNotifications.get(item.id) === notif) {
+                ui.activeNotifications.delete(item.id);
+              }
+            };
+          } catch (_) {
+            /* ignore browser notification errors */
+          }
+        }
+
+        function updateDocumentTitle() {
+          const st = ui.state;
+          const isPaused = Boolean(st && st.mode && st.mode.isPaused);
+          const pendingCount = st && Array.isArray(st.pendingApprovals) ? st.pendingApprovals.length : 0;
+          if (isPaused) {
+            document.title = 'PAUSED — Haspra';
+          } else if (pendingCount > 0) {
+            document.title = '(' + pendingCount + ') Pending — Haspra';
+          } else {
+            document.title = 'Haspra — Local Workspace MCP Console';
+          }
+        }
+
+        ui.notificationsEnabled = readInitialNotifyEnabled();
+        renderNotifyButton();
+
+        if (dom.btnNotify) {
+          dom.btnNotify.addEventListener('click', async () => {
+            if (typeof Notification === 'undefined') return;
+            if (Notification.permission === 'denied') {
+              renderNotifyButton();
+              toast('Browser blocked notifications — enable them for 127.0.0.1:5101 in site settings', 'warn');
+              return;
+            }
+            if (Notification.permission === 'granted') {
+              const next = !ui.notificationsEnabled;
+              setNotifyEnabled(next);
+              toast(next ? 'Desktop approval alerts enabled' : 'Desktop approval alerts disabled', 'ok');
+              return;
+            }
+            if (ui.busyActions.has('notify-perm')) return;
+            ui.busyActions.add('notify-perm');
+            try {
+              const result = await Notification.requestPermission();
+              if (result === 'granted') {
+                setNotifyEnabled(true);
+                toast('Desktop approval alerts enabled', 'ok');
+              } else {
+                setNotifyEnabled(false);
+                toast('Desktop notifications blocked by browser', 'warn');
+              }
+            } catch (_) {
+              setNotifyEnabled(false);
+              toast('Desktop notifications blocked by browser', 'warn');
+            } finally {
+              ui.busyActions.delete('notify-perm');
+            }
+          });
+        }
+
         function switchTab(tab) {
           ui.activeTab = tab;
           const isConsole = tab === 'console';
@@ -2152,6 +2349,8 @@
           dom.statusAuditCount.textContent = auditLogs.length + ' Audit Events';
           dom.statusActiveProc.hidden = procCount === 0;
           dom.statusActiveProc.textContent = 'Running CLI: ' + procCount;
+          updateDocumentTitle();
+          renderNotifyButton();
         }
 
         function renderApprovals() {
@@ -2992,6 +3191,7 @@
           dom.workspacesSkeleton.hidden = false;
           try {
             ui.state = await client.getState();
+            syncNotificationsWithSnapshot(ui.state && ui.state.pendingApprovals);
             renderAll();
             toast('State synchronized', 'ok');
           } catch (err) {
@@ -3237,6 +3437,7 @@
           }
           if (eventType === 'snapshot') {
             ui.state = payload;
+            syncNotificationsWithSnapshot(payload && payload.pendingApprovals);
             dom.approvalsSkeleton.hidden = true;
             dom.workspacesSkeleton.hidden = true;
             dom.statusSse.textContent = 'SSE Stream: Connected';
@@ -3253,12 +3454,20 @@
             else ui.state.pendingApprovals.push(payload);
             renderHeaderAndBanners();
             renderApprovals();
+            if (payload && payload.id && !ui.notifiedApprovalIds.has(payload.id)) {
+              ui.notifiedApprovalIds.add(payload.id);
+              notifyPendingApproval(payload);
+            }
           } else if (eventType === 'approval_heartbeat') {
             const item = (ui.state.pendingApprovals || []).find((a) => a.id === payload.id);
             if (item) item.lastHeartbeatUtc = payload.lastHeartbeatUtc;
           } else if (eventType === 'approval_resolved') {
             ui.state.pendingApprovals = (ui.state.pendingApprovals || []).filter((a) => a.id !== payload.id);
             ui.activeFileIndexByApproval.delete(payload.id);
+            if (payload && payload.id) {
+              ui.notifiedApprovalIds.delete(payload.id);
+              closeApprovalNotification(payload.id);
+            }
             if (payload.decision === 'timeout') toast('Approval request timed out (Auto-Rejected)', 'warn');
             else if (payload.decision === 'cancelled') toast('Approval request cancelled (client disconnected)', 'warn');
             renderHeaderAndBanners();
@@ -3300,6 +3509,7 @@
         window.addEventListener('beforeunload', () => {
           clearInterval(timerIntervalId);
           unsubscribeSse();
+          closeAllNotifications();
         });
       }
 
@@ -3309,7 +3519,8 @@
           isValidAlias,
           validateRootPath,
           canApproveForSession,
-          formatDiffLineText
+          formatDiffLineText,
+          buildApprovalNotificationBody
         };
       }
 

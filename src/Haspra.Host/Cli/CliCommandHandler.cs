@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Haspra.Core.Common;
+using Haspra.Core.Data;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Haspra.Host.Cli;
@@ -9,6 +11,35 @@ namespace Haspra.Host.Cli;
 public static class CliCommandHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    internal static async Task WriteFileAtomicAsync(
+        string filePath,
+        string content,
+        bool restrictUnixPermissions,
+        CancellationToken ct = default)
+    {
+        var directory = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrWhiteSpace(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        var tempPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllTextAsync(tempPath, content, new UTF8Encoding(false), ct).ConfigureAwait(false);
+            if (restrictUnixPermissions && !OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            }
+            File.Move(tempPath, filePath, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            throw;
+        }
+    }
 
     public static async Task<bool> EnsureDefaultConfigFileAsync(
         IHaspraPathProvider pathProvider,
@@ -22,23 +53,64 @@ public static class CliCommandHandler
 
         // Flat config.json format matching Haspra Specification.md §5
         var json = JsonSerializer.Serialize(new HaspraOptions(), JsonOptions);
-        var tempPath = $"{pathProvider.ConfigFilePath}.{Guid.NewGuid():N}.tmp";
-        try
+        await WriteFileAtomicAsync(pathProvider.ConfigFilePath, json, restrictUnixPermissions: true, ct).ConfigureAwait(false);
+        return true;
+    }
+
+    public static bool IsCliInvocation(string[] args)
+    {
+        if (args.Length == 0) return false;
+
+        var cmd = args[0].Trim().ToLowerInvariant();
+        return cmd is "init"
+            or "check-config"
+            or "token"
+            or "setup"
+            or "service"
+            or "update"
+            or "version"
+            or "--version"
+            or "-v"
+            or "help"
+            or "--help"
+            or "-h";
+    }
+
+    public static async Task<int?> TryHandleStandaloneAsync(
+        string[] args,
+        CancellationToken ct = default,
+        TextWriter? stdout = null,
+        TextWriter? stderr = null)
+    {
+        if (args.Length == 0) return null;
+
+        var outWriter = stdout ?? Console.Out;
+        var errWriter = stderr ?? Console.Error;
+        var cmd = args[0].Trim().ToLowerInvariant();
+
+        if (cmd is "version" or "--version" or "-v")
         {
-            await File.WriteAllTextAsync(tempPath, json, new UTF8Encoding(false), ct).ConfigureAwait(false);
-            if (!OperatingSystem.IsWindows())
-            {
-                try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
-            }
-            File.Move(tempPath, pathProvider.ConfigFilePath, overwrite: true);
-        }
-        catch
-        {
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-            throw;
+            outWriter.WriteLine($"haspra {HaspraVersion.DisplayVersion} ({SelfUpdateCommand.GetCurrentRid()})");
+            return 0;
         }
 
-        return true;
+        if (cmd is "help" or "--help" or "-h")
+        {
+            WriteHelp(outWriter);
+            return 0;
+        }
+
+        if (cmd == "service")
+        {
+            return await ServiceManagerCommand.ExecuteAsync(args, outWriter, errWriter, ct).ConfigureAwait(false);
+        }
+
+        if (cmd == "update")
+        {
+            return await SelfUpdateCommand.ExecuteAsync(args, outWriter, errWriter, ct).ConfigureAwait(false);
+        }
+
+        return null;
     }
 
     public static async Task<int?> TryHandleAsync(
@@ -49,14 +121,39 @@ public static class CliCommandHandler
         IOptions<HaspraOptions> options,
         CancellationToken ct = default,
         TextWriter? stdout = null,
-        TextWriter? stderr = null)
+        TextWriter? stderr = null,
+        TextReader? stdin = null,
+        IDbContextFactory<HaspraDbContext>? dbContextFactory = null,
+        DbFirstSchemaInitializer? dbInitializer = null)
     {
         if (args.Length == 0) return null;
 
         var outWriter = stdout ?? Console.Out;
         var errWriter = stderr ?? Console.Error;
 
+        var standaloneExit = await TryHandleStandaloneAsync(args, ct, outWriter, errWriter).ConfigureAwait(false);
+        if (standaloneExit.HasValue)
+        {
+            return standaloneExit.Value;
+        }
+
         var cmd = args[0].Trim().ToLowerInvariant();
+        if (cmd == "setup")
+        {
+            return await SetupWizardCommand.ExecuteAsync(
+                args,
+                pathProvider,
+                authService,
+                pathGuard,
+                stdin: stdin,
+                stdout: outWriter,
+                stderr: errWriter,
+                cloudflaredDirOverride: null,
+                dbContextFactory: dbContextFactory,
+                dbInitializer: dbInitializer,
+                ct: ct).ConfigureAwait(false);
+        }
+
         if (cmd == "init")
         {
             var created = await EnsureDefaultConfigFileAsync(pathProvider, ct).ConfigureAwait(false);
@@ -174,6 +271,23 @@ public static class CliCommandHandler
         }
 
         return null;
+    }
+
+    public static void WriteHelp(TextWriter? stdout = null)
+    {
+        var outWriter = stdout ?? Console.Out;
+        outWriter.WriteLine($"Haspra {HaspraVersion.DisplayVersion} — Local Workspace MCP & Admin Daemon");
+        outWriter.WriteLine();
+        outWriter.WriteLine("Usage:");
+        outWriter.WriteLine("  haspra                                     Start MCP (:5100) + Admin UI (:5101) daemon");
+        outWriter.WriteLine("  haspra setup [--non-interactive ...]       Interactive setup wizard (domain, tunnel, workspace)");
+        outWriter.WriteLine("  haspra service <install|uninstall|status>  Manage OS background service [--with-tunnel <id>] [--user] [--dry-run]");
+        outWriter.WriteLine("  haspra update [--check] [--version vX.Y.Z] Verified SHA-256 self-updater from GitHub Releases [--restart]");
+        outWriter.WriteLine("  haspra init                                Create default config.json and bootstrap secrets");
+        outWriter.WriteLine("  haspra check-config                        Validate config.json, workspace paths, and runtime prerequisites");
+        outWriter.WriteLine("  haspra token rotate --mode <mode>          Rotate static bearer PAT (grace_10m | revoke_now)");
+        outWriter.WriteLine("  haspra --version, -v, version              Print Haspra version");
+        outWriter.WriteLine("  haspra --help, -h, help                    Show this help message");
     }
 
     public static void PrintBootstrapSecretsIfCreated(SecretBootstrapResult bootstrap, TextWriter? stdout = null)

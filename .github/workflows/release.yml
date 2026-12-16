@@ -101,8 +101,19 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Derive release version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VER="${{ github.ref_name }}"
+            echo "version=${VER#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0-dev" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Publish single-file binary
-        run: dotnet publish src/Haspra.Host/Haspra.Host.csproj -c Release -r ${{ matrix.rid }} -o dist/${{ matrix.rid }}
+        run: dotnet publish src/Haspra.Host/Haspra.Host.csproj -c Release -r ${{ matrix.rid }} -p:Version=${{ steps.ver.outputs.version }} -p:IncludeSourceRevisionInInformationalVersion=false -o dist/${{ matrix.rid }}
 
       - name: Verify embedded UI & single binary (Windows)
         if: matrix.is_windows

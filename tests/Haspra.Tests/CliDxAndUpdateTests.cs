@@ -1,0 +1,965 @@
+using System.Formats.Tar;
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Xml.Linq;
+using Haspra.Core;
+using Haspra.Core.Common;
+using Haspra.Core.Data;
+using Haspra.Host.Cli;
+using Haspra.Security;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace Haspra.Tests;
+
+public sealed class CliDxAndUpdateTests : IDisposable
+{
+    private readonly string _tempRoot;
+    private readonly string _dataDir;
+    private readonly string _workspaceDir;
+    private readonly string _cloudflaredDir;
+    private readonly HaspraPathProvider _paths;
+    private readonly ISecretProtector _protector;
+
+    public CliDxAndUpdateTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), "haspra-cli-dx-" + Guid.NewGuid().ToString("N")[..10]);
+        _dataDir = Path.Combine(_tempRoot, "data");
+        _workspaceDir = Path.Combine(_tempRoot, "workspace");
+        _cloudflaredDir = Path.Combine(_tempRoot, "cloudflared");
+
+        Directory.CreateDirectory(_dataDir);
+        Directory.CreateDirectory(_workspaceDir);
+        Directory.CreateDirectory(_cloudflaredDir);
+
+        _paths = new HaspraPathProvider(_dataDir);
+        _protector = OperatingSystem.IsWindows()
+            ? new WindowsDpapiSecretProtector()
+            : new UnixFileModeSecretProtector();
+    }
+
+    private BearerTokenAuthService CreateAuthService() =>
+        new(_paths, _protector, Options.Create(new HaspraOptions()), NullLogger<BearerTokenAuthService>.Instance);
+
+    [Fact]
+    public async Task HaspraVersion_ParsesAndComparesSemVer_AndCliPrintsVersionAndHelp()
+    {
+        // Normalization rules
+        Assert.Equal("1.0.0", HaspraVersion.NormalizeVersion(null));
+        Assert.Equal("1.0.0", HaspraVersion.NormalizeVersion(""));
+        Assert.Equal("1.0.0", HaspraVersion.NormalizeVersion("0.0.0"));
+        Assert.Equal("0.3.2", HaspraVersion.NormalizeVersion("v0.3.2+abc123def"));
+        Assert.Equal("1.2.3-rc.1", HaspraVersion.NormalizeVersion("V1.2.3-rc.1+build.42"));
+        Assert.Equal($"v{HaspraVersion.Current}", HaspraVersion.DisplayVersion);
+
+        // SemVer parsing & comparison
+        Assert.True(HaspraVersion.TryParseSemVer("v0.3.2", out var v032));
+        Assert.True(HaspraVersion.TryParseSemVer("1.0.0-rc.1", out var rc1));
+        Assert.True(HaspraVersion.TryParseSemVer("1.0.0-rc.2", out var rc2));
+        Assert.True(HaspraVersion.TryParseSemVer("1.0.0-rc.10", out var rc10));
+        Assert.True(HaspraVersion.TryParseSemVer("1.0.0", out var stable100));
+        Assert.True(HaspraVersion.TryParseSemVer("1.0.0+sha256abc", out var stableWithMeta));
+
+        Assert.True(v032 < rc1);
+        Assert.True(rc1 < rc2);
+        Assert.True(rc2 < rc10);
+        Assert.True(rc10 < stable100);
+        Assert.Equal(0, stable100.CompareTo(stableWithMeta));
+
+        // Invalid SemVer inputs rejected
+        Assert.False(HaspraVersion.TryParseSemVer("", out _));
+        Assert.False(HaspraVersion.TryParseSemVer("not-a-version", out _));
+        Assert.False(HaspraVersion.TryParseSemVer("1.2", out _));
+        Assert.False(HaspraVersion.TryParseSemVer("-1.0.0", out _));
+        Assert.False(HaspraVersion.TryParseSemVer("1.0.0-", out _));
+        Assert.False(HaspraVersion.TryParseSemVer("1.0.0-rc..1", out _));
+
+        // CLI --version / -v / version and --help / -h / help
+        var svc = CreateAuthService();
+        var guard = new WorkspacePathGuard(_paths);
+
+        foreach (var flag in new[] { "--version", "-v", "version" })
+        {
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await CliCommandHandler.TryHandleAsync(
+                [flag], _paths, svc, guard, Options.Create(new HaspraOptions()), CancellationToken.None, stdout, stderr);
+
+            Assert.Equal(0, exit);
+            Assert.Contains(HaspraVersion.DisplayVersion, stdout.ToString(), StringComparison.Ordinal);
+            Assert.Equal(string.Empty, stderr.ToString());
+        }
+
+        foreach (var flag in new[] { "--help", "-h", "help" })
+        {
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await CliCommandHandler.TryHandleAsync(
+                [flag], _paths, svc, guard, Options.Create(new HaspraOptions()), CancellationToken.None, stdout, stderr);
+
+            Assert.Equal(0, exit);
+            var help = stdout.ToString();
+            Assert.Contains("setup", help, StringComparison.Ordinal);
+            Assert.Contains("service", help, StringComparison.Ordinal);
+            Assert.Contains("update", help, StringComparison.Ordinal);
+            Assert.Contains("check-config", help, StringComparison.Ordinal);
+            Assert.Contains("token rotate", help, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, stderr.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task SetupWizard_CloudflareNamedTunnel_WritesConfigJson_CloudflaredYml_AndInitialWorkspace()
+    {
+        var tunnelUuid = "11111111-2222-3333-4444-555555555555";
+        var credJsonPath = Path.Combine(_cloudflaredDir, $"{tunnelUuid}.json");
+        await File.WriteAllTextAsync(credJsonPath, """{"AccountTag":"demo","TunnelSecret":"demo","TunnelID":"11111111-2222-3333-4444-555555555555"}""");
+
+        // Wire real SQLite DB factory + DbFirstSchemaInitializer to verify SQLite workspace sync
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.SetMinimumLevel(LogLevel.Warning));
+        services.Configure<HaspraOptions>(_ => { });
+        services.AddHaspraSecurity(overrideDataDir: _dataDir);
+        services.AddHaspraCore();
+        await using var sp = services.BuildServiceProvider();
+
+        var pathProvider = sp.GetRequiredService<IHaspraPathProvider>();
+        var authService = sp.GetRequiredService<IBearerTokenAuthService>();
+        var pathGuard = sp.GetRequiredService<IWorkspacePathGuard>();
+        var dbFactory = sp.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+        var dbInit = sp.GetRequiredService<DbFirstSchemaInitializer>();
+
+        // Interactive answers:
+        // 1. Public HTTPS hostname (intentionally includes https:// and /mcp to verify normalization)
+        // 2. Proxy mode: 1 (Cloudflare Named Tunnel)
+        // 3. Tunnel UUID: Enter (accepts auto-detected UUID)
+        // 4. Write config.yml: y
+        // 5. Workspace alias: my-repo
+        // 6. Workspace path: _workspaceDir
+        var simulatedInput = string.Join(
+            Environment.NewLine,
+            "https://haspra.example.com/mcp",
+            "1",
+            "",
+            "y",
+            "my-repo",
+            _workspaceDir) + Environment.NewLine;
+
+        using var stdin = new StringReader(simulatedInput);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        var exit = await SetupWizardCommand.ExecuteAsync(
+            ["setup"],
+            pathProvider,
+            authService,
+            pathGuard,
+            stdin: stdin,
+            stdout: stdout,
+            stderr: stderr,
+            cloudflaredDirOverride: _cloudflaredDir,
+            dbContextFactory: dbFactory,
+            dbInitializer: dbInit,
+            ct: CancellationToken.None);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(string.Empty, stderr.ToString());
+
+        // Verify config.json exists, is UTF-8 without BOM, and has expected values
+        Assert.True(File.Exists(pathProvider.ConfigFilePath));
+        var configRawBytes = await File.ReadAllBytesAsync(pathProvider.ConfigFilePath);
+        Assert.False(HasUtf8Bom(configRawBytes), "config.json must be UTF-8 without BOM.");
+
+        var savedConfig = JsonSerializer.Deserialize<HaspraOptions>(
+            Encoding.UTF8.GetString(configRawBytes),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(savedConfig);
+        Assert.Equal("https://haspra.example.com/mcp", savedConfig.PublicMcpUrl);
+        Assert.True(savedConfig.TrustCloudflareHeaders);
+        Assert.Contains("127.0.0.1", savedConfig.AllowedHosts);
+        Assert.Contains("localhost", savedConfig.AllowedHosts);
+        Assert.Contains("haspra.example.com", savedConfig.AllowedHosts);
+        var ws = Assert.Single(savedConfig.Workspaces);
+        Assert.Equal("my-repo", ws.Alias);
+
+        // Verify ~/.cloudflared/config.yml exists, is UTF-8 without BOM, and has exact tunnel settings
+        var configYmlPath = Path.Combine(_cloudflaredDir, "config.yml");
+        Assert.True(File.Exists(configYmlPath));
+        var ymlBytes = await File.ReadAllBytesAsync(configYmlPath);
+        Assert.False(HasUtf8Bom(ymlBytes), "cloudflared config.yml must be UTF-8 without BOM.");
+        var ymlText = Encoding.UTF8.GetString(ymlBytes);
+        Assert.Contains($"tunnel: {tunnelUuid}", ymlText, StringComparison.Ordinal);
+        var expectedQuotedCred = "'" + Path.GetFullPath(credJsonPath).Replace("'", "''", StringComparison.Ordinal) + "'";
+        Assert.Contains($"credentials-file: {expectedQuotedCred}", ymlText, StringComparison.Ordinal);
+        Assert.Contains("hostname: haspra.example.com", ymlText, StringComparison.Ordinal);
+        Assert.Contains("service: http://127.0.0.1:5100", ymlText, StringComparison.Ordinal);
+        Assert.Contains("keepAliveTimeout: 120s", ymlText, StringComparison.Ordinal);
+        Assert.Contains("connectTimeout: 15s", ymlText, StringComparison.Ordinal);
+        Assert.Contains("http_status:404", ymlText, StringComparison.Ordinal);
+
+        // Verify SQLite workspaces table also received the initial workspace
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var dbWs = await db.Workspaces.AsNoTracking().SingleOrDefaultAsync(w => w.Alias == "my-repo");
+            Assert.NotNull(dbWs);
+            Assert.Equal(ws.RootPath, dbWs.RootPath);
+        }
+
+        // Verify first-run secrets printed once
+        var firstOut = stdout.ToString();
+        Assert.Contains("haspra_live_", firstOut, StringComparison.Ordinal);
+        Assert.Contains("haspra service install", firstOut, StringComparison.Ordinal);
+
+        // Re-running setup when secrets already exist must NOT print raw secrets
+        var secondInput = string.Join(Environment.NewLine, "", "1", "", "n", "") + Environment.NewLine;
+        using var stdin2 = new StringReader(secondInput);
+        using var stdout2 = new StringWriter();
+        using var stderr2 = new StringWriter();
+
+        var exit2 = await SetupWizardCommand.ExecuteAsync(
+            ["setup"],
+            pathProvider,
+            authService,
+            pathGuard,
+            stdin: stdin2,
+            stdout: stdout2,
+            stderr: stderr2,
+            cloudflaredDirOverride: _cloudflaredDir,
+            ct: CancellationToken.None);
+
+        Assert.Equal(0, exit2);
+        var secondOut = stdout2.ToString();
+        Assert.DoesNotContain("haspra_live_", secondOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("haspra_secret_", secondOut, StringComparison.Ordinal);
+        Assert.Contains("OAuth Client ID", secondOut, StringComparison.Ordinal);
+        Assert.Contains("PAT Fingerprint", secondOut, StringComparison.Ordinal);
+
+        // Non-interactive mode with braced --tunnel-uuid normalizes to dashed UUID (no YAML flow mapping braces)
+        var nonInteractiveCloudflaredDir = Path.Combine(_tempRoot, "cloudflared-noninteractive");
+        using var stdout3 = new StringWriter();
+        using var stderr3 = new StringWriter();
+        var exit3 = await SetupWizardCommand.ExecuteAsync(
+            [
+                "setup",
+                "--non-interactive",
+                "--domain", "ni.haspra.example.com",
+                "--proxy", "cloudflare-named",
+                "--tunnel-uuid", $"{{{tunnelUuid}}}"
+            ],
+            pathProvider,
+            authService,
+            pathGuard,
+            stdin: TextReader.Null,
+            stdout: stdout3,
+            stderr: stderr3,
+            cloudflaredDirOverride: nonInteractiveCloudflaredDir,
+            ct: CancellationToken.None);
+
+        Assert.Equal(0, exit3);
+        Assert.Equal(string.Empty, stderr3.ToString());
+        var niYml = await File.ReadAllTextAsync(Path.Combine(nonInteractiveCloudflaredDir, "config.yml"));
+        Assert.Contains($"tunnel: {tunnelUuid}\n", niYml, StringComparison.Ordinal);
+        Assert.DoesNotContain("{", niYml, StringComparison.Ordinal);
+        Assert.DoesNotContain("}", niYml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SetupWizard_CaddyMode_DisablesCloudflareHeaders_AndRejectsProtectedWorkspacePath()
+    {
+        var svc = CreateAuthService();
+        var guard = new WorkspacePathGuard(_paths);
+
+        var protectedPath = OperatingSystem.IsWindows()
+            ? Environment.GetFolderPath(Environment.SpecialFolder.Windows)
+            : "/etc";
+        var uncPath = @"\\evil-server\share";
+
+        // Interactive flow:
+        // 1. Hostname: mcp.caddy-host.dev
+        // 2. Proxy mode: 3 (Caddy / Nginx)
+        // 3. First workspace attempt: protected OS dir -> rejected
+        // 4. Second workspace attempt: UNC path -> rejected
+        // 5. Third workspace prompt: empty Enter -> skip
+        var simulatedInput = string.Join(
+            Environment.NewLine,
+            "mcp.caddy-host.dev",
+            "3",
+            "bad-os-dir",
+            protectedPath,
+            "bad-unc",
+            uncPath,
+            "") + Environment.NewLine;
+
+        using var stdin = new StringReader(simulatedInput);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+
+        var exit = await SetupWizardCommand.ExecuteAsync(
+            ["setup"],
+            _paths,
+            svc,
+            guard,
+            stdin: stdin,
+            stdout: stdout,
+            stderr: stderr,
+            cloudflaredDirOverride: _cloudflaredDir,
+            ct: CancellationToken.None);
+
+        Assert.Equal(0, exit);
+
+        var errText = stderr.ToString();
+        Assert.Contains("Workspace path rejected", errText, StringComparison.Ordinal);
+        Assert.Contains(HaspraErrorCodes.PathEscape, errText, StringComparison.Ordinal);
+
+        var saved = JsonSerializer.Deserialize<HaspraOptions>(
+            await File.ReadAllTextAsync(_paths.ConfigFilePath),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(saved);
+        Assert.Equal("https://mcp.caddy-host.dev/mcp", saved.PublicMcpUrl);
+        Assert.False(saved.TrustCloudflareHeaders);
+        Assert.Empty(saved.Workspaces);
+        Assert.False(File.Exists(Path.Combine(_cloudflaredDir, "config.yml")));
+    }
+
+    [Fact]
+    public async Task ServiceManager_DryRun_GeneratesValidWindowsTaskXml_LinuxSystemd_AndMacOsPlist()
+    {
+        // 1. Direct generator validation: Windows Task XML (UTF-8 declaration matching UTF-8 bytes + UserId in LogonTrigger & Principal)
+        var winXml = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe",
+            string.Empty,
+            "Haspra Daemon",
+            @"C:\Users\dev\AppData\Local\Haspra\bin",
+            userId: @"WORKSTATION\dev");
+        Assert.Contains("encoding=\"utf-8\"", winXml, StringComparison.OrdinalIgnoreCase);
+        XDocument winDoc;
+        using (var winStream = new MemoryStream(Encoding.UTF8.GetBytes(winXml)))
+        {
+            winDoc = XDocument.Load(winStream);
+        }
+        XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
+        Assert.Equal("1.2", winDoc.Root?.Attribute("version")?.Value);
+        var logonTrigger = Assert.Single(winDoc.Descendants(ns + "LogonTrigger"));
+        var logonElements = logonTrigger.Elements().Select(e => e.Name.LocalName).ToArray();
+        Assert.Equal(["Enabled", "UserId"], logonElements);
+        Assert.Equal(@"WORKSTATION\dev", logonTrigger.Element(ns + "UserId")?.Value);
+
+        var principal = Assert.Single(winDoc.Descendants(ns + "Principal"));
+        Assert.Equal("Author", principal.Attribute("id")?.Value);
+        var principalElements = principal.Elements().Select(e => e.Name.LocalName).ToArray();
+        Assert.Equal(["UserId", "LogonType", "RunLevel"], principalElements);
+        Assert.Equal(@"WORKSTATION\dev", principal.Element(ns + "UserId")?.Value);
+        Assert.Equal("LeastPrivilege", principal.Element(ns + "RunLevel")?.Value);
+        Assert.Equal("true", winDoc.Descendants(ns + "Hidden").Single().Value);
+        Assert.Equal("false", winDoc.Descendants(ns + "DisallowStartIfOnBatteries").Single().Value);
+        Assert.Equal("false", winDoc.Descendants(ns + "StopIfGoingOnBatteries").Single().Value);
+        Assert.Equal("PT0S", winDoc.Descendants(ns + "ExecutionTimeLimit").Single().Value);
+        Assert.Equal("PT1M", winDoc.Descendants(ns + "RestartOnFailure").Single().Element(ns + "Interval")?.Value);
+        Assert.Equal("3", winDoc.Descendants(ns + "RestartOnFailure").Single().Element(ns + "Count")?.Value);
+
+        // 2. Direct generator validation: Linux systemd (system vs --user + SUDO_USER resolution)
+        Assert.Equal("alice", ServiceManagerCommand.ResolveLinuxSystemRunAsUser("alice", "root"));
+        Assert.Equal("fallbackuser", ServiceManagerCommand.ResolveLinuxSystemRunAsUser("root", "fallbackuser"));
+        Assert.Equal("fallbackuser", ServiceManagerCommand.ResolveLinuxSystemRunAsUser("bad\nuser", "fallbackuser"));
+
+        var sysUnit = ServiceManagerCommand.BuildSystemdServiceUnit(
+            "/usr/local/bin/haspra", null, "Haspra Daemon", "haspra", isUserUnit: false);
+        Assert.DoesNotContain("\r\n", sysUnit, StringComparison.Ordinal);
+        Assert.Contains("Type=simple\n", sysUnit, StringComparison.Ordinal);
+        Assert.Contains("User=haspra\n", sysUnit, StringComparison.Ordinal);
+        Assert.Contains("Restart=on-failure\n", sysUnit, StringComparison.Ordinal);
+        Assert.Contains("Environment=DOTNET_EnableWriteXorExecute=0\n", sysUnit, StringComparison.Ordinal);
+        Assert.Contains("UMask=0077\n", sysUnit, StringComparison.Ordinal);
+        Assert.Contains("NoNewPrivileges=true\n", sysUnit, StringComparison.Ordinal);
+        Assert.Contains("PrivateTmp=true\n", sysUnit, StringComparison.Ordinal);
+        Assert.Contains("WantedBy=multi-user.target\n", sysUnit, StringComparison.Ordinal);
+
+        var userUnit = ServiceManagerCommand.BuildSystemdServiceUnit(
+            "/home/dev/.local/bin/haspra", null, "Haspra Daemon", "dev", isUserUnit: true);
+        Assert.DoesNotContain("User=", userUnit, StringComparison.Ordinal);
+        Assert.DoesNotContain("PrivateTmp=", userUnit, StringComparison.Ordinal);
+        Assert.Contains("WantedBy=default.target\n", userUnit, StringComparison.Ordinal);
+
+        // 3. Direct generator validation: macOS LaunchAgent plist (UTF-8 declaration matching UTF-8 bytes)
+        var plist = ServiceManagerCommand.BuildMacOsLaunchAgentPlist(
+            "com.haspra.daemon", "/Users/dev/.local/bin/haspra", [], "/Users/dev/Library/Logs/Haspra");
+        Assert.Contains("encoding=\"utf-8\"", plist, StringComparison.OrdinalIgnoreCase);
+        XDocument plistDoc;
+        using (var plistStream = new MemoryStream(Encoding.UTF8.GetBytes(plist)))
+        {
+            plistDoc = XDocument.Load(plistStream);
+        }
+        Assert.Equal("plist", plistDoc.Root?.Name.LocalName);
+        Assert.Contains("<key>RunAtLoad</key>", plist, StringComparison.Ordinal);
+        Assert.Contains("<key>KeepAlive</key>", plist, StringComparison.Ordinal);
+        Assert.Contains("<string>/Users/dev/.local/bin/haspra</string>", plist, StringComparison.Ordinal);
+        Assert.Contains("/Users/dev/Library/Logs/Haspra/com.haspra.daemon.stdout.log", plist, StringComparison.Ordinal);
+
+        // 4. Dry-run CLI execution with --with-tunnel across all 3 OS targets
+        using (var outWin = new StringWriter())
+        using (var errWin = new StringWriter())
+        {
+            var exitWin = await ServiceManagerCommand.ExecuteAsync(
+                ["service", "install", "--with-tunnel", "haspra-prod-01", "--dry-run"],
+                outWin, errWin, CancellationToken.None,
+                targetOsOverride: "windows",
+                executablePathOverride: @"C:\Haspra\haspra.exe");
+
+            Assert.Equal(0, exitWin);
+            Assert.Equal(string.Empty, errWin.ToString());
+            var text = outWin.ToString();
+            Assert.Contains("HaspraDaemon", text, StringComparison.Ordinal);
+            Assert.Contains("HaspraCloudflared", text, StringComparison.Ordinal);
+            Assert.Contains("tunnel run haspra-prod-01", text, StringComparison.Ordinal);
+        }
+
+        using (var outLin = new StringWriter())
+        using (var errLin = new StringWriter())
+        {
+            var exitLin = await ServiceManagerCommand.ExecuteAsync(
+                ["service", "install", "--with-tunnel", "haspra-prod-01", "--user", "--dry-run"],
+                outLin, errLin, CancellationToken.None,
+                targetOsOverride: "linux",
+                executablePathOverride: "/home/dev/.local/bin/haspra");
+
+            Assert.Equal(0, exitLin);
+            Assert.Equal(string.Empty, errLin.ToString());
+            var text = outLin.ToString();
+            Assert.Contains("haspra.service", text, StringComparison.Ordinal);
+            Assert.Contains("haspra-cloudflared.service", text, StringComparison.Ordinal);
+            Assert.Contains("WantedBy=default.target", text, StringComparison.Ordinal);
+            Assert.Contains("systemctl --user enable --now", text, StringComparison.Ordinal);
+        }
+
+        using (var outMac = new StringWriter())
+        using (var errMac = new StringWriter())
+        {
+            var exitMac = await ServiceManagerCommand.ExecuteAsync(
+                ["service", "install", "--with-tunnel", "haspra-prod-01", "--dry-run"],
+                outMac, errMac, CancellationToken.None,
+                targetOsOverride: "macos",
+                executablePathOverride: "/Users/dev/.local/bin/haspra");
+
+            Assert.Equal(0, exitMac);
+            Assert.Equal(string.Empty, errMac.ToString());
+            var text = outMac.ToString();
+            Assert.Contains("com.haspra.daemon", text, StringComparison.Ordinal);
+            Assert.Contains("com.haspra.cloudflared", text, StringComparison.Ordinal);
+            Assert.Contains("launchctl load -w", text, StringComparison.Ordinal);
+        }
+
+        // 5. Reject shell, CLI-flag (leading '-'), & XML injection payloads in --with-tunnel
+        string[] maliciousTunnels =
+        [
+            "-metrics",
+            "--config=/tmp/evil.yml",
+            "tunnel; rm -rf /",
+            "tunnel<script>alert(1)</script>",
+            "tunnel && calc.exe",
+            "tunnel $(whoami)",
+            "tunnel with spaces",
+            "tunnel\"quote"
+        ];
+        foreach (var badTunnel in maliciousTunnels)
+        {
+            using var outBad = new StringWriter();
+            using var errBad = new StringWriter();
+            var exitBad = await ServiceManagerCommand.ExecuteAsync(
+                ["service", "install", $"--with-tunnel={badTunnel}", "--dry-run"],
+                outBad, errBad, CancellationToken.None,
+                targetOsOverride: "windows",
+                executablePathOverride: @"C:\Haspra\haspra.exe");
+
+            Assert.Equal(1, exitBad);
+            Assert.Contains("Invalid --with-tunnel", errBad.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task SelfUpdate_CheckMode_DetectsNewerOrUpToDate_WithoutDownloading()
+    {
+        var requestedUris = new List<string>();
+        var releaseJson = JsonSerializer.Serialize(new
+        {
+            tag_name = "v0.9.0",
+            html_url = "https://github.com/kevinap29/haspra/releases/tag/v0.9.0",
+            assets = new[]
+            {
+                new { name = "haspra-win-x64.zip", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" },
+                new { name = "SHA256SUMS.txt", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt" }
+            }
+        });
+
+        using var handler = new MockHttpMessageHandler(req =>
+        {
+            requestedUris.Add(req.RequestUri!.AbsoluteUri);
+            if (req.RequestUri.AbsoluteUri.EndsWith("/releases/latest", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                };
+            }
+
+            throw new InvalidOperationException($"Unexpected asset download during --check: {req.RequestUri}");
+        });
+
+        // Case 1: Newer version available
+        using (var out1 = new StringWriter())
+        using (var err1 = new StringWriter())
+        {
+            var exit1 = await SelfUpdateCommand.ExecuteAsync(
+                ["update", "--check"],
+                out1, err1, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetRidOverride: "win-x64");
+
+            Assert.Equal(0, exit1);
+            Assert.Equal(string.Empty, err1.ToString());
+            var text1 = out1.ToString();
+            Assert.Contains("v0.3.2", text1, StringComparison.Ordinal);
+            Assert.Contains("v0.9.0", text1, StringComparison.Ordinal);
+            Assert.Contains("Update available", text1, StringComparison.Ordinal);
+            Assert.Contains("https://github.com/kevinap29/haspra/releases/tag/v0.9.0", text1, StringComparison.Ordinal);
+        }
+
+        // Case 2: Already up to date (check mode)
+        using (var out2 = new StringWriter())
+        using (var err2 = new StringWriter())
+        {
+            var exit2 = await SelfUpdateCommand.ExecuteAsync(
+                ["update", "--check"],
+                out2, err2, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.9.0",
+                targetRidOverride: "win-x64");
+
+            Assert.Equal(0, exit2);
+            Assert.Contains("up to date", out2.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Case 3: Already up to date (non-check mode skips download)
+        using (var out3 = new StringWriter())
+        using (var err3 = new StringWriter())
+        {
+            var exit3 = await SelfUpdateCommand.ExecuteAsync(
+                ["update"],
+                out3, err3, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "1.0.0",
+                targetRidOverride: "win-x64");
+
+            Assert.Equal(0, exit3);
+            Assert.Contains("up to date", out3.ToString(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Only release metadata endpoint was ever queried (never asset or checksum downloads)
+        Assert.Equal(3, requestedUris.Count);
+        Assert.All(requestedUris, u => Assert.EndsWith("/releases/latest", u, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SelfUpdate_ZipAndTarGz_ValidSha256_AtomicallyReplacesBinary_AndCleansOldBackup()
+    {
+        var oldBytes = Encoding.UTF8.GetBytes("OLD_HASPRA_BINARY_v0.3.2");
+        var newWinBytes = Encoding.UTF8.GetBytes("NEW_HASPRA_WINDOWS_BINARY_v0.9.0");
+        var newLinBytes = Encoding.UTF8.GetBytes("NEW_HASPRA_LINUX_BINARY_v0.9.0");
+
+        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newWinBytes));
+        var tarGzBytes = CreateTarGzArchiveBytes(("haspra", newLinBytes));
+
+        var zipSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
+        var tarSha = Convert.ToHexStringLower(SHA256.HashData(tarGzBytes));
+        var sumsText = $"{zipSha}  haspra-win-x64.zip\n{tarSha}  haspra-linux-x64.tar.gz\n";
+
+        var releaseJson = JsonSerializer.Serialize(new
+        {
+            tag_name = "v0.9.0",
+            html_url = "https://github.com/kevinap29/haspra/releases/tag/v0.9.0",
+            assets = new[]
+            {
+                new { name = "haspra-win-x64.zip", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" },
+                new { name = "haspra-linux-x64.tar.gz", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-linux-x64.tar.gz" },
+                new { name = "SHA256SUMS.txt", browser_download_url = "https://objects.githubusercontent.com/haspra/v0.9.0/SHA256SUMS.txt" }
+            }
+        });
+
+        using var handler = new MockHttpMessageHandler(req =>
+        {
+            var uri = req.RequestUri!.AbsoluteUri;
+            if (uri.EndsWith("/releases/latest", StringComparison.Ordinal))
+            {
+                Assert.Contains(req.Headers.Accept, h => h.MediaType == "application/vnd.github+json");
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                };
+            }
+
+            // Binary & checksum downloads must NOT carry GitHub JSON Accept header
+            Assert.DoesNotContain(req.Headers.Accept, h => h.MediaType == "application/vnd.github+json");
+
+            if (uri.EndsWith("haspra-win-x64.zip", StringComparison.Ordinal))
+            {
+                // Exercise trusted redirect hop: github.com -> release-assets.githubusercontent.com
+                if (req.RequestUri.Host == "github.com")
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                    redirect.Headers.Location = new Uri("https://release-assets.githubusercontent.com/dl/haspra-win-x64.zip");
+                    return redirect;
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(zipBytes) };
+            }
+
+            if (uri.EndsWith("haspra-linux-x64.tar.gz", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(tarGzBytes) };
+            }
+
+            if (uri.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(sumsText, Encoding.UTF8, "text/plain") };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        // Case A: Windows .zip update -> atomic swap via .old backup + CleanupStaleBackupBinary
+        var targetWinExe = Path.Combine(_tempRoot, "bin-win", "haspra.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetWinExe)!);
+        await File.WriteAllBytesAsync(targetWinExe, oldBytes);
+
+        using (var outWin = new StringWriter())
+        using (var errWin = new StringWriter())
+        {
+            var exitWin = await SelfUpdateCommand.ExecuteAsync(
+                ["update"],
+                outWin, errWin, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64");
+
+            Assert.Equal(0, exitWin);
+            Assert.Equal(string.Empty, errWin.ToString());
+            Assert.Contains("SHA-256 verified", outWin.ToString(), StringComparison.Ordinal);
+            Assert.Equal(newWinBytes, await File.ReadAllBytesAsync(targetWinExe));
+            Assert.True(File.Exists(targetWinExe + ".old"));
+            Assert.Equal(oldBytes, await File.ReadAllBytesAsync(targetWinExe + ".old"));
+
+            // Startup cleanup removes stale .old backup
+            SelfUpdateCommand.CleanupStaleBackupBinary(targetWinExe);
+            Assert.False(File.Exists(targetWinExe + ".old"));
+        }
+
+        // Case B: Linux .tar.gz update -> atomic replacement
+        var targetLinBin = Path.Combine(_tempRoot, "bin-lin", "haspra");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetLinBin)!);
+        await File.WriteAllBytesAsync(targetLinBin, oldBytes);
+
+        using (var outLin = new StringWriter())
+        using (var errLin = new StringWriter())
+        {
+            var exitLin = await SelfUpdateCommand.ExecuteAsync(
+                ["update"],
+                outLin, errLin, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetLinBin,
+                targetRidOverride: "linux-x64");
+
+            Assert.Equal(0, exitLin);
+            Assert.Equal(string.Empty, errLin.ToString());
+            Assert.Equal(newLinBytes, await File.ReadAllBytesAsync(targetLinBin));
+        }
+    }
+
+    [Fact]
+    public async Task SelfUpdate_SecurityGuards_RejectSha256Mismatch_UntrustedHost_MissingChecksums_AndZipSlip()
+    {
+        var originalBytes = Encoding.UTF8.GetBytes("ORIGINAL_UNTOUCHED_BINARY");
+        var targetWinExe = Path.Combine(_tempRoot, "sec-win", "haspra.exe");
+        var targetLinBin = Path.Combine(_tempRoot, "sec-lin", "haspra");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetWinExe)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(targetLinBin)!);
+        await File.WriteAllBytesAsync(targetWinExe, originalBytes);
+        await File.WriteAllBytesAsync(targetLinBin, originalBytes);
+
+        var validZip = CreateZipArchiveBytes(("haspra.exe", Encoding.UTF8.GetBytes("TAMPERED_PAYLOAD")));
+
+        // 1. SHA-256 Mismatch
+        {
+            var badHash = new string('a', 64);
+            using var handler = BuildReleaseMockHandler(
+                "v0.9.0",
+                assetName: "haspra-win-x64.zip",
+                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+                assetBytes: validZip,
+                sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
+                sumsText: $"{badHash}  haspra-win-x64.zip\n");
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"], stdout, stderr, CancellationToken.None,
+                httpHandler: handler, currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+
+            Assert.Equal(1, exit);
+            Assert.Contains("SHA-256 verification FAILED", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // 2. Untrusted download host (and non-HTTPS)
+        foreach (var badUrl in new[]
+        {
+            "https://evil.example.com/haspra-win-x64.zip",
+            "http://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip"
+        })
+        {
+            var goodHash = Convert.ToHexStringLower(SHA256.HashData(validZip));
+            using var handler = BuildReleaseMockHandler(
+                "v0.9.0",
+                assetName: "haspra-win-x64.zip",
+                assetUrl: badUrl,
+                assetBytes: validZip,
+                sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
+                sumsText: $"{goodHash}  haspra-win-x64.zip\n");
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"], stdout, stderr, CancellationToken.None,
+                httpHandler: handler, currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+
+            Assert.Equal(1, exit);
+            Assert.Contains("untrusted", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // 3. Untrusted redirect target (open redirect protection)
+        {
+            var goodHash = Convert.ToHexStringLower(SHA256.HashData(validZip));
+            var releaseJson = JsonSerializer.Serialize(new
+            {
+                tag_name = "v0.9.0",
+                assets = new[]
+                {
+                    new { name = "haspra-win-x64.zip", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" },
+                    new { name = "SHA256SUMS.txt", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt" }
+                }
+            });
+            using var handler = new MockHttpMessageHandler(req =>
+            {
+                var u = req.RequestUri!.AbsoluteUri;
+                if (u.EndsWith("/releases/latest", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(releaseJson, Encoding.UTF8, "application/json") };
+                if (u.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{goodHash}  haspra-win-x64.zip\n", Encoding.UTF8, "text/plain") };
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("https://attacker.invalid/evil.zip");
+                return redirect;
+            });
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"], stdout, stderr, CancellationToken.None,
+                httpHandler: handler, currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+
+            Assert.Equal(1, exit);
+            Assert.Contains("untrusted", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // 4. Missing SHA256SUMS.txt asset (fail-closed)
+        {
+            using var handler = BuildReleaseMockHandler(
+                "v0.9.0",
+                assetName: "haspra-win-x64.zip",
+                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+                assetBytes: validZip,
+                sumsUrl: null,
+                sumsText: null);
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"], stdout, stderr, CancellationToken.None,
+                httpHandler: handler, currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+
+            Assert.Equal(1, exit);
+            Assert.Contains("SHA256SUMS.txt", stderr.ToString(), StringComparison.Ordinal);
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // 5. Zip-Slip attack inside .zip archive (even with valid SHA-256!)
+        {
+            var zipSlipArchive = CreateZipArchiveBytes(
+                ("haspra.exe", Encoding.UTF8.GetBytes("LEGIT_LOOKING")),
+                ("../evil.exe", Encoding.UTF8.GetBytes("PWNED")));
+            var zipSlipHash = Convert.ToHexStringLower(SHA256.HashData(zipSlipArchive));
+
+            using var handler = BuildReleaseMockHandler(
+                "v0.9.0",
+                assetName: "haspra-win-x64.zip",
+                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+                assetBytes: zipSlipArchive,
+                sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
+                sumsText: $"{zipSlipHash}  haspra-win-x64.zip\n");
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"], stdout, stderr, CancellationToken.None,
+                httpHandler: handler, currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+
+            Assert.Equal(1, exit);
+            Assert.Contains("Zip-Slip", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // 6. Zip-Slip attack inside .tar.gz archive (trailing malicious entry AFTER valid haspra!)
+        {
+            var tarSlipArchive = CreateTarGzArchiveBytes(
+                ("haspra", Encoding.UTF8.GetBytes("LEGIT_LOOKING")),
+                ("../../etc/evil", Encoding.UTF8.GetBytes("PWNED")));
+            var tarSlipHash = Convert.ToHexStringLower(SHA256.HashData(tarSlipArchive));
+
+            using var handler = BuildReleaseMockHandler(
+                "v0.9.0",
+                assetName: "haspra-linux-x64.tar.gz",
+                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-linux-x64.tar.gz",
+                assetBytes: tarSlipArchive,
+                sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
+                sumsText: $"{tarSlipHash}  haspra-linux-x64.tar.gz\n");
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"], stdout, stderr, CancellationToken.None,
+                httpHandler: handler, currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetLinBin, targetRidOverride: "linux-x64");
+
+            Assert.Equal(1, exit);
+            Assert.Contains("Zip-Slip", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetLinBin));
+        }
+    }
+
+    private static bool HasUtf8Bom(byte[] bytes) =>
+        bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+
+    private static byte[] CreateZipArchiveBytes(params (string Name, byte[] Data)[] entries)
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, data) in entries)
+            {
+                var entry = archive.CreateEntry(name, CompressionLevel.Fastest);
+                using var stream = entry.Open();
+                stream.Write(data, 0, data.Length);
+            }
+        }
+        return ms.ToArray();
+    }
+
+    private static byte[] CreateTarGzArchiveBytes(params (string Name, byte[] Data)[] entries)
+    {
+        using var ms = new MemoryStream();
+        using (var gzip = new GZipStream(ms, CompressionLevel.Fastest, leaveOpen: true))
+        using (var writer = new TarWriter(gzip, TarEntryFormat.Pax, leaveOpen: false))
+        {
+            foreach (var (name, data) in entries)
+            {
+                var tarEntry = new PaxTarEntry(TarEntryType.RegularFile, name)
+                {
+                    DataStream = new MemoryStream(data, writable: false)
+                };
+                writer.WriteEntry(tarEntry);
+            }
+        }
+        return ms.ToArray();
+    }
+
+    private static MockHttpMessageHandler BuildReleaseMockHandler(
+        string tagName,
+        string assetName,
+        string assetUrl,
+        byte[] assetBytes,
+        string? sumsUrl,
+        string? sumsText)
+    {
+        var assets = new List<object>
+        {
+            new { name = assetName, browser_download_url = assetUrl }
+        };
+        if (sumsUrl is not null)
+        {
+            assets.Add(new { name = "SHA256SUMS.txt", browser_download_url = sumsUrl });
+        }
+
+        var releaseJson = JsonSerializer.Serialize(new
+        {
+            tag_name = tagName,
+            html_url = $"https://github.com/kevinap29/haspra/releases/tag/{tagName}",
+            assets
+        });
+
+        return new MockHttpMessageHandler(req =>
+        {
+            var url = req.RequestUri!.AbsoluteUri;
+            if (url.EndsWith("/releases/latest", StringComparison.Ordinal) ||
+                url.Contains("/releases/tags/", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (string.Equals(url, assetUrl, StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(assetBytes)
+                };
+            }
+
+            if (sumsUrl is not null && string.Equals(url, sumsUrl, StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(sumsText ?? string.Empty, Encoding.UTF8, "text/plain")
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+    }
+
+    private sealed class MockHttpMessageHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
+    }
+
+    public void Dispose()
+    {
+        try { if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, recursive: true); } catch { }
+    }
+}

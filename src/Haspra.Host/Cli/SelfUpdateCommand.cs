@@ -1,0 +1,925 @@
+using System.Diagnostics;
+using System.Formats.Tar;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Haspra.Core.Common;
+
+namespace Haspra.Host.Cli;
+
+public static partial class SelfUpdateCommand
+{
+    public const string DefaultRepository = "kevinap29/haspra";
+    public const long MaxArchiveBytes = 200L * 1024 * 1024;
+    public const long MaxChecksumsBytes = 1L * 1024 * 1024;
+    public const long MaxReleaseMetadataBytes = 2L * 1024 * 1024;
+    private const int MaxRedirects = 5;
+
+    private static readonly HashSet<string> TrustedHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+    };
+
+    [GeneratedRegex(@"^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex ReleaseTagRegex();
+
+    [GeneratedRegex(@"^\s*([0-9a-fA-F]{64})\s+[\*]?(\./)?([^\s]+)\s*$", RegexOptions.CultureInvariant)]
+    private static partial Regex ChecksumLineRegex();
+
+    private sealed class ParsedArgs
+    {
+        public bool ShowHelp { get; set; }
+        public bool CheckOnly { get; set; }
+        public string? RequestedVersion { get; set; }
+        public bool RestartService { get; set; }
+    }
+
+    public static void CleanupStaleBackupBinary(string? exePathOverride = null)
+    {
+        try
+        {
+            var exePath = string.IsNullOrWhiteSpace(exePathOverride)
+                ? Environment.ProcessPath
+                : exePathOverride;
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                return;
+            }
+
+            var backupPath = exePath + ".old";
+            if (File.Exists(backupPath))
+            {
+                File.Delete(backupPath);
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup on startup; never interrupt CLI or daemon execution.
+        }
+    }
+
+    public static bool IsTrustedGitHubUrl(string? rawUrl, out Uri? uri)
+    {
+        uri = null;
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var parsed))
+        {
+            return false;
+        }
+
+        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(parsed.UserInfo) || !parsed.IsDefaultPort)
+        {
+            return false;
+        }
+
+        if (!TrustedHosts.Contains(parsed.Host))
+        {
+            return false;
+        }
+
+        uri = parsed;
+        return true;
+    }
+
+    public static string GetCurrentRid()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return "win-x64";
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            return RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "osx-arm64" : "osx-x64";
+        }
+
+        return "linux-x64";
+    }
+
+    public static bool TryGetAssetInfo(
+        string rid,
+        out string assetName,
+        out string binaryName,
+        out bool isZip)
+    {
+        switch (rid.Trim().ToLowerInvariant())
+        {
+            case "win-x64":
+                assetName = "haspra-win-x64.zip";
+                binaryName = "haspra.exe";
+                isZip = true;
+                return true;
+            case "linux-x64":
+                assetName = "haspra-linux-x64.tar.gz";
+                binaryName = "haspra";
+                isZip = false;
+                return true;
+            case "osx-arm64":
+                assetName = "haspra-osx-arm64.tar.gz";
+                binaryName = "haspra";
+                isZip = false;
+                return true;
+            case "osx-x64":
+                assetName = "haspra-osx-x64.tar.gz";
+                binaryName = "haspra";
+                isZip = false;
+                return true;
+            default:
+                assetName = string.Empty;
+                binaryName = string.Empty;
+                isZip = false;
+                return false;
+        }
+    }
+
+    public static bool TryParseChecksumForAsset(string checksumsText, string assetName, out byte[] expectedHash)
+    {
+        expectedHash = [];
+        if (string.IsNullOrWhiteSpace(checksumsText) || string.IsNullOrWhiteSpace(assetName))
+        {
+            return false;
+        }
+
+        using var reader = new StringReader(checksumsText);
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            var match = ChecksumLineRegex().Match(line);
+            if (!match.Success)
+            {
+                continue;
+            }
+
+            var fileName = match.Groups[3].Value;
+            if (!string.Equals(fileName, assetName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            try
+            {
+                var bytes = Convert.FromHexString(match.Groups[1].Value);
+                if (bytes.Length == 32)
+                {
+                    expectedHash = bytes;
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool IsUnsafeArchiveEntryName(string? entryName)
+    {
+        if (string.IsNullOrWhiteSpace(entryName))
+        {
+            return true;
+        }
+
+        if (entryName.Contains('\0') || entryName.Any(char.IsControl))
+        {
+            return true;
+        }
+
+        if (entryName.StartsWith('/') || entryName.StartsWith('\\') || Path.IsPathRooted(entryName))
+        {
+            return true;
+        }
+
+        if (entryName.Contains(':'))
+        {
+            return true;
+        }
+
+        var segments = entryName.Split(['/', '\\'], StringSplitOptions.None);
+        foreach (var seg in segments)
+        {
+            if (seg == "..")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static async Task<int> ExecuteAsync(
+        string[] args,
+        TextWriter? stdout = null,
+        TextWriter? stderr = null,
+        CancellationToken ct = default,
+        HttpMessageHandler? httpHandler = null,
+        string? currentVersionOverride = null,
+        string? targetExecutablePathOverride = null,
+        string? targetRidOverride = null)
+    {
+        var outWriter = stdout ?? Console.Out;
+        var errWriter = stderr ?? Console.Error;
+
+        if (!TryParseArgs(args, out var parsed, out var parseError))
+        {
+            errWriter.WriteLine(parseError);
+            WriteUsage(errWriter);
+            return 1;
+        }
+
+        if (parsed.ShowHelp)
+        {
+            WriteUsage(outWriter);
+            return 0;
+        }
+
+        var currentVersionText = HaspraVersion.NormalizeVersion(currentVersionOverride ?? HaspraVersion.Current);
+        if (!HaspraVersion.TryParseSemVer(currentVersionText, out var currentSemVer))
+        {
+            errWriter.WriteLine($"Current Haspra version '{currentVersionText}' is not a valid SemVer.");
+            return 1;
+        }
+
+        string? normalizedRequestedTag = null;
+        if (!string.IsNullOrWhiteSpace(parsed.RequestedVersion))
+        {
+            var rawTag = parsed.RequestedVersion.Trim();
+            if (!ReleaseTagRegex().IsMatch(rawTag) || !HaspraVersion.TryParseSemVer(rawTag, out _))
+            {
+                errWriter.WriteLine($"Invalid --version value '{rawTag}'. Expected SemVer like v0.4.0.");
+                return 1;
+            }
+
+            normalizedRequestedTag = rawTag.StartsWith('v') || rawTag.StartsWith('V')
+                ? "v" + rawTag[1..]
+                : "v" + rawTag;
+        }
+
+        var rid = string.IsNullOrWhiteSpace(targetRidOverride) ? GetCurrentRid() : targetRidOverride.Trim();
+        if (!TryGetAssetInfo(rid, out var assetName, out var binaryName, out var isZip))
+        {
+            errWriter.WriteLine($"Unsupported platform RID '{rid}'. Supported: win-x64, linux-x64, osx-arm64, osx-x64.");
+            return 1;
+        }
+
+        var apiUrl = normalizedRequestedTag is null
+            ? $"https://api.github.com/repos/{DefaultRepository}/releases/latest"
+            : $"https://api.github.com/repos/{DefaultRepository}/releases/tags/{normalizedRequestedTag}";
+
+        using var ownsHandler = httpHandler is null
+            ? new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(15) }
+            : null;
+
+        using var httpClient = new HttpClient(httpHandler ?? ownsHandler!, disposeHandler: false)
+        {
+            Timeout = TimeSpan.FromMinutes(3)
+        };
+        httpClient.DefaultRequestHeaders.UserAgent.Clear();
+        httpClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("haspra", currentSemVer.ToString()));
+
+        // Step 1: Fetch GitHub Release JSON
+        byte[] releaseBytes;
+        try
+        {
+            if (!IsTrustedGitHubUrl(apiUrl, out var apiUri) || apiUri is null)
+            {
+                errWriter.WriteLine($"Untrusted release API URL: '{apiUrl}'.");
+                return 1;
+            }
+
+            releaseBytes = await DownloadBytesTrustedAsync(
+                httpClient,
+                apiUri,
+                MaxReleaseMetadataBytes,
+                ct,
+                acceptMediaType: "application/vnd.github+json").ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            errWriter.WriteLine($"Failed to fetch release metadata from GitHub: {ex.Message}");
+            return 1;
+        }
+
+        string tagName;
+        string? htmlUrl;
+        string? assetDownloadUrl = null;
+        string? checksumsDownloadUrl = null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(releaseBytes);
+            var root = doc.RootElement;
+
+            tagName = root.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() ?? string.Empty : string.Empty;
+            htmlUrl = root.TryGetProperty("html_url", out var htmlProp) ? htmlProp.GetString() : null;
+
+            if (root.TryGetProperty("assets", out var assetsProp) && assetsProp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assetsProp.EnumerateArray())
+                {
+                    var name = asset.TryGetProperty("name", out var nProp) ? nProp.GetString() : null;
+                    var dlUrl = asset.TryGetProperty("browser_download_url", out var uProp) ? uProp.GetString() : null;
+                    if (string.Equals(name, assetName, StringComparison.Ordinal))
+                    {
+                        assetDownloadUrl = dlUrl;
+                    }
+                    else if (string.Equals(name, "SHA256SUMS.txt", StringComparison.Ordinal))
+                    {
+                        checksumsDownloadUrl = dlUrl;
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            errWriter.WriteLine($"Failed to parse GitHub release JSON: {ex.Message}");
+            return 1;
+        }
+
+        // Step 2: Validate tag_name & SemVer comparison
+        if (!HaspraVersion.TryParseSemVer(tagName, out var latestSemVer))
+        {
+            errWriter.WriteLine($"Release metadata returned invalid tag_name '{tagName}'.");
+            return 1;
+        }
+
+        var cmp = latestSemVer.CompareTo(currentSemVer);
+        if (parsed.CheckOnly)
+        {
+            outWriter.WriteLine($"Current version : v{currentSemVer}");
+            outWriter.WriteLine($"Latest version  : v{latestSemVer}");
+            if (!string.IsNullOrWhiteSpace(htmlUrl))
+            {
+                outWriter.WriteLine($"Release URL     : {htmlUrl}");
+            }
+
+            outWriter.WriteLine(cmp > 0
+                ? $"Update available: v{currentSemVer} -> v{latestSemVer}. Run 'haspra update' to install."
+                : $"Haspra is up to date (v{currentSemVer}).");
+            return 0;
+        }
+
+        if (normalizedRequestedTag is null && cmp <= 0)
+        {
+            outWriter.WriteLine($"Haspra is already up to date (v{currentSemVer}).");
+            return 0;
+        }
+
+        // Step 3: Validate asset presence and Host Allowlist (Fail-Closed)
+        if (string.IsNullOrWhiteSpace(assetDownloadUrl))
+        {
+            errWriter.WriteLine($"Release '{tagName}' does not contain required asset '{assetName}'.");
+            return 1;
+        }
+
+        if (string.IsNullOrWhiteSpace(checksumsDownloadUrl))
+        {
+            errWriter.WriteLine($"Release '{tagName}' is missing mandatory 'SHA256SUMS.txt'. Aborting update (fail-closed).");
+            return 1;
+        }
+
+        if (!IsTrustedGitHubUrl(assetDownloadUrl, out var assetUri) || assetUri is null)
+        {
+            errWriter.WriteLine($"Rejected untrusted asset download URL: '{assetDownloadUrl}'.");
+            return 1;
+        }
+
+        if (!IsTrustedGitHubUrl(checksumsDownloadUrl, out var checksumsUri) || checksumsUri is null)
+        {
+            errWriter.WriteLine($"Rejected untrusted SHA256SUMS.txt download URL: '{checksumsDownloadUrl}'.");
+            return 1;
+        }
+
+        // Resolve target executable path BEFORE downloading/writing
+        var targetExePath = ResolveTargetExecutablePath(targetExecutablePathOverride, out var targetError);
+        if (targetExePath is null)
+        {
+            errWriter.WriteLine(targetError);
+            return 1;
+        }
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"haspra-update-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var archivePath = Path.Combine(tempDir, assetName);
+            var stagedBinaryPath = Path.Combine(tempDir, binaryName);
+
+            // Step 4: Download SHA256SUMS.txt + Archive with strict size caps & redirect host allowlist
+            outWriter.WriteLine($"Downloading {assetName} (v{latestSemVer})...");
+            var checksumsBytes = await DownloadBytesTrustedAsync(httpClient, checksumsUri, MaxChecksumsBytes, ct).ConfigureAwait(false);
+            var checksumsText = Encoding.UTF8.GetString(checksumsBytes);
+
+            if (!TryParseChecksumForAsset(checksumsText, assetName, out var expectedHash))
+            {
+                errWriter.WriteLine($"SHA-256 checksum entry for '{assetName}' was not found in SHA256SUMS.txt. Aborting update.");
+                return 1;
+            }
+
+            await DownloadToFileTrustedAsync(httpClient, assetUri, archivePath, MaxArchiveBytes, ct).ConfigureAwait(false);
+
+            // Step 5: Constant-time SHA-256 verification (Fail-Closed)
+            byte[] actualHash;
+            await using (var archiveStream = File.OpenRead(archivePath))
+            {
+                actualHash = await SHA256.HashDataAsync(archiveStream, ct).ConfigureAwait(false);
+            }
+
+            if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
+            {
+                errWriter.WriteLine(
+                    $"SHA-256 verification FAILED for '{assetName}'! Expected '{Convert.ToHexStringLower(expectedHash)}', got '{Convert.ToHexStringLower(actualHash)}'.");
+                return 1;
+            }
+
+            outWriter.WriteLine($"SHA-256 verified: {Convert.ToHexStringLower(actualHash)}");
+
+            // Step 6: Safe Extraction (Zip-Slip Guard + exact binary match)
+            var extractionResult = isZip
+                ? await ExtractExactBinaryFromZipAsync(archivePath, binaryName, stagedBinaryPath, ct).ConfigureAwait(false)
+                : await ExtractExactBinaryFromTarGzAsync(archivePath, binaryName, stagedBinaryPath, ct).ConfigureAwait(false);
+
+            if (!extractionResult.Success)
+            {
+                errWriter.WriteLine(extractionResult.Error);
+                return 1;
+            }
+
+            // Step 7: Atomic binary swap
+            var swapResult = await AtomicSwapBinaryAsync(
+                stagedBinaryPath,
+                targetExePath,
+                allowMacOsCodesign: targetExecutablePathOverride is null,
+                ct).ConfigureAwait(false);
+
+            if (!swapResult.Success)
+            {
+                errWriter.WriteLine(swapResult.Error);
+                return 1;
+            }
+
+            outWriter.WriteLine($"Updated Haspra to v{latestSemVer} at: {targetExePath}");
+
+            if (parsed.RestartService)
+            {
+                await ServiceManagerCommand.TryRestartInstalledServiceAsync(outWriter, errWriter, ct).ConfigureAwait(false);
+            }
+
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            errWriter.WriteLine($"Update failed: {ex.Message}");
+            return 1;
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private static async Task<byte[]> DownloadBytesTrustedAsync(
+        HttpClient client,
+        Uri initialUri,
+        long maxBytes,
+        CancellationToken ct,
+        string? acceptMediaType = null)
+    {
+        using var response = await SendTrustedGetAsync(client, initialUri, ct, acceptMediaType).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var ms = new MemoryStream();
+        await CopyWithLimitAsync(stream, ms, maxBytes, ct).ConfigureAwait(false);
+        return ms.ToArray();
+    }
+
+    private static async Task DownloadToFileTrustedAsync(
+        HttpClient client,
+        Uri initialUri,
+        string destinationPath,
+        long maxBytes,
+        CancellationToken ct)
+    {
+        using var response = await SendTrustedGetAsync(client, initialUri, ct, acceptMediaType: null).ConfigureAwait(false);
+        await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        await using var fs = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+        await CopyWithLimitAsync(stream, fs, maxBytes, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<HttpResponseMessage> SendTrustedGetAsync(
+        HttpClient client,
+        Uri initialUri,
+        CancellationToken ct,
+        string? acceptMediaType = null)
+    {
+        var currentUri = initialUri;
+        for (var hop = 0; hop <= MaxRedirects; hop++)
+        {
+            if (!IsTrustedGitHubUrl(currentUri.AbsoluteUri, out var validatedUri) || validatedUri is null)
+            {
+                throw new InvalidOperationException($"Rejected untrusted URL '{currentUri}'.");
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, validatedUri);
+            if (!string.IsNullOrWhiteSpace(acceptMediaType))
+            {
+                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(acceptMediaType));
+            }
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+
+            if (IsRedirectStatusCode(response.StatusCode) && response.Headers.Location is not null)
+            {
+                var location = response.Headers.Location;
+                var nextUri = location.IsAbsoluteUri ? location : new Uri(validatedUri, location);
+                response.Dispose();
+
+                if (!IsTrustedGitHubUrl(nextUri.AbsoluteUri, out _))
+                {
+                    throw new InvalidOperationException($"Rejected redirect to untrusted host '{nextUri}'.");
+                }
+
+                currentUri = nextUri;
+                continue;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var status = (int)response.StatusCode;
+                var reason = response.ReasonPhrase;
+                response.Dispose();
+                throw new HttpRequestException($"HTTP {status} {reason} while requesting '{validatedUri}'.");
+            }
+
+            return response;
+        }
+
+        throw new InvalidOperationException($"Exceeded maximum redirect limit ({MaxRedirects}).");
+    }
+
+    private static bool IsRedirectStatusCode(HttpStatusCode statusCode) =>
+        statusCode is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
+
+    private static async Task CopyWithLimitAsync(Stream source, Stream destination, long maxBytes, CancellationToken ct)
+    {
+        var buffer = new byte[81920];
+        long totalRead = 0;
+
+        while (true)
+        {
+            var read = await source.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                throw new InvalidOperationException($"Downloaded payload exceeded maximum allowed size of {maxBytes} bytes.");
+            }
+
+            await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+        }
+    }
+
+    private sealed record OperationOutcome(bool Success, string? Error = null);
+
+    private static async Task<OperationOutcome> ExtractExactBinaryFromZipAsync(
+        string zipPath,
+        string expectedBinaryName,
+        string stagedBinaryPath,
+        CancellationToken ct)
+    {
+        await using var fs = File.OpenRead(zipPath);
+        using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
+
+        ZipArchiveEntry? targetEntry = null;
+
+        // Validate EVERY entry in archive before extracting (strict Zip-Slip guard)
+        foreach (var entry in archive.Entries)
+        {
+            if (IsUnsafeArchiveEntryName(entry.FullName))
+            {
+                return new OperationOutcome(false, $"Archive rejected by Zip-Slip guard: unsafe entry '{entry.FullName}'.");
+            }
+
+            // Reject Unix symlinks inside ZIP archives
+            var unixMode = (entry.ExternalAttributes >> 16) & 0xF000;
+            if (unixMode == 0xA000)
+            {
+                return new OperationOutcome(false, $"Archive rejected: symbolic link entry '{entry.FullName}' is not permitted.");
+            }
+
+            var normalized = NormalizeArchiveEntryName(entry.FullName);
+            if (string.Equals(normalized, expectedBinaryName, StringComparison.Ordinal))
+            {
+                if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
+                {
+                    return new OperationOutcome(false, $"Archive entry '{entry.FullName}' is a directory, expected binary file.");
+                }
+
+                if (targetEntry is not null)
+                {
+                    return new OperationOutcome(false, $"Archive contains duplicate '{expectedBinaryName}' entries.");
+                }
+
+                targetEntry = entry;
+            }
+        }
+
+        if (targetEntry is null)
+        {
+            return new OperationOutcome(false, $"Archive did not contain expected binary '{expectedBinaryName}'.");
+        }
+
+        await using var entryStream = targetEntry.Open();
+        await using var outStream = new FileStream(stagedBinaryPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+        await CopyWithLimitAsync(entryStream, outStream, MaxArchiveBytes, ct).ConfigureAwait(false);
+
+        return new OperationOutcome(true);
+    }
+
+    private static async Task<OperationOutcome> ExtractExactBinaryFromTarGzAsync(
+        string tarGzPath,
+        string expectedBinaryName,
+        string stagedBinaryPath,
+        CancellationToken ct)
+    {
+        await using var fs = File.OpenRead(tarGzPath);
+        await using var gzip = new GZipStream(fs, CompressionMode.Decompress, leaveOpen: false);
+        await using var reader = new TarReader(gzip, leaveOpen: false);
+
+        var extracted = false;
+
+        // Drain and inspect EVERY entry so trailing Zip-Slip entries are always caught before swap
+        while (await reader.GetNextEntryAsync(copyData: false, ct).ConfigureAwait(false) is { } entry)
+        {
+            if (IsUnsafeArchiveEntryName(entry.Name))
+            {
+                return new OperationOutcome(false, $"Archive rejected by Zip-Slip guard: unsafe tar entry '{entry.Name}'.");
+            }
+
+            var normalized = NormalizeArchiveEntryName(entry.Name);
+            if (!string.Equals(normalized, expectedBinaryName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (extracted)
+            {
+                return new OperationOutcome(false, $"Archive contains duplicate '{expectedBinaryName}' entries.");
+            }
+
+            if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
+            {
+                return new OperationOutcome(false, $"Archive entry '{entry.Name}' is not a regular file ({entry.EntryType}).");
+            }
+
+            if (entry.DataStream is null)
+            {
+                return new OperationOutcome(false, $"Archive entry '{entry.Name}' has no data stream.");
+            }
+
+            await using var outStream = new FileStream(stagedBinaryPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            await CopyWithLimitAsync(entry.DataStream, outStream, MaxArchiveBytes, ct).ConfigureAwait(false);
+            extracted = true;
+        }
+
+        return extracted
+            ? new OperationOutcome(true)
+            : new OperationOutcome(false, $"Archive did not contain expected binary '{expectedBinaryName}'.");
+    }
+
+    private static string NormalizeArchiveEntryName(string entryName)
+    {
+        var normalized = entryName.Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal))
+        {
+            normalized = normalized[2..];
+        }
+
+        return normalized;
+    }
+
+    private static async Task<OperationOutcome> AtomicSwapBinaryAsync(
+        string stagedBinaryPath,
+        string targetPath,
+        bool allowMacOsCodesign,
+        CancellationToken ct)
+    {
+        var targetDir = Path.GetDirectoryName(targetPath);
+        if (!string.IsNullOrWhiteSpace(targetDir))
+        {
+            Directory.CreateDirectory(targetDir);
+        }
+
+        var siblingStagePath = $"{targetPath}.{Guid.NewGuid():N}.new";
+        var isWindowsSwap = OperatingSystem.IsWindows() ||
+                            targetPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+
+        try
+        {
+            File.Copy(stagedBinaryPath, siblingStagePath, overwrite: true);
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(
+                    siblingStagePath,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            }
+
+            if (allowMacOsCodesign && OperatingSystem.IsMacOS())
+            {
+                await TryAdHocCodesignMacOsAsync(siblingStagePath, ct).ConfigureAwait(false);
+            }
+
+            if (isWindowsSwap)
+            {
+                var backupPath = targetPath + ".old";
+                if (File.Exists(backupPath))
+                {
+                    try { File.Delete(backupPath); } catch { }
+                }
+
+                var hadExisting = File.Exists(targetPath);
+                if (hadExisting)
+                {
+                    File.Move(targetPath, backupPath, overwrite: true);
+                }
+
+                try
+                {
+                    File.Move(siblingStagePath, targetPath, overwrite: true);
+                }
+                catch (Exception ex)
+                {
+                    if (hadExisting && File.Exists(backupPath) && !File.Exists(targetPath))
+                    {
+                        try { File.Move(backupPath, targetPath, overwrite: true); } catch { }
+                    }
+
+                    return new OperationOutcome(false, $"Atomic binary swap failed and was rolled back: {ex.Message}");
+                }
+            }
+            else
+            {
+                File.Move(siblingStagePath, targetPath, overwrite: true);
+            }
+
+            return new OperationOutcome(true);
+        }
+        catch (Exception ex)
+        {
+            return new OperationOutcome(false, $"Failed to replace binary '{targetPath}': {ex.Message}");
+        }
+        finally
+        {
+            try { if (File.Exists(siblingStagePath)) File.Delete(siblingStagePath); } catch { }
+        }
+    }
+
+    private static async Task TryAdHocCodesignMacOsAsync(string binaryPath, CancellationToken ct)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "codesign",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("--force");
+            psi.ArgumentList.Add("--sign");
+            psi.ArgumentList.Add("-");
+            psi.ArgumentList.Add(binaryPath);
+
+            using var proc = Process.Start(psi);
+            if (proc is null) return;
+            proc.StandardInput.Close();
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+            await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Best-effort ad-hoc codesign on macOS
+        }
+    }
+
+    private static string? ResolveTargetExecutablePath(string? overridePath, out string error)
+    {
+        error = string.Empty;
+        if (!string.IsNullOrWhiteSpace(overridePath))
+        {
+            return Path.GetFullPath(overridePath.Trim());
+        }
+
+        var current = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(current))
+        {
+            error = "Could not determine current executable path for self-update.";
+            return null;
+        }
+
+        var exeName = Path.GetFileName(current);
+        if (string.Equals(exeName, "dotnet", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exeName, "dotnet.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            error = "Self-update is only supported for standalone published 'haspra' binaries (not 'dotnet run').";
+            return null;
+        }
+
+        return current;
+    }
+
+    private static bool TryParseArgs(string[] args, out ParsedArgs parsed, out string error)
+    {
+        parsed = new ParsedArgs();
+        error = string.Empty;
+
+        var startIndex = args.Length > 0 && string.Equals(args[0].Trim(), "update", StringComparison.OrdinalIgnoreCase)
+            ? 1
+            : 0;
+
+        for (var i = startIndex; i < args.Length; i++)
+        {
+            var arg = args[i].Trim();
+            if (arg is "--help" or "-h")
+            {
+                parsed.ShowHelp = true;
+                return true;
+            }
+
+            if (string.Equals(arg, "--check", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed.CheckOnly = true;
+                continue;
+            }
+
+            if (string.Equals(arg, "--restart", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed.RestartService = true;
+                continue;
+            }
+
+            if (string.Equals(arg, "--version", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    error = "Missing value for --version.";
+                    return false;
+                }
+
+                parsed.RequestedVersion = args[++i].Trim();
+                continue;
+            }
+
+            if (arg.StartsWith("--version=", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed.RequestedVersion = arg["--version=".Length..].Trim();
+                continue;
+            }
+
+            error = $"Unknown option for 'update': '{arg}'.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void WriteUsage(TextWriter writer)
+    {
+        writer.WriteLine("Usage: haspra update [options]");
+        writer.WriteLine("Options:");
+        writer.WriteLine("  --check              Check latest GitHub Release without downloading");
+        writer.WriteLine("  --version <vX.Y.Z>   Install a specific release version");
+        writer.WriteLine("  --restart            Restart installed background service after updating");
+    }
+}

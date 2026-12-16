@@ -172,6 +172,11 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         Assert.Contains("<html lang=\"en\"", html, StringComparison.Ordinal);
         Assert.Contains("data:image/svg+xml", html, StringComparison.Ordinal);
         Assert.Contains("id=\"banner-csrf-expired\"", html, StringComparison.Ordinal);
+
+        // Desktop approval notification controls & persistence markers
+        Assert.Contains("id=\"btn-notify\"", html, StringComparison.Ordinal);
+        Assert.Contains("Notification", html, StringComparison.Ordinal);
+        Assert.Contains("haspra_notify_enabled", html, StringComparison.Ordinal);
     }
 
     [Fact]

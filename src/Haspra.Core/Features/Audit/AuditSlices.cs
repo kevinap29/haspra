@@ -88,7 +88,7 @@ public sealed class GetBootstrapStateHandler(
                 : "linux-x64";
 
         var hostInfo = new HostInfoDto(
-            Version: "v1.0.0",
+            Version: HaspraVersion.DisplayVersion,
             OsRid: osRid,
             McpPort: opts.McpPort,
             AdminPort: opts.AdminPort,

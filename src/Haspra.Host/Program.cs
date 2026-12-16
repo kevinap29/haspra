@@ -14,9 +14,22 @@ using Haspra.Host.Services;
 using Haspra.Security;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
-var builder = WebApplication.CreateBuilder(args);
+// Silently remove any leftover .old executable left behind by a Windows self-update
+SelfUpdateCommand.CleanupStaleBackupBinary();
+
+var standaloneCliExit = await CliCommandHandler.TryHandleStandaloneAsync(args);
+if (standaloneCliExit.HasValue)
+{
+    Environment.ExitCode = standaloneCliExit.Value;
+    return;
+}
+
+// Prevent CommandLineConfigurationProvider from throwing on Haspra CLI switches (e.g. --non-interactive)
+var builderArgs = CliCommandHandler.IsCliInvocation(args) ? Array.Empty<string>() : args;
+var builder = WebApplication.CreateBuilder(builderArgs);
 
 var customDataDir = Environment.GetEnvironmentVariable("HASPRA_DATA_DIR");
 var defaultPaths = new HaspraPathProvider(customDataDir);
@@ -68,7 +81,7 @@ builder.Services.AddHostedService<AuditRetentionHostedService>();
 builder.Services
     .AddMcpServer(options =>
     {
-        options.ServerInfo = new() { Name = "haspra", Version = "1.0.0" };
+        options.ServerInfo = new() { Name = "haspra", Version = HaspraVersion.Current };
     })
     .WithHttpTransport(options =>
     {
@@ -94,14 +107,18 @@ var app = builder.Build();
 var pathProvider = app.Services.GetRequiredService<IHaspraPathProvider>();
 var authService = app.Services.GetRequiredService<IBearerTokenAuthService>();
 var pathGuard = app.Services.GetRequiredService<IWorkspacePathGuard>();
+var dbContextFactory = app.Services.GetService<IDbContextFactory<HaspraDbContext>>();
+var dbInitializerForCli = app.Services.GetService<DbFirstSchemaInitializer>();
 
-// Pass pre-bound configuredOptions so 'haspra check-config' / 'haspra init' never crash with unhandled OptionsValidationException
+// Pass pre-bound configuredOptions so 'haspra check-config' / 'haspra init' / 'haspra setup' never crash with unhandled OptionsValidationException
 var cliExitCode = await CliCommandHandler.TryHandleAsync(
     args,
     pathProvider,
     authService,
     pathGuard,
-    Options.Create(configuredOptions));
+    Options.Create(configuredOptions),
+    dbContextFactory: dbContextFactory,
+    dbInitializer: dbInitializerForCli);
 if (cliExitCode.HasValue)
 {
     Environment.ExitCode = cliExitCode.Value;
