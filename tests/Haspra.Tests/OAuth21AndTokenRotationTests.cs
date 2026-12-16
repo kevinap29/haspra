@@ -508,6 +508,58 @@ public sealed class OAuth21AndTokenRotationTests : IDisposable
     }
 
     [Fact]
+    public async Task SecretsFileWatcher_ConcurrentStopAsyncAndDispose_NeverThrows()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "haspra-watcher-race-" + Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var paths = new HaspraPathProvider(tempRoot);
+            var protector = OperatingSystem.IsWindows()
+                ? (ISecretProtector)new WindowsDpapiSecretProtector()
+                : new UnixFileModeSecretProtector();
+            var opts = Options.Create(new HaspraOptions());
+            var authService = new BearerTokenAuthService(paths, protector, opts, NullLogger<BearerTokenAuthService>.Instance);
+            await authService.EnsureInitializedAsync();
+            var broadcaster = new InlineTokenBroadcaster((_, _) => { });
+
+            for (var i = 0; i < 25; i++)
+            {
+                var svc = new SecretsFileWatcherHostedService(
+                    paths,
+                    authService,
+                    broadcaster,
+                    NullLogger<SecretsFileWatcherHostedService>.Instance);
+
+                await svc.StartAsync(CancellationToken.None);
+
+                using var gate = new ManualResetEventSlim(false);
+                var stopTask = Task.Run(async () =>
+                {
+                    gate.Wait();
+                    await svc.StopAsync(CancellationToken.None);
+                });
+                var disposeTask = Task.Run(() =>
+                {
+                    gate.Wait();
+                    svc.Dispose();
+                });
+
+                gate.Set();
+                await Task.WhenAll(stopTask, disposeTask);
+
+                // Calling StopAsync and Dispose again after concurrent teardown must remain idempotent
+                await svc.StopAsync(CancellationToken.None);
+                svc.Dispose();
+            }
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task OAuth21_TokenAndRevokeEndpoints_RateLimitAuditAndSseOnInvalidClient()
     {
         var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });

@@ -13,10 +13,36 @@ public sealed class SecretsFileWatcherHostedService(
     private FileSystemWatcher? _watcher;
     private readonly SemaphoreSlim _reloadGate = new(1, 1);
     private CancellationTokenSource? _shutdownCts;
+    private int _disposed;
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _shutdownCts = new CancellationTokenSource();
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var newCts = new CancellationTokenSource();
+        var previousCts = Interlocked.Exchange(ref _shutdownCts, newCts);
+        if (previousCts is not null)
+        {
+            try { previousCts.Cancel(); } catch (ObjectDisposedException) { }
+            try { previousCts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            var ctsToDispose = Interlocked.Exchange(ref _shutdownCts, null);
+            if (ctsToDispose is not null)
+            {
+                try { ctsToDispose.Cancel(); } catch (ObjectDisposedException) { }
+                try { ctsToDispose.Dispose(); } catch (ObjectDisposedException) { }
+            }
+
+            return Task.CompletedTask;
+        }
+
+        FileSystemWatcher? watcher = null;
         try
         {
             pathProvider.EnsureDirectoriesExist();
@@ -25,21 +51,49 @@ public sealed class SecretsFileWatcherHostedService(
 
             if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) && !string.IsNullOrWhiteSpace(fileName))
             {
-                _watcher = new FileSystemWatcher(dir)
+                watcher = new FileSystemWatcher(dir)
                 {
                     Filter = "*",
                     NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
                     IncludeSubdirectories = false,
-                    EnableRaisingEvents = true
+                    EnableRaisingEvents = false
                 };
 
-                _watcher.Changed += OnSecretsFileEvent;
-                _watcher.Created += OnSecretsFileEvent;
-                _watcher.Renamed += OnSecretsFileRenamed;
+                watcher.Changed += OnSecretsFileEvent;
+                watcher.Created += OnSecretsFileEvent;
+                watcher.Renamed += OnSecretsFileRenamed;
+
+                if (Volatile.Read(ref _disposed) != 0 ||
+                    !ReferenceEquals(Volatile.Read(ref _shutdownCts), newCts) ||
+                    newCts.IsCancellationRequested)
+                {
+                    DisposeWatcherInstance(watcher);
+                    return Task.CompletedTask;
+                }
+
+                watcher.EnableRaisingEvents = true;
+
+                var previousWatcher = Interlocked.Exchange(ref _watcher, watcher);
+                if (previousWatcher is not null)
+                {
+                    DisposeWatcherInstance(previousWatcher);
+                }
+
+                if (Volatile.Read(ref _disposed) != 0 ||
+                    !ReferenceEquals(Volatile.Read(ref _shutdownCts), newCts) ||
+                    newCts.IsCancellationRequested)
+                {
+                    DisposeWatcher();
+                }
             }
         }
         catch (Exception ex)
         {
+            if (watcher is not null && !ReferenceEquals(Volatile.Read(ref _watcher), watcher))
+            {
+                DisposeWatcherInstance(watcher);
+            }
+
             logger.LogWarning(ex, "Unable to start FileSystemWatcher for secrets.dat; on-demand reload remains active.");
         }
 
@@ -49,15 +103,32 @@ public sealed class SecretsFileWatcherHostedService(
     public Task StopAsync(CancellationToken cancellationToken)
     {
         DisposeWatcher();
-        try { _shutdownCts?.Cancel(); } catch { }
+        var cts = Volatile.Read(ref _shutdownCts);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
         return Task.CompletedTask;
     }
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
         DisposeWatcher();
-        _shutdownCts?.Dispose();
-        _reloadGate.Dispose();
+
+        var cts = Interlocked.Exchange(ref _shutdownCts, null);
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            try { cts.Dispose(); } catch (ObjectDisposedException) { }
+        }
+
+        try { _reloadGate.Dispose(); } catch (ObjectDisposedException) { }
     }
 
     private void OnSecretsFileEvent(object sender, FileSystemEventArgs e)
@@ -87,10 +158,39 @@ public sealed class SecretsFileWatcherHostedService(
 
     private async Task TriggerReloadAndBroadcastAsync()
     {
-        var ct = _shutdownCts?.Token ?? CancellationToken.None;
-        if (ct.IsCancellationRequested) return;
+        if (Volatile.Read(ref _disposed) != 0) return;
 
-        if (!await _reloadGate.WaitAsync(0, ct).ConfigureAwait(false))
+        CancellationToken ct;
+        var cts = Volatile.Read(ref _shutdownCts);
+        if (cts is null)
+        {
+            ct = CancellationToken.None;
+        }
+        else
+        {
+            try
+            {
+                ct = cts.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+        }
+
+        if (ct.IsCancellationRequested || Volatile.Read(ref _disposed) != 0) return;
+
+        bool acquired;
+        try
+        {
+            acquired = await _reloadGate.WaitAsync(0, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (!acquired)
         {
             return;
         }
@@ -110,26 +210,40 @@ public sealed class SecretsFileWatcherHostedService(
         catch (OperationCanceledException)
         {
         }
+        catch (ObjectDisposedException)
+        {
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Failed to hot-reload secrets.dat from FileSystemWatcher notification.");
         }
         finally
         {
-            _reloadGate.Release();
+            try
+            {
+                _reloadGate.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
     }
 
     private void DisposeWatcher()
     {
-        if (_watcher is not null)
+        var watcher = Interlocked.Exchange(ref _watcher, null);
+        if (watcher is not null)
         {
-            _watcher.EnableRaisingEvents = false;
-            _watcher.Changed -= OnSecretsFileEvent;
-            _watcher.Created -= OnSecretsFileEvent;
-            _watcher.Renamed -= OnSecretsFileRenamed;
-            _watcher.Dispose();
-            _watcher = null;
+            DisposeWatcherInstance(watcher);
         }
+    }
+
+    private void DisposeWatcherInstance(FileSystemWatcher watcher)
+    {
+        try { watcher.EnableRaisingEvents = false; } catch (ObjectDisposedException) { } catch (Exception) { }
+        try { watcher.Changed -= OnSecretsFileEvent; } catch (ObjectDisposedException) { }
+        try { watcher.Created -= OnSecretsFileEvent; } catch (ObjectDisposedException) { }
+        try { watcher.Renamed -= OnSecretsFileRenamed; } catch (ObjectDisposedException) { }
+        try { watcher.Dispose(); } catch (ObjectDisposedException) { }
     }
 }
