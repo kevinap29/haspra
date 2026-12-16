@@ -76,7 +76,7 @@ public sealed class LoopBreaker(
             var autoApproveActive = !string.Equals(controlState.AutoApproveMode, "off", StringComparison.OrdinalIgnoreCase);
             var hasActiveFastPath = autoApproveActive || sessionRuleStore.GetRules().Count > 0;
 
-            if (count > maxPerMinute && hasActiveFastPath)
+            if (count > maxPerMinute && hasActiveFastPath && (!_triggered || autoApproveActive))
             {
                 justTripped = true;
                 tripReason = $"Auto-Approve disabled by Loop Breaker: mutation rate exceeded {maxPerMinute}/60s ({count} mutations in window).";
@@ -137,7 +137,7 @@ public sealed class LoopBreaker(
 
                 var autoApproveActive = !string.Equals(controlState.AutoApproveMode, "off", StringComparison.OrdinalIgnoreCase);
                 var hasActiveFastPath = autoApproveActive || sessionRuleStore.GetRules().Count > 0;
-                if (nextCount >= maxFailures && hasActiveFastPath)
+                if (nextCount >= maxFailures && hasActiveFastPath && (!_triggered || autoApproveActive))
                 {
                     justTripped = true;
                     tripReason = $"Auto-Approve disabled by Loop Breaker: {nextCount} consecutive failures on '{_lastFailedCommand}'.";

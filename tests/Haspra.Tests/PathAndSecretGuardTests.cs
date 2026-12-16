@@ -249,6 +249,64 @@ public sealed class PathAndSecretGuardTests : IDisposable
         Assert.Equal(HaspraErrorCodes.SecretDenied, res.Error!.ErrorCode);
     }
 
+    [Fact]
+    public void ResolveAndValidatePath_Windows83ShortNameParentDirWithNonExistentTarget_ReturnsSecretDenied()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var dotGitDir = Path.Combine(_fixture.WorkspaceDir, ".git");
+        Directory.CreateDirectory(dotGitDir);
+
+        var buf = new char[1024];
+        var len = GetShortPathNameW(dotGitDir, buf, (uint)buf.Length);
+        if (len == 0 || len >= buf.Length)
+        {
+            return;
+        }
+
+        var shortFullPath = new string(buf, 0, (int)len);
+        var shortDirName = Path.GetFileName(shortFullPath);
+        if (string.Equals(shortDirName, ".git", StringComparison.OrdinalIgnoreCase))
+        {
+            // Volume has 8.3 short name generation disabled; skip cleanly
+            return;
+        }
+
+        var directLeafRes = _guard.ResolveAndValidatePath(
+            _fixture.WorkspaceDir,
+            $"{shortDirName}/newfile.txt",
+            allowNonExistentTarget: true);
+        Assert.False(directLeafRes.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.SecretDenied, directLeafRes.Error!.ErrorCode);
+
+        var nestedLeafRes = _guard.ResolveAndValidatePath(
+            _fixture.WorkspaceDir,
+            $"{shortDirName}/hooks/pre-commit",
+            allowNonExistentTarget: true);
+        Assert.False(nestedLeafRes.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.SecretDenied, nestedLeafRes.Error!.ErrorCode);
+    }
+
+    [Fact]
+    public void ExpandWindowsLongPathWithResolver_WalksUpAncestorsForNonExistentNestedTarget()
+    {
+        var baseDir = Path.Combine(_fixture.WorkspaceDir, "GIT~1");
+        var expandedBaseDir = Path.Combine(_fixture.WorkspaceDir, ".git");
+        var nonExistentTarget = Path.Combine(baseDir, "hooks", "pre-commit");
+
+        var expanded = WorkspacePathGuard.ExpandWindowsLongPathWithResolver(
+            nonExistentTarget,
+            candidate => string.Equals(candidate, baseDir, StringComparison.OrdinalIgnoreCase)
+                ? expandedBaseDir
+                : null);
+
+        Assert.Equal(Path.Combine(expandedBaseDir, "hooks", "pre-commit"), expanded);
+        Assert.True(_guard.IsSecretPath(Path.GetRelativePath(_fixture.WorkspaceDir, expanded)));
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetShortPathNameW(string lpszLongPath, [Out] char[] lpszShortPath, uint cchBuffer);
 

@@ -669,6 +669,124 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
     }
 
     [Fact]
+    public async Task LoopBreaker_TriggeredWithActiveSessionRule_DoesNotEmitDuplicateAuditOrSseSpam()
+    {
+        var (sp, events) = BuildServicesWithEvents(opts =>
+        {
+            opts.LoopBreaker.MaxMutationsPerMinute = 10;
+        });
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+        var loopBreaker = sp.GetRequiredService<ILoopBreaker>();
+        var dbFactory = sp.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+
+        controlState.SetAutoApproveMode("off");
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "workspace:*", "Allow all edits");
+
+        // Mutations 1..10 pass via SESSION fast-path
+        for (var i = 1; i <= 10; i++)
+        {
+            using var scope = sp.CreateScope();
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("demo", false,
+                [new($"nospam_{i:00}.txt", "create", Content: $"v={i}\n")]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("SESSION", res.Value!.Decision);
+        }
+
+        // Mutations 11, 12, 13 without Dismiss MUST all route to Gate 4 manual,
+        // while emitting exactly ONE LOOP_BREAKER_TRIPPED audit entry and ONE mode_changed SSE event.
+        for (var i = 11; i <= 13; i++)
+        {
+            using var scope = sp.CreateScope();
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var task = med.SendAsync(new ApplyEditsCommand("demo", false,
+                [new($"nospam_{i:00}.txt", "create", Content: $"v={i}\n")]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.True(loopBreaker.GetStatus().Triggered);
+            await approvalGate.ResolveAsync(card.Id, "once");
+
+            var res = await task;
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("APPROVED", res.Value!.Decision);
+        }
+
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var tripAuditCount = await db.AuditEntries.CountAsync(a => a.ErrorCode == HaspraErrorCodes.LoopBreakerTripped);
+            Assert.Equal(1, tripAuditCount);
+        }
+
+        var modeChangedCount = events.Count(e => e.EventName == "mode_changed");
+        Assert.Equal(1, modeChangedCount);
+    }
+
+    [Fact]
+    public async Task LoopBreaker_ConsecutiveFailuresWithActiveSessionRule_DoesNotEmitDuplicateAuditOrSseSpam()
+    {
+        var failScript = Path.Combine(_fixture.WorkspaceDir, "fail-nospam.mjs");
+        await File.WriteAllTextAsync(failScript, "console.error('boom'); process.exit(1);", new UTF8Encoding(false));
+
+        var (sp, events) = BuildServicesWithEvents(opts =>
+        {
+            opts.LoopBreaker.MaxConsecutiveFailures = 3;
+            opts.LoopBreaker.MaxMutationsPerMinute = 50;
+        });
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+        var loopBreaker = sp.GetRequiredService<ILoopBreaker>();
+        var dbFactory = sp.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+
+        controlState.SetAutoApproveMode("off");
+        await sessionStore.AddRuleAsync("run_checks", "demo", "cmd:node fail-nospam.mjs", "Allow node fail-nospam.mjs");
+
+        // Attempts 1..3 run via SESSION; 3rd failure trips LoopBreaker
+        for (var i = 1; i <= 3; i++)
+        {
+            using var scope = sp.CreateScope();
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new RunChecksCommand("demo", Executable: "node", Arguments: ["fail-nospam.mjs"]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal(1, res.Value!.ExitCode);
+        }
+
+        Assert.True(loopBreaker.GetStatus().Triggered);
+
+        // Attempts 4 & 5 without Dismiss MUST route to Gate 4 manual and emit zero extra LOOP_BREAKER_TRIPPED entries
+        for (var i = 4; i <= 5; i++)
+        {
+            using var scope = sp.CreateScope();
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var task = med.SendAsync(new RunChecksCommand("demo", Executable: "node", Arguments: ["fail-nospam.mjs"]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            await approvalGate.ResolveAsync(card.Id, "once");
+
+            var res = await task;
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal(1, res.Value!.ExitCode);
+        }
+
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var tripAuditCount = await db.AuditEntries.CountAsync(a => a.ErrorCode == HaspraErrorCodes.LoopBreakerTripped);
+            Assert.Equal(1, tripAuditCount);
+        }
+
+        var modeChangedCount = events.Count(e => e.EventName == "mode_changed");
+        Assert.Equal(1, modeChangedCount);
+    }
+
+    [Fact]
     public async Task ToctouGate4ToGate5_ReVerifiesReadOnly_Disabled_ProtectedBranch_AndPause()
     {
         RunGit(_fixture.WorkspaceDir, "init", "-b", "feature/toctou");

@@ -54,33 +54,42 @@ public sealed class SdlcGuardrailBridge(
         "--strict"
     };
 
-    private static readonly HashSet<string> NpmValueTakingGlobalFlags = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> AllowedNpmStandaloneInfoFlags = new(StringComparer.Ordinal)
     {
-        "--workspace",
-        "-w",
-        "--cache",
-        "--registry",
-        "--loglevel",
-        "--location",
-        "--tag",
-        "--scope",
-        "--otp",
-        "--color",
-        "--fetch-retries",
-        "--fetch-timeout",
-        "--fetch-retry-mintimeout",
-        "--fetch-retry-maxtimeout"
+        "--version",
+        "-v",
+        "--help",
+        "-h"
     };
 
-    private static readonly HashSet<string> BlockedNpmSubcommands = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> AllowedNpmSubcommands = new(StringComparer.OrdinalIgnoreCase)
     {
-        "exec",
-        "x",
-        "npx",
-        "create",
-        "init",
-        "explore",
-        "config"
+        "run",
+        "run-script",
+        "test",
+        "t",
+        "ci",
+        "install",
+        "i",
+        "ls",
+        "list",
+        "outdated",
+        "audit",
+        "pack",
+        "version",
+        "view",
+        "info",
+        "why",
+        "explain",
+        "prune",
+        "dedupe",
+        "rebuild",
+        "start",
+        "stop",
+        "restart",
+        "check",
+        "lint",
+        "build"
     };
 
     private static readonly HashSet<string> DotnetValueTakingHostFlags = new(StringComparer.OrdinalIgnoreCase)
@@ -611,43 +620,62 @@ public sealed class SdlcGuardrailBridge(
             var arg = args[i];
             if (arg == "--") break;
 
-            // Python flags that consume 1 separate argument value (skip value and keep scanning flags)
-            if (arg.Equals("-W", StringComparison.Ordinal) ||
-                arg.Equals("-X", StringComparison.Ordinal) ||
-                arg.Equals("--check-hash-based-pycs", StringComparison.OrdinalIgnoreCase))
+            // Long option taking a separate argument value (skip value and keep scanning flags)
+            if (arg.Equals("--check-hash-based-pycs", StringComparison.OrdinalIgnoreCase))
             {
                 i++;
                 continue;
             }
 
-            if (arg.StartsWith("-W", StringComparison.Ordinal) ||
-                arg.StartsWith("-X", StringComparison.Ordinal) ||
-                arg.StartsWith("--check-hash-based-pycs=", StringComparison.OrdinalIgnoreCase))
+            if (arg.StartsWith("--check-hash-based-pycs=", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            if (!arg.StartsWith('-')) break; // Stop at true script path so script arguments can use -c / -m freely
+            // Stop at true script path (or bare "-" stdin marker) so script arguments can use -c / -m freely
+            if (!arg.StartsWith('-') || arg == "-") break;
 
-            if (arg.Equals("-c", StringComparison.Ordinal) ||
-                arg.Equals("-m", StringComparison.Ordinal))
+            // Other long options (e.g. --version, --help)
+            if (arg.StartsWith("--", StringComparison.Ordinal))
             {
-                return Result.Failure(
-                    HaspraErrorCodes.GuardrailBlocked,
-                    2,
-                    $"Forbidden python flag blocked by Gate 2 anti-bypass policy: '{arg}'.");
+                continue;
             }
 
-            // Combined short flags or attached values like -uc, -um, -Bc, -cprint(1), -mhttp.server
-            if (arg.Length > 2 && arg[0] == '-' && arg[1] != '-')
+            // Combined or single short flags scanned character-by-character matching CPython _PyOS_GetOpt
+            var flags = arg[1..];
+            for (var idx = 0; idx < flags.Length; idx++)
             {
-                var flags = arg[1..];
-                if (flags.Contains('c') || flags.Contains('m'))
+                var ch = flags[idx];
+                if (ch is 'c' or 'm')
                 {
                     return Result.Failure(
                         HaspraErrorCodes.GuardrailBlocked,
                         2,
-                        $"Forbidden python short flag blocked by Gate 2 anti-bypass policy: '{arg}'.");
+                        $"Forbidden python flag blocked by Gate 2 anti-bypass policy: '{arg}'.");
+                }
+
+                if (ch is 'W' or 'X')
+                {
+                    if (idx == flags.Length - 1)
+                    {
+                        // Trailing W/X consumes the next separate argument value (e.g. -W ignore, -uW ignore, -BX utf8)
+                        i++;
+                    }
+                    else if (idx > 0)
+                    {
+                        // Combined short flag with attached W/X value (e.g. -BWc): conservatively reject if trailing contains c/m
+                        var trailing = flags[(idx + 1)..];
+                        if (trailing.Contains('c') || trailing.Contains('m'))
+                        {
+                            return Result.Failure(
+                                HaspraErrorCodes.GuardrailBlocked,
+                                2,
+                                $"Forbidden python short flag blocked by Gate 2 anti-bypass policy: '{arg}'.");
+                        }
+                    }
+
+                    // Remaining characters in this token are the attached value for -W/-X
+                    break;
                 }
             }
         }
@@ -657,45 +685,29 @@ public sealed class SdlcGuardrailBridge(
 
     private static Result ValidateNpmArgs(IReadOnlyList<string> args)
     {
-        string? subcommand = null;
-        for (var i = 0; i < args.Count; i++)
+        if (args.Count == 0)
         {
-            var arg = args[i];
-            if (arg == "--") break;
-
-            if (arg.Equals("--script-shell", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("--script-shell=", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("--prefix", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("--prefix=", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("-C", StringComparison.Ordinal) ||
-                (arg.StartsWith("-C", StringComparison.Ordinal) && arg.Length > 2 && !arg.StartsWith("--", StringComparison.Ordinal)) ||
-                arg.Equals("--userconfig", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("--userconfig=", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("--globalconfig", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("--globalconfig=", StringComparison.OrdinalIgnoreCase))
-            {
-                return Result.Failure(
-                    HaspraErrorCodes.GuardrailBlocked,
-                    2,
-                    $"Forbidden npm flag blocked by Gate 2 anti-bypass policy: '{arg}'.");
-            }
-
-            if (subcommand is null)
-            {
-                if (NpmValueTakingGlobalFlags.Contains(arg))
-                {
-                    i++;
-                    continue;
-                }
-
-                if (!arg.StartsWith('-'))
-                {
-                    subcommand = arg;
-                }
-            }
+            return Result.Failure(
+                HaspraErrorCodes.GuardrailBlocked,
+                2,
+                "npm invocation requires an allowlisted subcommand or standalone info flag (--version, -v, --help, -h).");
         }
 
-        if (subcommand is not null && BlockedNpmSubcommands.Contains(subcommand))
+        if (args.Count == 1 && AllowedNpmStandaloneInfoFlags.Contains(args[0]))
+        {
+            return Result.Success();
+        }
+
+        var subcommand = args[0];
+        if (string.IsNullOrWhiteSpace(subcommand) || subcommand.StartsWith('-'))
+        {
+            return Result.Failure(
+                HaspraErrorCodes.GuardrailBlocked,
+                2,
+                $"Leading npm flag '{subcommand}' before subcommand is blocked by Gate 2 anti-bypass policy.");
+        }
+
+        if (!AllowedNpmSubcommands.Contains(subcommand))
         {
             return Result.Failure(
                 HaspraErrorCodes.GuardrailBlocked,
@@ -703,8 +715,57 @@ public sealed class SdlcGuardrailBridge(
                 $"npm subcommand '{subcommand}' is blocked by Gate 2 anti-bypass policy.");
         }
 
+        for (var i = 1; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (arg == "--") break;
+
+            if (IsForbiddenNpmFlag(arg))
+            {
+                return Result.Failure(
+                    HaspraErrorCodes.GuardrailBlocked,
+                    2,
+                    $"Forbidden npm flag blocked by Gate 2 anti-bypass policy: '{arg}'.");
+            }
+        }
+
         return Result.Success();
     }
+
+    private static bool IsForbiddenNpmFlag(string arg)
+    {
+        if (string.IsNullOrEmpty(arg) || !arg.StartsWith('-') || arg == "-" || arg == "--")
+        {
+            return false;
+        }
+
+        var eqIdx = arg.IndexOf('=');
+        var flagPart = eqIdx >= 0 ? arg[..eqIdx] : arg;
+        var isDoubleDash = flagPart.StartsWith("--", StringComparison.Ordinal);
+        var name = isDoubleDash ? flagPart[2..] : flagPart[1..];
+        if (name.Length == 0)
+        {
+            return false;
+        }
+
+        // @npmcli/config (nopt) accepts both --flag and -flag as well as unique prefix abbreviations
+        if (IsNoptLongOptionMatch(name, "node-options", minPrefixLen: 3) ||
+            IsNoptLongOptionMatch(name, "script-shell", minPrefixLen: 3) ||
+            IsNoptLongOptionMatch(name, "prefix", minPrefixLen: 5) ||
+            IsNoptLongOptionMatch(name, "userconfig", minPrefixLen: 5) ||
+            IsNoptLongOptionMatch(name, "globalconfig", minPrefixLen: 7))
+        {
+            return true;
+        }
+
+        // Single-dash short flag or combined short bundle containing -C (--prefix), e.g. -C, -C../x, -sC
+        return !isDoubleDash && name.Contains('C', StringComparison.Ordinal);
+    }
+
+    private static bool IsNoptLongOptionMatch(string name, string fullOption, int minPrefixLen) =>
+        name.Length >= minPrefixLen &&
+        name.Length <= fullOption.Length &&
+        fullOption.StartsWith(name, StringComparison.OrdinalIgnoreCase);
 
     private static Result ValidateDotnetArgs(IReadOnlyList<string> args)
     {
@@ -721,10 +782,7 @@ public sealed class SdlcGuardrailBridge(
                     $"Forbidden MSBuild property blocked by Gate 2 anti-bypass policy: '{arg}'.");
             }
 
-            if ((arg.Equals("-p", StringComparison.OrdinalIgnoreCase) ||
-                 arg.Equals("/p", StringComparison.OrdinalIgnoreCase) ||
-                 arg.Equals("--property", StringComparison.OrdinalIgnoreCase) ||
-                 arg.Equals("/property", StringComparison.OrdinalIgnoreCase)) &&
+            if (IsSeparateDotnetPropertyFlag(arg) &&
                 i + 1 < args.Count &&
                 ContainsDangerousMsBuildPropertySpec(args[i + 1]))
             {
@@ -760,29 +818,33 @@ public sealed class SdlcGuardrailBridge(
         return Result.Success();
     }
 
-    private static bool IsDangerousMsBuildPropertyArg(string arg)
+    private static bool IsDangerousMsBuildPropertyArg(string arg) =>
+        TryExtractDotnetPropertySpec(arg, out var spec) && ContainsDangerousMsBuildPropertySpec(spec);
+
+    private static bool IsSeparateDotnetPropertyFlag(string arg) =>
+        arg.Equals("--p", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("-p", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("/p", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("--property", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("-property", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("/property", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryExtractDotnetPropertySpec(string arg, out string spec)
     {
-        string? spec = null;
-        if (arg.StartsWith("/p:", StringComparison.OrdinalIgnoreCase) ||
-            arg.StartsWith("-p:", StringComparison.OrdinalIgnoreCase))
+        if (TrySplitDotnetSwitch(arg, allowEquals: true, out var name, out var payload) &&
+            (MatchesSwitchName(name, "p") || MatchesSwitchName(name, "property")))
         {
-            spec = arg[3..];
-        }
-        else if (arg.StartsWith("--property:", StringComparison.OrdinalIgnoreCase))
-        {
-            spec = arg[11..];
-        }
-        else if (arg.StartsWith("/property:", StringComparison.OrdinalIgnoreCase))
-        {
-            spec = arg[10..];
+            spec = payload;
+            return true;
         }
 
-        return spec is not null && ContainsDangerousMsBuildPropertySpec(spec);
+        spec = string.Empty;
+        return false;
     }
 
     private static bool ContainsDangerousMsBuildPropertySpec(string propertySpec)
     {
-        foreach (var part in propertySpec.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var part in propertySpec.Split([';', ','], StringSplitOptions.RemoveEmptyEntries))
         {
             var trimmed = part.Trim();
             if (trimmed.StartsWith("CustomBefore", StringComparison.OrdinalIgnoreCase) ||
@@ -838,7 +900,61 @@ public sealed class SdlcGuardrailBridge(
                 continue;
             }
 
-            // Handle MSBuild slash switches for dotnet (e.g. /p:Foo=Bar, /t:Build, /v:minimal, /nologo)
+            // Handle dotnet MSBuild response files (@file.rsp), property switches, and colon/equals/separate path switches
+            if (!afterDoubleDash && isDotnet)
+            {
+                if (arg.Length > 1 && arg[0] == '@')
+                {
+                    var rspPath = arg[1..].Trim().Trim('"');
+                    if (!string.IsNullOrEmpty(rspPath))
+                    {
+                        var rspRes = ValidateSinglePathCandidate(rspPath, arg, workspaceRootPath, canonicalRoot, workDirRelPrefix);
+                        if (rspRes.IsFailure) return rspRes;
+                    }
+
+                    continue;
+                }
+
+                if (IsSeparateDotnetPropertyFlag(arg))
+                {
+                    if (i + 1 < args.Count)
+                    {
+                        var nextSpec = args[++i];
+                        var propRes = ValidateDotnetPropertySpec(nextSpec, $"{arg} {nextSpec}", workspaceRootPath, canonicalRoot, effectiveWorkDir, workDirRelPrefix);
+                        if (propRes.IsFailure) return propRes;
+                    }
+
+                    continue;
+                }
+
+                if (TryExtractDotnetPropertySpec(arg, out var propSpec))
+                {
+                    var propRes = ValidateDotnetPropertySpec(propSpec, arg, workspaceRootPath, canonicalRoot, effectiveWorkDir, workDirRelPrefix);
+                    if (propRes.IsFailure) return propRes;
+                    continue;
+                }
+
+                if (TryExtractDotnetColonPathSwitch(arg, out var switchPayload, out var isLoggerSwitch))
+                {
+                    var switchRes = ValidateDotnetColonSwitchPayload(switchPayload, arg, isLoggerSwitch, workspaceRootPath, canonicalRoot, effectiveWorkDir, workDirRelPrefix);
+                    if (switchRes.IsFailure) return switchRes;
+                    continue;
+                }
+
+                if (TryMatchSeparateDotnetPathSwitch(arg, out var isSeparateLoggerSwitch))
+                {
+                    if (i + 1 < args.Count && !args[i + 1].StartsWith('-') && !IsDotnetSlashSwitch(args[i + 1]))
+                    {
+                        var nextVal = args[++i];
+                        var nextRes = ValidateDotnetColonSwitchPayload(nextVal, $"{arg} {nextVal}", isSeparateLoggerSwitch, workspaceRootPath, canonicalRoot, effectiveWorkDir, workDirRelPrefix);
+                        if (nextRes.IsFailure) return nextRes;
+                    }
+
+                    continue;
+                }
+            }
+
+            // Handle remaining MSBuild slash switches for dotnet (e.g. /t:Build, /v:minimal, /nologo)
             if (!afterDoubleDash && isDotnet && IsDotnetSlashSwitch(arg))
             {
                 var eqIdx = arg.IndexOf('=');
@@ -1040,6 +1156,235 @@ public sealed class SdlcGuardrailBridge(
         return Result.Success();
     }
 
+    private Result ValidateDotnetPropertySpec(
+        string propertySpec,
+        string originalArg,
+        string workspaceRootPath,
+        string canonicalRoot,
+        string effectiveWorkDir,
+        string workDirRelPrefix)
+    {
+        foreach (var rawPart in propertySpec.Split([';', ','], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var part = rawPart.Trim();
+            if (string.IsNullOrEmpty(part)) continue;
+
+            var eqIdx = part.IndexOf('=');
+            var candidate = eqIdx > 0 && eqIdx + 1 < part.Length
+                ? part[(eqIdx + 1)..].Trim().Trim('"')
+                : part.Trim('"');
+
+            if (!string.IsNullOrEmpty(candidate) && LooksLikePathCandidate(candidate, effectiveWorkDir, isGit: false))
+            {
+                var res = ValidateSinglePathCandidate(candidate, originalArg, workspaceRootPath, canonicalRoot, workDirRelPrefix);
+                if (res.IsFailure) return res;
+            }
+        }
+
+        return Result.Success();
+    }
+
+    private Result ValidateDotnetColonSwitchPayload(
+        string payload,
+        string originalArg,
+        bool splitCommas,
+        string workspaceRootPath,
+        string canonicalRoot,
+        string effectiveWorkDir,
+        string workDirRelPrefix)
+    {
+        foreach (var rawPart in payload.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var part = rawPart.Trim();
+            if (string.IsNullOrEmpty(part)) continue;
+
+            if (splitCommas)
+            {
+                foreach (var subRaw in part.Split([',', '*'], StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var subRes = ValidateDotnetPayloadToken(subRaw, originalArg, workspaceRootPath, canonicalRoot, effectiveWorkDir, workDirRelPrefix);
+                    if (subRes.IsFailure) return subRes;
+                }
+
+                continue;
+            }
+
+            var partRes = ValidateDotnetPayloadToken(part, originalArg, workspaceRootPath, canonicalRoot, effectiveWorkDir, workDirRelPrefix);
+            if (partRes.IsFailure) return partRes;
+        }
+
+        return Result.Success();
+    }
+
+    private Result ValidateDotnetPayloadToken(
+        string rawToken,
+        string originalArg,
+        string workspaceRootPath,
+        string canonicalRoot,
+        string effectiveWorkDir,
+        string workDirRelPrefix)
+    {
+        var token = rawToken.Trim();
+        if (string.IsNullOrEmpty(token))
+        {
+            return Result.Success();
+        }
+
+        var eqIdx = token.IndexOf('=');
+        if (eqIdx > 0 && eqIdx + 1 < token.Length)
+        {
+            var lhs = token[..eqIdx].Trim().Trim('"');
+            var rhs = token[(eqIdx + 1)..].Trim().Trim('"');
+
+            if (!string.IsNullOrEmpty(rhs) && LooksLikePathCandidate(rhs, effectiveWorkDir, isGit: false))
+            {
+                var rhsRes = ValidateSinglePathCandidate(rhs, originalArg, workspaceRootPath, canonicalRoot, workDirRelPrefix);
+                if (rhsRes.IsFailure) return rhsRes;
+            }
+
+            // Also catch bare paths containing '=' (e.g. /bl:/tmp/a=b.binlog or /bl:../a=b.binlog)
+            if (!string.IsNullOrEmpty(lhs) && LooksLikePathCandidate(lhs, effectiveWorkDir, isGit: false))
+            {
+                var fullCand = token.Trim('"');
+                var lhsRes = ValidateSinglePathCandidate(fullCand, originalArg, workspaceRootPath, canonicalRoot, workDirRelPrefix);
+                if (lhsRes.IsFailure) return lhsRes;
+            }
+
+            return Result.Success();
+        }
+
+        var bareCand = token.Trim('"');
+        if (!string.IsNullOrEmpty(bareCand) && LooksLikePathCandidate(bareCand, effectiveWorkDir, isGit: false))
+        {
+            return ValidateSinglePathCandidate(bareCand, originalArg, workspaceRootPath, canonicalRoot, workDirRelPrefix);
+        }
+
+        return Result.Success();
+    }
+
+    private static bool TrySplitDotnetSwitch(string arg, bool allowEquals, out ReadOnlySpan<char> name, out string payload)
+    {
+        name = default;
+        payload = string.Empty;
+
+        if (arg.Length < 3)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> body;
+        if (arg.StartsWith("--", StringComparison.Ordinal))
+        {
+            body = arg.AsSpan(2);
+        }
+        else if (arg[0] is '/' or '-')
+        {
+            body = arg.AsSpan(1);
+        }
+        else
+        {
+            return false;
+        }
+
+        var colonIdx = body.IndexOf(':');
+        var eqIdx = allowEquals ? body.IndexOf('=') : -1;
+        var sepIdx = colonIdx >= 0 && eqIdx >= 0 ? Math.Min(colonIdx, eqIdx) : Math.Max(colonIdx, eqIdx);
+        if (sepIdx <= 0 || sepIdx + 1 >= body.Length)
+        {
+            return false;
+        }
+
+        name = body[..sepIdx];
+        payload = body[(sepIdx + 1)..].ToString();
+        return true;
+    }
+
+    private static bool TryExtractDotnetColonPathSwitch(string arg, out string payload, out bool isLoggerSwitch)
+    {
+        payload = string.Empty;
+        isLoggerSwitch = false;
+
+        if (!TrySplitDotnetSwitch(arg, allowEquals: true, out var name, out var extracted))
+        {
+            return false;
+        }
+
+        if (MatchesSwitchName(name, "l") ||
+            MatchesSwitchName(name, "logger") ||
+            MatchesSwitchName(name, "dl") ||
+            MatchesSwitchName(name, "distributedLogger"))
+        {
+            payload = extracted;
+            isLoggerSwitch = true;
+            return true;
+        }
+
+        if (MatchesSwitchName(name, "bl") ||
+            MatchesSwitchName(name, "binaryLogger") ||
+            MatchesSwitchName(name, "flp", allowDigitSuffix: true) ||
+            MatchesSwitchName(name, "fileLoggerParameters", allowDigitSuffix: true) ||
+            MatchesSwitchName(name, "fl", allowDigitSuffix: true) ||
+            MatchesSwitchName(name, "fileLogger", allowDigitSuffix: true) ||
+            MatchesSwitchName(name, "o") ||
+            MatchesSwitchName(name, "output") ||
+            MatchesSwitchName(name, "pp") ||
+            MatchesSwitchName(name, "preprocess") ||
+            MatchesSwitchName(name, "getResultOutputFile"))
+        {
+            payload = extracted;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryMatchSeparateDotnetPathSwitch(string arg, out bool isLoggerSwitch)
+    {
+        isLoggerSwitch = false;
+        if (arg.Length < 2)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> name;
+        if (arg.StartsWith("--", StringComparison.Ordinal))
+        {
+            name = arg.AsSpan(2);
+        }
+        else if (arg[0] is '/' or '-')
+        {
+            name = arg.AsSpan(1);
+        }
+        else
+        {
+            return false;
+        }
+
+        if (name.IndexOfAny(':', '=') >= 0)
+        {
+            return false;
+        }
+
+        if (MatchesSwitchName(name, "l") ||
+            MatchesSwitchName(name, "logger") ||
+            MatchesSwitchName(name, "dl") ||
+            MatchesSwitchName(name, "distributedLogger"))
+        {
+            isLoggerSwitch = true;
+            return true;
+        }
+
+        return MatchesSwitchName(name, "bl") ||
+               MatchesSwitchName(name, "binaryLogger") ||
+               MatchesSwitchName(name, "flp", allowDigitSuffix: true) ||
+               MatchesSwitchName(name, "fileLoggerParameters", allowDigitSuffix: true) ||
+               MatchesSwitchName(name, "o") ||
+               MatchesSwitchName(name, "output") ||
+               MatchesSwitchName(name, "pp") ||
+               MatchesSwitchName(name, "preprocess") ||
+               MatchesSwitchName(name, "getResultOutputFile");
+    }
+
     private static bool IsDotnetSlashSwitch(string arg)
     {
         if (arg.Length < 2 || arg[0] != '/')
@@ -1047,21 +1392,76 @@ public sealed class SdlcGuardrailBridge(
             return false;
         }
 
-        return arg.StartsWith("/p:", StringComparison.OrdinalIgnoreCase) ||
-               arg.StartsWith("/property:", StringComparison.OrdinalIgnoreCase) ||
-               arg.StartsWith("/t:", StringComparison.OrdinalIgnoreCase) ||
-               arg.StartsWith("/target:", StringComparison.OrdinalIgnoreCase) ||
-               arg.StartsWith("/v:", StringComparison.OrdinalIgnoreCase) ||
-               arg.StartsWith("/verbosity:", StringComparison.OrdinalIgnoreCase) ||
-               arg.StartsWith("/m", StringComparison.OrdinalIgnoreCase) ||
-               arg.StartsWith("/fl", StringComparison.OrdinalIgnoreCase) ||
-               arg.StartsWith("/bl", StringComparison.OrdinalIgnoreCase) ||
-               arg.Equals("/p", StringComparison.OrdinalIgnoreCase) ||
-               arg.Equals("/property", StringComparison.OrdinalIgnoreCase) ||
-               arg.Equals("/t", StringComparison.OrdinalIgnoreCase) ||
-               arg.Equals("/target", StringComparison.OrdinalIgnoreCase) ||
-               arg.Equals("/nologo", StringComparison.OrdinalIgnoreCase) ||
-               arg.Equals("/restore", StringComparison.OrdinalIgnoreCase);
+        var body = arg.AsSpan(1);
+        var colonIdx = body.IndexOf(':');
+        var eqIdx = body.IndexOf('=');
+        var sepIdx = colonIdx >= 0 && eqIdx >= 0 ? Math.Min(colonIdx, eqIdx) : Math.Max(colonIdx, eqIdx);
+        var hasSep = sepIdx >= 0;
+        var name = hasSep ? body[..sepIdx] : body;
+
+        if (MatchesSwitchName(name, "p") ||
+            MatchesSwitchName(name, "property") ||
+            MatchesSwitchName(name, "t") ||
+            MatchesSwitchName(name, "target") ||
+            MatchesSwitchName(name, "m") ||
+            MatchesSwitchName(name, "maxcpucount") ||
+            MatchesSwitchName(name, "bl") ||
+            MatchesSwitchName(name, "binaryLogger") ||
+            MatchesSwitchName(name, "fl", allowDigitSuffix: true) ||
+            MatchesSwitchName(name, "fileLogger", allowDigitSuffix: true) ||
+            MatchesSwitchName(name, "flp", allowDigitSuffix: true) ||
+            MatchesSwitchName(name, "fileLoggerParameters", allowDigitSuffix: true) ||
+            MatchesSwitchName(name, "logger") ||
+            MatchesSwitchName(name, "dl") ||
+            MatchesSwitchName(name, "distributedLogger") ||
+            MatchesSwitchName(name, "dfl") ||
+            MatchesSwitchName(name, "distributedFileLogger") ||
+            MatchesSwitchName(name, "pp") ||
+            MatchesSwitchName(name, "preprocess") ||
+            MatchesSwitchName(name, "getResultOutputFile"))
+        {
+            return true;
+        }
+
+        if (hasSep &&
+            (MatchesSwitchName(name, "v") ||
+             MatchesSwitchName(name, "verbosity") ||
+             MatchesSwitchName(name, "l") ||
+             MatchesSwitchName(name, "o") ||
+             MatchesSwitchName(name, "output")))
+        {
+            return true;
+        }
+
+        return !hasSep &&
+               (MatchesSwitchName(name, "nologo") ||
+                MatchesSwitchName(name, "restore") ||
+                MatchesSwitchName(name, "noRestore"));
+    }
+
+    private static bool MatchesSwitchName(ReadOnlySpan<char> name, string expected, bool allowDigitSuffix = false)
+    {
+        if (name.Equals(expected, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!allowDigitSuffix ||
+            name.Length <= expected.Length ||
+            !name[..expected.Length].Equals(expected, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (var ch in name[expected.Length..])
+        {
+            if (!char.IsAsciiDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool IsUncOrDevicePrefix(string path) =>

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Haspra.Core.Common;
 
@@ -404,22 +405,75 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
             return path;
         }
 
+        return ExpandWindowsLongPathWithResolver(path, TryGetLongPathDirect);
+    }
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static string ExpandWindowsLongPathWithResolver(string path, Func<string, string?> directResolver)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return path;
+        }
+
+        var direct = directResolver(path);
+        if (!string.IsNullOrEmpty(direct))
+        {
+            return direct;
+        }
+
+        // Non-existent target (e.g. GIT~1\hooks\pre-commit on allowNonExistentTarget: true):
+        // walk up parent directories collecting tail segments until an existing ancestor expands cleanly.
+        var tailSegments = new Stack<string>();
+        var current = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        while (!string.IsNullOrEmpty(current))
+        {
+            var fileName = Path.GetFileName(current);
+            var parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || string.IsNullOrEmpty(fileName))
+            {
+                break;
+            }
+
+            tailSegments.Push(fileName);
+
+            var expandedParent = directResolver(parent);
+            if (!string.IsNullOrEmpty(expandedParent))
+            {
+                var rebuilt = expandedParent;
+                while (tailSegments.Count > 0)
+                {
+                    rebuilt = Path.Combine(rebuilt, tailSegments.Pop());
+                }
+
+                return rebuilt;
+            }
+
+            current = parent;
+        }
+
+        return path;
+    }
+
+    private static string? TryGetLongPathDirect(string path)
+    {
         try
         {
             var buffer = new char[1024];
             var len = GetLongPathNameW(path, buffer, (uint)buffer.Length);
             if (len == 0)
             {
-                return path;
+                return null;
             }
 
-            if (len > buffer.Length)
+            if (len >= buffer.Length)
             {
                 buffer = new char[len];
                 len = GetLongPathNameW(path, buffer, len);
                 if (len == 0 || len >= buffer.Length)
                 {
-                    return path;
+                    return null;
                 }
             }
 
@@ -427,7 +481,7 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         }
         catch
         {
-            return path;
+            return null;
         }
     }
 

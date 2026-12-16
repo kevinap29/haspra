@@ -197,28 +197,95 @@ public static class Gate3PolicyEvaluator
                 break;
             }
 
-            if (arg.Equals("-p", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("/p", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("-p:", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("/p:", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("--property", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("/property", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("--property:", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("/property:", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("-t", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("/t", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("-t:", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("/t:", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("--target", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("/target", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("--target:", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("/target:", StringComparison.OrdinalIgnoreCase))
+            if (MatchesMsBuildOverrideSwitch(arg))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    private static bool MatchesMsBuildOverrideSwitch(string arg)
+    {
+        if (string.IsNullOrEmpty(arg))
+        {
+            return false;
+        }
+
+        // MSBuild response files (@file.rsp) can smuggle arbitrary -p:/-bl:/-t: overrides
+        if (arg[0] == '@')
+        {
+            return true;
+        }
+
+        if (arg.Length < 2)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> body;
+        if (arg.StartsWith("--", StringComparison.Ordinal))
+        {
+            body = arg.AsSpan(2);
+        }
+        else if (arg[0] is '-' or '/')
+        {
+            body = arg.AsSpan(1);
+        }
+        else
+        {
+            return false;
+        }
+
+        var colonIdx = body.IndexOf(':');
+        var eqIdx = body.IndexOf('=');
+        var sepIdx = colonIdx >= 0 && eqIdx >= 0 ? Math.Min(colonIdx, eqIdx) : Math.Max(colonIdx, eqIdx);
+        var name = sepIdx >= 0 ? body[..sepIdx] : body;
+
+        return name.Equals("p", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("property", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("t", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("target", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("bl", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("binaryLogger", StringComparison.OrdinalIgnoreCase) ||
+               MatchesNumberedSwitchName(name, "fl") ||
+               MatchesNumberedSwitchName(name, "flp") ||
+               MatchesNumberedSwitchName(name, "fileLogger") ||
+               MatchesNumberedSwitchName(name, "fileLoggerParameters") ||
+               name.Equals("l", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("logger", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("dl", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("distributedLogger", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("dfl", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("distributedFileLogger", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("pp", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("preprocess", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("getResultOutputFile", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool MatchesNumberedSwitchName(ReadOnlySpan<char> name, string prefix)
+    {
+        if (name.Equals(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (name.Length <= prefix.Length ||
+            !name[..prefix.Length].Equals(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (var ch in name[prefix.Length..])
+        {
+            if (!char.IsAsciiDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool HasUnsafeNpmFlags(IReadOnlyList<string> args)
@@ -231,16 +298,33 @@ public static class Gate3PolicyEvaluator
                 break;
             }
 
-            if (arg.Equals("--prefix", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("--prefix=", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("-C", StringComparison.Ordinal) ||
-                (arg.StartsWith("-C", StringComparison.Ordinal) && arg.Length > 2 && !arg.StartsWith("--", StringComparison.Ordinal)) ||
-                arg.Equals("--workspace", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("--workspace=", StringComparison.OrdinalIgnoreCase) ||
-                arg.Equals("-w", StringComparison.Ordinal) ||
-                (arg.StartsWith("-w", StringComparison.Ordinal) && arg.Length > 2 && !arg.StartsWith("--", StringComparison.Ordinal)) ||
-                arg.Equals("--script-shell", StringComparison.OrdinalIgnoreCase) ||
-                arg.StartsWith("--script-shell=", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(arg) || !arg.StartsWith('-') || arg == "-")
+            {
+                continue;
+            }
+
+            var eqIdx = arg.IndexOf('=');
+            var flagPart = eqIdx >= 0 ? arg[..eqIdx] : arg;
+            var isDoubleDash = flagPart.StartsWith("--", StringComparison.Ordinal);
+            var name = isDoubleDash ? flagPart[2..] : flagPart[1..];
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            if (IsNoptLongOptionMatch(name, "node-options", minPrefixLen: 3) ||
+                IsNoptLongOptionMatch(name, "script-shell", minPrefixLen: 3) ||
+                IsNoptLongOptionMatch(name, "prefix", minPrefixLen: 5) ||
+                IsNoptLongOptionMatch(name, "userconfig", minPrefixLen: 5) ||
+                IsNoptLongOptionMatch(name, "globalconfig", minPrefixLen: 7) ||
+                IsNoptLongOptionMatch(name, "workspace", minPrefixLen: 4) ||
+                IsNoptLongOptionMatch(name, "workspaces", minPrefixLen: 4) ||
+                name.Equals("ws", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!isDoubleDash && (name.Contains('C', StringComparison.Ordinal) || name.Contains('w', StringComparison.Ordinal)))
             {
                 return true;
             }
@@ -248,6 +332,11 @@ public static class Gate3PolicyEvaluator
 
         return false;
     }
+
+    private static bool IsNoptLongOptionMatch(string name, string fullOption, int minPrefixLen) =>
+        name.Length >= minPrefixLen &&
+        name.Length <= fullOption.Length &&
+        fullOption.StartsWith(name, StringComparison.OrdinalIgnoreCase);
 
     private static string? FindCommonDirectoryPrefix(IReadOnlyList<string> relativePaths)
     {
