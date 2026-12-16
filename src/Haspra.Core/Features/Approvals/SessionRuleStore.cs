@@ -193,6 +193,30 @@ public sealed class SessionRuleStore(
         return true;
     }
 
+    public async Task<int> RemoveRulesForWorkspaceAsync(string workspace, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(workspace)) return 0;
+
+        var target = workspace.Trim();
+        int removed;
+        List<SessionRuleDto>? snapshot = null;
+        lock (_sync)
+        {
+            removed = _rules.RemoveAll(r => string.Equals(r.Workspace, target, StringComparison.OrdinalIgnoreCase));
+            if (removed > 0)
+            {
+                snapshot = _rules.Select(r => r.ToDto()).ToList();
+            }
+        }
+
+        if (snapshot is not null)
+        {
+            await SafeBroadcastAsync(snapshot, ct).ConfigureAwait(false);
+        }
+
+        return removed;
+    }
+
     public async Task ClearAllAsync(CancellationToken ct = default)
     {
         lock (_sync)
@@ -225,7 +249,15 @@ public sealed class SessionRuleStore(
         {
             if (!pattern.StartsWith("cmd:", StringComparison.Ordinal)) return false;
             var body = pattern["cmd:".Length..].Trim();
-            return !string.IsNullOrWhiteSpace(body);
+            if (string.IsNullOrWhiteSpace(body)) return false;
+
+            var tokens = body.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (tokens.Length == 1)
+            {
+                return string.Equals(tokens[0], "verify_gate", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return tokens.Length >= 2 && !tokens[1].StartsWith('-');
         }
 
         return false;

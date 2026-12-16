@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Haspra.Core.Common;
 using Haspra.Security;
 using Xunit;
@@ -172,6 +173,8 @@ public sealed class PathAndSecretGuardTests : IDisposable
             Access: haspra_at_99887766554433221100
             Refresh: haspra_rt_11223344556677889900
             Secret: haspra_secret_SuperSecretClientValue_42
+            Code: haspra_code_AuthCodeSecretValue_77
+            Poll: haspra_poll_PollCookieSecretValue_88
             Authorization: Bearer secret-jwt-token-here
             -----BEGIN RSA PRIVATE KEY-----
             MIIEowIBAAKCAQEA1234567890
@@ -183,6 +186,8 @@ public sealed class PathAndSecretGuardTests : IDisposable
         Assert.DoesNotContain("haspra_at_", redacted);
         Assert.DoesNotContain("haspra_rt_", redacted);
         Assert.DoesNotContain("haspra_secret_", redacted);
+        Assert.DoesNotContain("haspra_code_", redacted);
+        Assert.DoesNotContain("haspra_poll_", redacted);
         Assert.DoesNotContain("secret-jwt-token-here", redacted);
         Assert.DoesNotContain("MIIEowIBAAKCAQEA1234567890", redacted);
         Assert.Contains("[REDACTED]", redacted);
@@ -212,6 +217,40 @@ public sealed class PathAndSecretGuardTests : IDisposable
         var createRes = _guard.ResolveAndValidatePath(_fixture.WorkspaceDir, "dangling-link.txt", allowNonExistentTarget: true);
         Assert.True(createRes.IsAllowed);
     }
+
+    [Fact]
+    public void ResolveAndValidatePath_Windows83ShortNameForSecretFile_ReturnsSecretDenied()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var secretPath = Path.Combine(_fixture.WorkspaceDir, "appsettings.Secrets.json");
+        File.WriteAllText(secretPath, "{\"secret\":true}");
+
+        var buf = new char[1024];
+        var len = GetShortPathNameW(secretPath, buf, (uint)buf.Length);
+        if (len == 0 || len >= buf.Length)
+        {
+            return;
+        }
+
+        var shortFullPath = new string(buf, 0, (int)len);
+        var shortFileName = Path.GetFileName(shortFullPath);
+        if (string.Equals(shortFileName, "appsettings.Secrets.json", StringComparison.OrdinalIgnoreCase))
+        {
+            // Volume has 8.3 short name generation disabled; skip cleanly
+            return;
+        }
+
+        var res = _guard.ResolveAndValidatePath(_fixture.WorkspaceDir, shortFileName, allowNonExistentTarget: false);
+        Assert.False(res.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.SecretDenied, res.Error!.ErrorCode);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetShortPathNameW(string lpszLongPath, [Out] char[] lpszShortPath, uint cchBuffer);
 
     private static void CreateDirectoryLinkOrJunction(string linkPath, string targetDir)
     {

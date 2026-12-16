@@ -13,6 +13,11 @@ public sealed class HaspraOptions
     public List<string> AllowedHosts { get; set; } = ["127.0.0.1", "localhost"];
     public List<string> AllowedOrigins { get; set; } = [];
     public List<string> AllowedAdminHosts { get; set; } = ["127.0.0.1:5101", "localhost:5101", "[::1]:5101"];
+    /// <summary>
+    /// Trust CF-Connecting-IP header when the direct TCP peer is loopback (Cloudflare Tunnel).
+    /// Set to false when running behind Caddy/Nginx that does not strip client-supplied CF-Connecting-IP headers.
+    /// </summary>
+    public bool TrustCloudflareHeaders { get; set; } = true;
     public string? SdlcBundlePath { get; set; }
     public int ApprovalTimeoutSeconds { get; set; } = 75;
     public int MaxPendingApprovals { get; set; } = 20;

@@ -6,11 +6,14 @@ using System.Text.Json;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Host.Authentication;
+using Haspra.Host.Middleware;
 using Haspra.Host.Services;
 using Haspra.Security;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Haspra.Tests;
@@ -360,6 +363,60 @@ public sealed class DualPortAndAuthTests : IDisposable
         var json = await res.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(HaspraErrorCodes.PayloadTooLarge, doc.RootElement.GetProperty("errorCode").GetString());
+    }
+
+    [Fact]
+    public async Task McpPort_InvalidBearerToken_BroadcastsSseAuditEntryRealTime()
+    {
+        var client = _factory.CreateClient();
+        _factory.Services.GetRequiredService<AuthFailureRateLimiter>().Reset();
+
+        using var sseCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var sseReq = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:5101/admin/api/stream");
+        using var sseRes = await client.SendAsync(sseReq, HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
+        Assert.Equal(HttpStatusCode.OK, sseRes.StatusCode);
+        using var sseReader = new StreamReader(await sseRes.Content.ReadAsStreamAsync(sseCts.Token));
+
+        using var badReq = BuildMcpRequest("""{"jsonrpc":"2.0","id":1,"method":"ping"}""", bearerToken: "haspra_live_bad_sse_probe");
+        badReq.Headers.Add("CF-Connecting-IP", "198.51.100.77");
+        using var badRes = await client.SendAsync(badReq);
+        Assert.Equal(HttpStatusCode.Unauthorized, badRes.StatusCode);
+
+        var sawEvent = false;
+        while (!sseCts.IsCancellationRequested)
+        {
+            var line = await sseReader.ReadLineAsync(sseCts.Token);
+            if (line is null) break;
+            if (line.Contains("AUTH_INVALID", StringComparison.Ordinal) && line.Contains("http_auth", StringComparison.Ordinal))
+            {
+                sawEvent = true;
+                break;
+            }
+        }
+
+        Assert.True(sawEvent, "Expected real-time SSE audit_entry broadcast on /mcp AUTH_INVALID.");
+    }
+
+    [Fact]
+    public async Task McpPort_EmptyHostHeader_RejectedWith400WhenAllowedHostsConfigured()
+    {
+        var nextCalled = false;
+        var middleware = new DualPortSecurityMiddleware(
+            _ => { nextCalled = true; return Task.CompletedTask; },
+            Options.Create(new HaspraOptions { McpPort = 5100, AdminPort = 5101, AllowedHosts = ["127.0.0.1", "localhost"] }),
+            new AdminNonceProvider());
+
+        var ctx = new DefaultHttpContext();
+        ctx.Connection.LocalPort = 5100;
+        ctx.Request.Method = HttpMethods.Get;
+        ctx.Request.Path = "/healthz";
+        ctx.Request.Host = new HostString(); // HTTP/1.0 missing Host header
+        ctx.Response.Body = new MemoryStream();
+
+        await middleware.InvokeAsync(ctx);
+
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status400BadRequest, ctx.Response.StatusCode);
     }
 
     private static HttpRequestMessage BuildMcpRequest(string jsonBody, string? bearerToken = null, string? origin = null)

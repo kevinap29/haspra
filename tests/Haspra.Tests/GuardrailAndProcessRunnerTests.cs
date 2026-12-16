@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using Haspra.Core;
 using Haspra.Core.Common;
+using Haspra.Core.Features.Approvals;
 using Haspra.Execution;
 using Haspra.Security;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +17,12 @@ namespace Haspra.Tests;
 public sealed class GuardrailAndProcessRunnerTests : IDisposable
 {
     private readonly TestWorkspaceFixture _fixture = new();
+
+    private SdlcGuardrailBridge CreateBridge(string? sdlcBundlePath) =>
+        new(
+            Options.Create(new HaspraOptions { SdlcBundlePath = sdlcBundlePath }),
+            new WorkspacePathGuard(new HaspraPathProvider(_fixture.DataDir)),
+            NullLogger<SdlcGuardrailBridge>.Instance);
 
     [Fact]
     public async Task SdlcGuardrailBridge_AllowAndDenyJsonExit0_AndFailClosedEnvPropagated()
@@ -40,8 +48,7 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
             }
             """, new UTF8Encoding(false));
 
-        var opts = Options.Create(new HaspraOptions { SdlcBundlePath = _fixture.SdlcDir });
-        var bridge = new SdlcGuardrailBridge(opts, NullLogger<SdlcGuardrailBridge>.Instance);
+        var bridge = CreateBridge(_fixture.SdlcDir);
         Assert.Equal("Linked", bridge.GuardrailStatus);
 
         var allowRes = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
@@ -70,11 +77,8 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
         Directory.CreateDirectory(hooksDir);
         var scriptPath = Path.Combine(hooksDir, "sdlc-guardrails.mjs");
 
-        var opts = Options.Create(new HaspraOptions { SdlcBundlePath = _fixture.SdlcDir });
-        var bridge = new SdlcGuardrailBridge(opts, NullLogger<SdlcGuardrailBridge>.Instance)
-        {
-            TimeoutMilliseconds = 600
-        };
+        var bridge = CreateBridge(_fixture.SdlcDir);
+        bridge.TimeoutMilliseconds = 600;
 
         var spec = new GuardrailCommandSpec(_fixture.WorkspaceDir, _fixture.WorkspaceDir, Executable: "dotnet", Arguments: ["build"]);
 
@@ -118,8 +122,7 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
         var verifyScript = Path.Combine(monoScripts, "verify-gate.mjs");
         await File.WriteAllTextAsync(verifyScript, "console.log('PASS');", new UTF8Encoding(false));
 
-        var opts = Options.Create(new HaspraOptions { SdlcBundlePath = _fixture.SdlcDir });
-        var bridge = new SdlcGuardrailBridge(opts, NullLogger<SdlcGuardrailBridge>.Instance);
+        var bridge = CreateBridge(_fixture.SdlcDir);
 
         var res = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
             WorkspaceRootPath: _fixture.WorkspaceDir,
@@ -171,14 +174,33 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
     [InlineData("npm", new[] { "npx", "evil-pkg" })]
     [InlineData("dotnet", new[] { "fsi", "script.fsx" })]
     [InlineData("dotnet", new[] { "tool", "install", "evil" })]
+    [InlineData("python", new[] { "-W", "ignore", "-c", "print(1)" })]
+    [InlineData("python", new[] { "-X", "utf8", "-m", "http.server" })]
+    [InlineData("npm", new[] { "--prefix", ".", "exec", "evil" })]
+    [InlineData("npm", new[] { "-C", ".", "x", "evil" })]
+    [InlineData("npm", new[] { "create", "evil" })]
+    [InlineData("npm", new[] { "init", "evil" })]
+    [InlineData("npm", new[] { "--userconfig=.npmrc", "test" })]
+    [InlineData("dotnet", new[] { "--fx-version", "10.0.0", "tool", "list" })]
+    [InlineData("dotnet", new[] { "--roll-forward", "LatestMinor", "fsi" })]
+    [InlineData("dotnet", new[] { "exec", "evil.dll" })]
+    [InlineData("dotnet", new[] { "build", "/p:CustomBeforeMicrosoftCommonTargets=evil.targets" })]
+    [InlineData("git", new[] { "-C../other", "status" })]
+    [InlineData("git", new[] { "-C/tmp", "show", "HEAD:x" })]
+    [InlineData("git", new[] { "diff", "--output=pwned.txt" })]
+    [InlineData("git", new[] { "log", "-p", "--output=pwned.txt" })]
+    [InlineData("git", new[] { "show", "HEAD:.env" })]
+    [InlineData("node", new[] { "--env-file=.env", "app.js" })]
+    [InlineData("node", new[] { "--run", "build" })]
+    [InlineData("node", new[] { "--test-reporter=evil.js" })]
+    [InlineData("node", new[] { "--inspect-brk", "app.js" })]
     [InlineData("powershell", new[] { "-Command", "dir" })]
     [InlineData("cmd", new[] { "/c", "dir" })]
     public async Task SdlcGuardrailBridge_StaticAntiBypass_BlocksDangerousInvocationsEvenInSilentSkip(
         string executable,
         string[] arguments)
     {
-        var opts = Options.Create(new HaspraOptions { SdlcBundlePath = null });
-        var bridge = new SdlcGuardrailBridge(opts, NullLogger<SdlcGuardrailBridge>.Instance);
+        var bridge = CreateBridge(null);
         Assert.Equal("SilentSkip", bridge.GuardrailStatus);
 
         var res = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
@@ -189,6 +211,129 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
 
         Assert.True(res.IsFailure);
         Assert.Equal(HaspraErrorCodes.GuardrailBlocked, res.Error!.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("node", new[] { "../outside.js" })]
+    [InlineData("dotnet", new[] { "build", @"C:\Windows\evil.csproj" })]
+    [InlineData("node", new[] { ".env" })]
+    [InlineData("python", new[] { "appsettings.Secrets.json" })]
+    public async Task SdlcGuardrailBridge_RunChecksPathArguments_BlocksEscapeAndSecrets(
+        string executable,
+        string[] arguments)
+    {
+        var bridge = CreateBridge(null);
+
+        var res = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: executable,
+            Arguments: arguments));
+
+        Assert.True(res.IsFailure);
+        Assert.Equal(HaspraErrorCodes.GuardrailBlocked, res.Error!.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("dotnet", new[] { "test", "Haspra.slnx", "--filter", "FullyQualifiedName~Foo", "-v", "minimal" })]
+    [InlineData("dotnet", new[] { "build", "--configuration", "Release" })]
+    [InlineData("git", new[] { "log", "HEAD~1..HEAD", "--oneline" })]
+    [InlineData("npm", new[] { "run", "build" })]
+    public async Task SdlcGuardrailBridge_RunChecksPathArguments_AllowsNormalNonEscapingArgs(
+        string executable,
+        string[] arguments)
+    {
+        var bridge = CreateBridge(null);
+
+        var res = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: executable,
+            Arguments: arguments));
+
+        Assert.True(res.IsSuccess, res.Error?.Message);
+    }
+
+    [Theory]
+    [InlineData("npm", new[] { "run", "build", "--prefix", "../x" }, false)]
+    [InlineData("npm", new[] { "test", "-C", "../x" }, false)]
+    [InlineData("npm", new[] { "run", "build", "--workspace", "app" }, false)]
+    [InlineData("dotnet", new[] { "build", "/p:Foo=Bar" }, false)]
+    [InlineData("dotnet", new[] { "test", "-p:Foo=Bar" }, false)]
+    [InlineData("dotnet", new[] { "build", "-t:CustomTarget" }, false)]
+    [InlineData("dotnet", new[] { "format", "--", "--verify-no-changes" }, false)]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes" }, true)]
+    [InlineData("dotnet", new[] { "build", "--configuration", "Release" }, true)]
+    [InlineData("npm", new[] { "run", "build" }, true)]
+    public void Gate3PolicyEvaluator_IsSafeRunChecksCommand_EnforcesTightenedAllowlist(
+        string executable,
+        string[] arguments,
+        bool expectedSafe)
+    {
+        var actual = Gate3PolicyEvaluator.IsSafeRunChecksCommand(null, executable, arguments);
+        Assert.Equal(expectedSafe, actual);
+    }
+
+    [Fact]
+    public async Task SdlcGuardrailBridge_ExternalCancellation_KillsGuardrailNodeProcessTree()
+    {
+        var hooksDir = Path.Combine(_fixture.SdlcDir, "hooks");
+        Directory.CreateDirectory(hooksDir);
+        var scriptPath = Path.Combine(hooksDir, "sdlc-guardrails.mjs");
+        var pidFile = Path.Combine(_fixture.TempRoot, "guardrail-pid.txt");
+
+        await File.WriteAllTextAsync(scriptPath, $$"""
+            import fs from 'node:fs';
+            fs.writeFileSync({{System.Text.Json.JsonSerializer.Serialize(pidFile)}}, String(process.pid), 'utf8');
+            setTimeout(() => console.log(JSON.stringify({ decision: 'allow' })), 30000);
+            """, new UTF8Encoding(false));
+
+        var bridge = CreateBridge(_fixture.SdlcDir);
+        bridge.TimeoutMilliseconds = 15000;
+
+        using var cts = new CancellationTokenSource();
+        var evalTask = bridge.EvaluateAndResolveAsync(
+            new GuardrailCommandSpec(_fixture.WorkspaceDir, _fixture.WorkspaceDir, Executable: "dotnet", Arguments: ["build"]),
+            cts.Token);
+
+        // Wait until the child node process has written its PID
+        var waitDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (!File.Exists(pidFile) && DateTime.UtcNow < waitDeadline)
+        {
+            await Task.Delay(25);
+        }
+
+        Assert.True(File.Exists(pidFile), "Guardrail script did not start in time.");
+        var childPid = int.Parse((await File.ReadAllTextAsync(pidFile)).Trim());
+
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => evalTask);
+
+        // Verify the child node process was terminated promptly (no leak)
+        var exited = false;
+        var exitDeadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < exitDeadline)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(childPid);
+                if (p.HasExited)
+                {
+                    exited = true;
+                    break;
+                }
+            }
+            catch (ArgumentException)
+            {
+                exited = true;
+                break;
+            }
+
+            await Task.Delay(50);
+        }
+
+        Assert.True(exited, $"Guardrail child process (PID {childPid}) was not killed on external cancellation.");
     }
 
     [Fact]
@@ -396,6 +541,41 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
         var emitted = sseEvents.ToArray();
         Assert.Contains(emitted, e => e.RequestId == "req-long" && e.Status == "killed");
         Assert.Contains(emitted, e => e.RequestId == "req-short" && e.Status == "exited" && e.ExitCode == 0);
+    }
+
+    [Fact]
+    public async Task ControlledProcessRunner_GiantSingleLineStdoutWithoutNewline_CapsAt2MiBWithoutOom()
+    {
+        var blobScript = Path.Combine(_fixture.WorkspaceDir, "giant-line.mjs");
+        await File.WriteAllTextAsync(blobScript, """
+            const chunk = 'A'.repeat(65536);
+            for (let i = 0; i < 52; i++) {
+              process.stdout.write(chunk);
+            }
+            """, new UTF8Encoding(false));
+
+        using var sp = _fixture.BuildServices();
+        var runner = sp.GetRequiredService<IControlledProcessRunner>();
+        var paths = sp.GetRequiredService<IHaspraPathProvider>();
+
+        var res = await runner.ExecuteAsync(new ControlledProcessRequest(
+            RequestId: "req-oom-1",
+            WorkspaceAlias: "demo",
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "node",
+            Arguments: [blobScript],
+            CommandSummary: "node giant-line.mjs",
+            TimeoutSeconds: 20));
+
+        Assert.True(res.IsSuccess, res.Error?.Message);
+        Assert.Equal(0, res.Value!.ExitCode);
+        Assert.True(res.Value.Truncated);
+        Assert.False(string.IsNullOrWhiteSpace(res.Value.SpillId));
+        Assert.True(Encoding.UTF8.GetByteCount(res.Value.Stdout) <= 8800);
+
+        var spillFile = Path.Combine(paths.SpillsDirectory, $"{res.Value.SpillId}.txt");
+        Assert.True(File.Exists(spillFile));
+        Assert.True(new FileInfo(spillFile).Length <= 2L * 1024 * 1024, "Captured output must remain capped at MaxCapturedOutputBytes (2 MiB).");
     }
 
     public void Dispose() => _fixture.Dispose();

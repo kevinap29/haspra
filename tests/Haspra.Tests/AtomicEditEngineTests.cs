@@ -18,6 +18,7 @@ public sealed class AtomicEditEngineTests : IDisposable
         var engine = new AtomicEditEngine(
             sp.GetRequiredService<IWorkspacePathGuard>(),
             sp.GetRequiredService<ISpillCacheStore>(),
+            sp.GetRequiredService<IOutputRedactor>(),
             NullLogger<AtomicEditEngine>.Instance);
         return (sp, engine);
     }
@@ -318,6 +319,89 @@ public sealed class AtomicEditEngineTests : IDisposable
 
         // PrepareAsync never modifies disk
         Assert.Equal("public class A { int x = 1; }\n", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task PrepareAsync_RedactsSecretsInDiffLinesAndDeletePreview_WhileWritingIntactContentToDisk()
+    {
+        var editPath = Path.Combine(_fixture.WorkspaceDir, "notes.txt");
+        var delPath = Path.Combine(_fixture.WorkspaceDir, "old-notes.txt");
+        await File.WriteAllTextAsync(editPath, "header=none\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(delPath, "token=haspra_code_DeleteSecret987654\nAuthorization: Bearer top-secret-jwt\n", new UTF8Encoding(false));
+
+        var (sp, engine) = CreateEngine();
+        using var _ = sp;
+
+        var secretLine = "pat=haspra_live_Secret1234567890 auth=Authorization: Bearer abc_secret_val poll=haspra_poll_PollToken999";
+        var prep = await engine.PrepareAsync(_fixture.WorkspaceDir,
+        [
+            new("notes.txt", "edit", Hunks: [new EditHunkSpec("header=none", secretLine)]),
+            new("old-notes.txt", "delete")
+        ]);
+
+        Assert.True(prep.IsSuccess, prep.Error?.Message);
+
+        // ApprovalPayload DiffLines & DeletePreviewLines & DiffPreview MUST be redacted
+        var editDto = prep.Value!.ApprovalPayload.Files[0];
+        var allDiffText = string.Join("\n", editDto.DiffLines!.Select(l => l.Text));
+        Assert.DoesNotContain("haspra_live_Secret1234567890", allDiffText);
+        Assert.DoesNotContain("abc_secret_val", allDiffText);
+        Assert.DoesNotContain("haspra_poll_PollToken999", allDiffText);
+        Assert.Contains("[REDACTED]", allDiffText);
+
+        var delDto = prep.Value.ApprovalPayload.Files[1];
+        var allDelPreview = string.Join("\n", delDto.DeletePreviewLines!);
+        Assert.DoesNotContain("haspra_code_DeleteSecret987654", allDelPreview);
+        Assert.DoesNotContain("top-secret-jwt", allDelPreview);
+        Assert.Contains("[REDACTED]", allDelPreview);
+
+        Assert.DoesNotContain("haspra_live_Secret1234567890", prep.Value.DiffPreview);
+        Assert.DoesNotContain("haspra_code_DeleteSecret987654", prep.Value.DiffPreview);
+
+        // Disk write MUST remain intact (unredacted)
+        var commit = await engine.CommitAsync("demo", _fixture.WorkspaceDir, prep.Value);
+        Assert.True(commit.IsSuccess, commit.Error?.Message);
+        var diskText = await File.ReadAllTextAsync(editPath);
+        Assert.Equal(secretLine + "\n", diskText);
+    }
+
+    [Fact]
+    public async Task CommitAsync_CancellationMidBatch_RollsBackPriorCommittedFiles()
+    {
+        var file1 = Path.Combine(_fixture.WorkspaceDir, "cancel-1.txt");
+        var file2 = Path.Combine(_fixture.WorkspaceDir, "cancel-2.txt");
+        await File.WriteAllTextAsync(file1, "original-1\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(file2, "original-2\n", new UTF8Encoding(false));
+
+        var (sp, engine) = CreateEngine();
+        using var _ = sp;
+
+        var prep = await engine.PrepareAsync(_fixture.WorkspaceDir,
+        [
+            new("cancel-1.txt", "edit", Hunks: [new EditHunkSpec("original-1", "changed-1")]),
+            new("cancel-2.txt", "edit", Hunks: [new EditHunkSpec("original-2", "changed-2")])
+        ]);
+        Assert.True(prep.IsSuccess, prep.Error?.Message);
+
+        using var cts = new CancellationTokenSource();
+        engine.BeforeCommitFileHook = (_, index) =>
+        {
+            if (index == 1)
+            {
+                cts.Cancel();
+                cts.Token.ThrowIfCancellationRequested();
+            }
+
+            return Task.CompletedTask;
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            engine.CommitAsync("demo", _fixture.WorkspaceDir, prep.Value!, cts.Token));
+
+        // File 1 MUST be rolled back to original-1; File 2 untouched; zero temp/bak leftovers
+        Assert.Equal("original-1\n", await File.ReadAllTextAsync(file1));
+        Assert.Equal("original-2\n", await File.ReadAllTextAsync(file2));
+        Assert.Empty(Directory.GetFiles(_fixture.WorkspaceDir, "*.haspra.*"));
     }
 
     public void Dispose() => _fixture.Dispose();

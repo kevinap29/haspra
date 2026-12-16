@@ -3,6 +3,7 @@ using System.Text;
 using Haspra.Core.Common;
 using Haspra.Host.Authentication;
 using Haspra.Security;
+using Microsoft.Extensions.Options;
 
 namespace Haspra.Host.Endpoints;
 
@@ -13,10 +14,11 @@ public static class OAuthEndpoints
         app.MapGet("/oauth/authorize", async (
             HttpContext context,
             IOAuth21Service oauthService,
+            IOptions<HaspraOptions> options,
             CancellationToken ct) =>
         {
             var q = context.Request.Query;
-            var sourceIp = HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(context);
+            var sourceIp = HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(context, options.Value.TrustCloudflareHeaders);
             var isSecure = context.Request.IsHttps ||
                            string.Equals(context.Request.Headers["X-Forwarded-Proto"].ToString(), "https", StringComparison.OrdinalIgnoreCase);
             var cspNonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
@@ -76,12 +78,29 @@ public static class OAuthEndpoints
             string reqId,
             HttpContext context,
             IOAuth21Service oauthService,
+            IOptions<HaspraOptions> options,
+            AuthAuditAndRateLimitService authAuditRateLimiter,
             CancellationToken ct) =>
         {
             ApplyNoStoreHeaders(context.Response);
+            var clientIp = HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(context, options.Value.TrustCloudflareHeaders);
+            if (authAuditRateLimiter.IsRateLimited(clientIp))
+            {
+                return BuildRateLimitedResult(context.Response);
+            }
+
             context.Request.Cookies.TryGetValue(OAuth21Service.PollCookieName, out var cookieToken);
 
             var status = await oauthService.GetAuthorizeStatusAsync(reqId, cookieToken, ct).ConfigureAwait(false);
+            if (status.HttpStatusCode == StatusCodes.Status403Forbidden)
+            {
+                await authAuditRateLimiter.RecordAuthFailureAsync(
+                    clientIp,
+                    "oauth_authorize_status",
+                    "oauth",
+                    status.Message ?? "Missing or invalid authorization session cookie.").ConfigureAwait(false);
+            }
+
             return Results.Json(
                 new
                 {
@@ -96,9 +115,16 @@ public static class OAuthEndpoints
         app.MapPost("/oauth/token", async (
             HttpContext context,
             IOAuth21Service oauthService,
+            IOptions<HaspraOptions> options,
+            AuthAuditAndRateLimitService authAuditRateLimiter,
             CancellationToken ct) =>
         {
             ApplyNoStoreHeaders(context.Response);
+            var clientIp = HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(context, options.Value.TrustCloudflareHeaders);
+            if (authAuditRateLimiter.IsRateLimited(clientIp))
+            {
+                return BuildRateLimitedResult(context.Response);
+            }
 
             if (!context.Request.HasFormContentType)
             {
@@ -130,6 +156,11 @@ public static class OAuthEndpoints
                 if (result.HttpStatusCode == StatusCodes.Status401Unauthorized)
                 {
                     context.Response.Headers["WWW-Authenticate"] = "Basic realm=\"haspra\"";
+                    await authAuditRateLimiter.RecordAuthFailureAsync(
+                        clientIp,
+                        "oauth_token",
+                        "oauth",
+                        result.ErrorDescription ?? "Client authentication failed.").ConfigureAwait(false);
                 }
 
                 return Results.Json(
@@ -156,9 +187,16 @@ public static class OAuthEndpoints
         app.MapPost("/oauth/revoke", async (
             HttpContext context,
             IOAuth21Service oauthService,
+            IOptions<HaspraOptions> options,
+            AuthAuditAndRateLimitService authAuditRateLimiter,
             CancellationToken ct) =>
         {
             ApplyNoStoreHeaders(context.Response);
+            var clientIp = HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(context, options.Value.TrustCloudflareHeaders);
+            if (authAuditRateLimiter.IsRateLimited(clientIp))
+            {
+                return BuildRateLimitedResult(context.Response);
+            }
 
             if (!context.Request.HasFormContentType)
             {
@@ -187,6 +225,11 @@ public static class OAuthEndpoints
                 if (result.HttpStatusCode == StatusCodes.Status401Unauthorized)
                 {
                     context.Response.Headers["WWW-Authenticate"] = "Basic realm=\"haspra\"";
+                    await authAuditRateLimiter.RecordAuthFailureAsync(
+                        clientIp,
+                        "oauth_revoke",
+                        "oauth",
+                        result.ErrorDescription ?? "Client authentication failed.").ConfigureAwait(false);
                 }
 
                 return Results.Json(
@@ -234,6 +277,18 @@ public static class OAuthEndpoints
         }
 
         return (form["client_id"].FirstOrDefault(), form["client_secret"].FirstOrDefault());
+    }
+
+    private static IResult BuildRateLimitedResult(HttpResponse response)
+    {
+        response.Headers["Retry-After"] = "60";
+        return Results.Json(
+            new
+            {
+                error = "temporarily_unavailable",
+                error_description = "Too many failed authentication attempts. Retry after 60 seconds."
+            },
+            statusCode: StatusCodes.Status429TooManyRequests);
     }
 
     private static void ApplyNoStoreHeaders(HttpResponse response)

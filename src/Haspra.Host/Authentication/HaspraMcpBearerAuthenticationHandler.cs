@@ -3,10 +3,7 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Haspra.Core.Common;
-using Haspra.Core.Data;
-using Haspra.Core.Data.Entities;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -22,9 +19,8 @@ public sealed class HaspraMcpBearerAuthenticationHandler(
     ILoggerFactory loggerFactory,
     UrlEncoder encoder,
     IBearerTokenAuthService tokenAuthService,
-    AuthFailureRateLimiter rateLimiter,
-    IOptions<HaspraOptions> haspraOptions,
-    IDbContextFactory<HaspraDbContext> dbContextFactory)
+    AuthAuditAndRateLimitService authAuditRateLimiter,
+    IOptions<HaspraOptions> haspraOptions)
     : AuthenticationHandler<HaspraMcpBearerAuthenticationOptions>(schemeOptions, loggerFactory, encoder)
 {
     public const string DirectPeerIsLoopbackItemKey = "Haspra.DirectPeerIsLoopback";
@@ -38,8 +34,8 @@ public sealed class HaspraMcpBearerAuthenticationHandler(
             return AuthenticateResult.NoResult();
         }
 
-        var clientIp = ResolveRealClientIp(Context);
-        if (rateLimiter.IsRateLimited(clientIp))
+        var clientIp = ResolveRealClientIp(Context, haspraOptions.Value.TrustCloudflareHeaders);
+        if (authAuditRateLimiter.IsRateLimited(clientIp))
         {
             Context.Items[RateLimitedItemKey] = true;
             return AuthenticateResult.Fail("Rate limit exceeded.");
@@ -108,42 +104,26 @@ public sealed class HaspraMcpBearerAuthenticationHandler(
 
     private async Task RecordAuthFailureAsync(string clientIp, string reason)
     {
-        if (rateLimiter.RecordFailureAndCheckLimited(clientIp))
+        if (await authAuditRateLimiter.RecordAuthFailureAsync(clientIp, "http_auth", "global", reason).ConfigureAwait(false))
             Context.Items[RateLimitedItemKey] = true;
-
-        try
-        {
-            await using var db = await dbContextFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
-            db.AuditEntries.Add(new AuditEntryEntity
-            {
-                Id = Guid.NewGuid().ToString("N"),
-                TimestampUtc = DateTime.UtcNow.ToString("O"),
-                RequestId = Guid.NewGuid().ToString("N")[..12],
-                Tool = "http_auth",
-                Workspace = "global",
-                Decision = "BLOCKED",
-                Gate = 1,
-                ErrorCode = HaspraErrorCodes.AuthInvalid,
-                DurationMs = 0,
-                Summary = $"Authentication failed from {clientIp}: {reason}",
-                DetailsJson = JsonSerializer.Serialize(new { decisionReason = reason, clientIp }, JsonOptions)
-            });
-            await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-        catch { }
     }
 
-    public static string ResolveRealClientIp(HttpContext context)
+    public static string ResolveRealClientIp(HttpContext context, bool trustCloudflareHeaders = true)
     {
         var remoteIp = context.Connection.RemoteIpAddress;
         var isDirectPeerLoopback = context.Items.TryGetValue(DirectPeerIsLoopbackItemKey, out var flag) && flag is bool b
             ? b
             : (remoteIp is null || IPAddress.IsLoopback(remoteIp));
 
-        if (isDirectPeerLoopback && context.Request.Headers.TryGetValue("CF-Connecting-IP", out var cfIp))
+        if (trustCloudflareHeaders &&
+            isDirectPeerLoopback &&
+            context.Request.Headers.TryGetValue("CF-Connecting-IP", out var cfIp))
         {
             var val = cfIp.ToString().Trim();
-            if (!string.IsNullOrWhiteSpace(val)) return val;
+            if (val.Length > 0 && val.Length <= 64 && IPAddress.TryParse(val, out var parsedCfIp))
+            {
+                return parsedCfIp.ToString();
+            }
         }
 
         return remoteIp?.ToString() ?? "127.0.0.1";

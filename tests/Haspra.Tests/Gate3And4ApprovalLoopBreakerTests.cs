@@ -10,6 +10,7 @@ using Haspra.Core.Data;
 using Haspra.Core.Features.Approvals;
 using Haspra.Core.Features.McpTools;
 using Haspra.Core.Features.Security;
+using Haspra.Core.Features.Workspaces;
 using Haspra.Core.Mediator;
 using Haspra.Execution;
 using Haspra.Security;
@@ -592,7 +593,7 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
 
             var checkCard = await WaitForSinglePendingAsync(gate);
             Assert.Equal("run_checks", checkCard.Tool);
-            await gate.ResolveAsync(checkCard.Id, "session", "cmd:node");
+            await gate.ResolveAsync(checkCard.Id, "session", "cmd:node ok.mjs");
 
             var (c1Err, c1Text) = await checkCall1Task;
             Assert.False(c1Err, c1Text);
@@ -613,6 +614,242 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
             Environment.SetEnvironmentVariable("HASPRA_DATA_DIR", null);
             try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public async Task LoopBreaker_TripsAndBlocksSessionRuleStore_EvenWhenAutoApproveIsOff()
+    {
+        var (sp, _) = BuildServicesWithEvents(opts =>
+        {
+            opts.LoopBreaker.MaxMutationsPerMinute = 10;
+        });
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+        var loopBreaker = sp.GetRequiredService<ILoopBreaker>();
+
+        // AutoApproveMode stays OFF, but a SessionRule is active
+        controlState.SetAutoApproveMode("off");
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "workspace:*", "Allow all edits");
+
+        // Mutations 1..10 pass via SESSION fast-path
+        for (var i = 1; i <= 10; i++)
+        {
+            using var scope = sp.CreateScope();
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("demo", false,
+                [new($"sr_file_{i:00}.txt", "create", Content: $"v={i}\n")]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("SESSION", res.Value!.Decision);
+        }
+
+        Assert.False(loopBreaker.GetStatus().Triggered);
+
+        // Mutation 11 trips LoopBreaker and MUST bypass SessionRule -> routes to Gate 4 manual!
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var task11 = med.SendAsync(new ApplyEditsCommand("demo", false,
+                [new("sr_file_11.txt", "create", Content: "v=11\n")]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.True(loopBreaker.GetStatus().Triggered);
+            await approvalGate.ResolveAsync(card.Id, "once");
+            var res11 = await task11;
+            Assert.True(res11.IsSuccess, res11.Error?.Message);
+            Assert.Equal("APPROVED", res11.Value!.Decision);
+        }
+
+        // After Dismiss, SessionRule fast-path works again
+        await loopBreaker.DismissAsync();
+        Assert.False(loopBreaker.GetStatus().Triggered);
+    }
+
+    [Fact]
+    public async Task ToctouGate4ToGate5_ReVerifiesReadOnly_Disabled_ProtectedBranch_AndPause()
+    {
+        RunGit(_fixture.WorkspaceDir, "init", "-b", "feature/toctou");
+        RunGit(_fixture.WorkspaceDir, "config", "user.email", "t@haspra.local");
+        RunGit(_fixture.WorkspaceDir, "config", "user.name", "Test");
+        var f = Path.Combine(_fixture.WorkspaceDir, "target.txt");
+        await File.WriteAllTextAsync(f, "v1\n", new UTF8Encoding(false));
+        RunGit(_fixture.WorkspaceDir, "add", "target.txt");
+        RunGit(_fixture.WorkspaceDir, "commit", "-m", "init");
+
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var gate = sp.GetRequiredService<IApprovalGateService>();
+        var dbFactory = sp.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+
+        // 1. Workspace switched to ReadOnly while waiting in Gate 4 -> WORKSPACE_READONLY on approve
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var t = med.SendAsync(new ApplyEditsCommand("demo", false, [new("target.txt", "overwrite", Content: "v2\n")]));
+            var card = await WaitForSinglePendingAsync(gate);
+
+            await using (var db = await dbFactory.CreateDbContextAsync())
+            {
+                var ws = await db.Workspaces.FirstAsync(w => w.Alias == "demo");
+                ws.Policy = "ReadOnly";
+                await db.SaveChangesAsync();
+            }
+
+            await gate.ResolveAsync(card.Id, "once");
+            var res = await t;
+            Assert.True(res.IsFailure);
+            Assert.Equal(HaspraErrorCodes.WorkspaceReadOnly, res.Error!.ErrorCode);
+        }
+
+        // Restore AskApprove
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var ws = await db.Workspaces.FirstAsync(w => w.Alias == "demo");
+            ws.Policy = "AskApprove";
+            await db.SaveChangesAsync();
+        }
+
+        // 2. Workspace disabled while waiting in Gate 4 -> WORKSPACE_DISABLED on approve
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var t = med.SendAsync(new ApplyEditsCommand("demo", false, [new("target.txt", "overwrite", Content: "v2\n")]));
+            var card = await WaitForSinglePendingAsync(gate);
+
+            await using (var db = await dbFactory.CreateDbContextAsync())
+            {
+                var ws = await db.Workspaces.FirstAsync(w => w.Alias == "demo");
+                ws.Enabled = false;
+                await db.SaveChangesAsync();
+            }
+
+            await gate.ResolveAsync(card.Id, "once");
+            var res = await t;
+            Assert.True(res.IsFailure);
+            Assert.Equal(HaspraErrorCodes.WorkspaceDisabled, res.Error!.ErrorCode);
+        }
+
+        // Restore Enabled
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var ws = await db.Workspaces.FirstAsync(w => w.Alias == "demo");
+            ws.Enabled = true;
+            await db.SaveChangesAsync();
+        }
+
+        // 3. Checkout to protected branch 'main' while waiting in Gate 4 -> PROTECTED_BRANCH on approve
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var t = med.SendAsync(new ApplyEditsCommand("demo", false, [new("target.txt", "overwrite", Content: "v2\n")]));
+            var card = await WaitForSinglePendingAsync(gate);
+
+            RunGit(_fixture.WorkspaceDir, "checkout", "-b", "main");
+
+            await gate.ResolveAsync(card.Id, "once");
+            var res = await t;
+            Assert.True(res.IsFailure);
+            Assert.Equal(HaspraErrorCodes.ProtectedBranch, res.Error!.ErrorCode);
+        }
+
+        Assert.Equal("v1\n", await File.ReadAllTextAsync(f));
+    }
+
+    [Fact]
+    public async Task SetPausedTrue_RejectsAllPendingApprovalsImmediately()
+    {
+        var f = Path.Combine(_fixture.WorkspaceDir, "pause-test.txt");
+        await File.WriteAllTextAsync(f, "v1\n", new UTF8Encoding(false));
+
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var gate = sp.GetRequiredService<IApprovalGateService>();
+
+        using var scope = sp.CreateScope();
+        var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+        var pendingTask = med.SendAsync(new ApplyEditsCommand("demo", false, [new("pause-test.txt", "overwrite", Content: "v2\n")]));
+        await WaitForSinglePendingAsync(gate);
+        Assert.Single(gate.GetPendingApprovals());
+
+        var pauseRes = await med.SendAsync(new SetPausedCommand(true));
+        Assert.True(pauseRes.IsSuccess);
+        Assert.True(pauseRes.Value!.IsPaused);
+        Assert.Empty(gate.GetPendingApprovals());
+
+        var editRes = await pendingTask;
+        Assert.True(editRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.ApprovalRejected, editRes.Error!.ErrorCode);
+    }
+
+    [Fact]
+    public void Gate3AndSessionRuleStore_ForbidBareCmdExeScopeWithoutSubcommand()
+    {
+        Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "node", ["--version"]));
+        Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "python", ["--version"]));
+        Assert.Single(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "node", ["scripts/check.mjs"]));
+        Assert.Single(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", "verify_gate", null, null));
+
+        Assert.False(SessionRuleStore.IsValidPattern("run_checks", "cmd:node"));
+        Assert.False(SessionRuleStore.IsValidPattern("run_checks", "cmd:python"));
+        Assert.False(SessionRuleStore.IsValidPattern("run_checks", "cmd:node --version"));
+        Assert.True(SessionRuleStore.IsValidPattern("run_checks", "cmd:verify_gate"));
+        Assert.True(SessionRuleStore.IsValidPattern("run_checks", "cmd:node scripts/check.mjs"));
+    }
+
+    [Fact]
+    public async Task WorkspaceLifecycle_ClearsStaleSessionRulesOnRootPathChangeAndDelete_AndInvalidatesGitIgnoreCache()
+    {
+        var altWsDir = Path.Combine(_fixture.TempRoot, "alt-ws");
+        Directory.CreateDirectory(altWsDir);
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "ignored.log"), "secret-log\n", new UTF8Encoding(false));
+
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var gitIgnore = sp.GetRequiredService<IGitIgnoreMatcher>();
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+
+        // 1. Editing .gitignore via apply_edits invalidates IGitIgnoreMatcher cache immediately
+        Assert.False(gitIgnore.IsIgnored(_fixture.WorkspaceDir, "ignored.log", isDirectory: false));
+        controlState.SetAutoApproveMode("safe");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var createGi = await med.SendAsync(new ApplyEditsCommand("demo", false, [new(".gitignore", "create", Content: "*.log\n")]));
+            Assert.True(createGi.IsSuccess, createGi.Error?.Message);
+        }
+        Assert.True(gitIgnore.IsIgnored(_fixture.WorkspaceDir, "ignored.log", isDirectory: false));
+
+        // 2. Updating workspace RootPath clears stale session rules for that workspace
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "workspace:*", "All demo edits");
+        Assert.Single(sessionStore.GetRules());
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var upd = await med.SendAsync(new UpdateWorkspaceCommand("demo", altWsDir, true, "AskApprove", "FollowGlobal"));
+            Assert.True(upd.IsSuccess, upd.Error?.Message);
+        }
+        Assert.Empty(sessionStore.GetRules());
+
+        // 3. Deleting workspace clears stale session rules for that workspace
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "workspace:*", "All demo edits again");
+        Assert.Single(sessionStore.GetRules());
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var del = await med.SendAsync(new DeleteWorkspaceCommand("demo"));
+            Assert.True(del.IsSuccess, del.Error?.Message);
+        }
+        Assert.Empty(sessionStore.GetRules());
     }
 
     private static async Task<PendingApprovalDto> WaitForSinglePendingAsync(IApprovalGateService gate)

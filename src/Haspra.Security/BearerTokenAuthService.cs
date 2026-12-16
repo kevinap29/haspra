@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -51,10 +52,16 @@ public sealed class BearerTokenAuthService(
     ILogger<BearerTokenAuthService> logger) : IBearerTokenAuthService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly TimeSpan MissForceReloadCooldown = TimeSpan.FromSeconds(2);
     private readonly SemaphoreSlim _ioLock = new(1, 1);
     private readonly object _cacheSync = new();
     private SecretsDocument? _cached;
     private DateTime _cachedLastWriteUtc;
+    private DateTime _lastMissForceReloadUtc = DateTime.MinValue;
+    private long _diskReloadCount;
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public long DiskReloadCount => Interlocked.Read(ref _diskReloadCount);
 
     public async Task<SecretBootstrapResult> EnsureInitializedAsync(CancellationToken ct = default)
     {
@@ -118,7 +125,7 @@ public sealed class BearerTokenAuthService(
         var match = MatchTokenInCache(candidateHashBytes, isOAuth);
         if (match.IsAuthenticated) return match;
 
-        await ForceReloadAsync(ct).ConfigureAwait(false);
+        await TryReloadOnMissAsync(ct).ConfigureAwait(false);
         return MatchTokenInCache(candidateHashBytes, isOAuth);
     }
 
@@ -270,7 +277,7 @@ public sealed class BearerTokenAuthService(
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            await EnsureLatestLoadedLockedAsync(ct).ConfigureAwait(false);
 
             SecretsDocument snapshot;
             lock (_cacheSync)
@@ -299,7 +306,7 @@ public sealed class BearerTokenAuthService(
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            await EnsureLatestLoadedLockedAsync(ct).ConfigureAwait(false);
 
             var now = DateTime.UtcNow;
             var newSecret = GenerateToken("haspra_secret_", 32);
@@ -344,7 +351,7 @@ public sealed class BearerTokenAuthService(
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            await EnsureLatestLoadedLockedAsync(ct).ConfigureAwait(false);
 
             SecretsDocument snapshot;
             lock (_cacheSync)
@@ -370,7 +377,7 @@ public sealed class BearerTokenAuthService(
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            await EnsureLatestLoadedLockedAsync(ct).ConfigureAwait(false);
 
             int revokedCount;
             SecretsDocument snapshot;
@@ -407,7 +414,7 @@ public sealed class BearerTokenAuthService(
         var check = MatchOAuthClientInCache(clientId.Trim(), clientSecret?.Trim(), requireSecret);
         if (check.IsValid) return check;
 
-        await ForceReloadAsync(ct).ConfigureAwait(false);
+        await TryReloadOnMissAsync(ct).ConfigureAwait(false);
         return MatchOAuthClientInCache(clientId.Trim(), clientSecret?.Trim(), requireSecret);
     }
 
@@ -416,7 +423,7 @@ public sealed class BearerTokenAuthService(
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            await EnsureLatestLoadedLockedAsync(ct).ConfigureAwait(false);
 
             var now = DateTime.UtcNow;
             var accessToken = GenerateToken("haspra_at_", 32);
@@ -480,7 +487,7 @@ public sealed class BearerTokenAuthService(
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            await EnsureLatestLoadedLockedAsync(ct).ConfigureAwait(false);
 
             var now = DateTime.UtcNow;
             var accessTtlHours = options.Value.OAuth.AccessTokenTtlHours;
@@ -604,7 +611,7 @@ public sealed class BearerTokenAuthService(
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            await EnsureLatestLoadedLockedAsync(ct).ConfigureAwait(false);
 
             bool removed;
             SecretsDocument snapshot;
@@ -644,7 +651,7 @@ public sealed class BearerTokenAuthService(
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            await EnsureLatestLoadedLockedAsync(ct).ConfigureAwait(false);
 
             SecretsDocument snapshot;
             var now = DateTime.UtcNow;
@@ -685,7 +692,7 @@ public sealed class BearerTokenAuthService(
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_cached is null) await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            await EnsureLatestLoadedLockedAsync(ct).ConfigureAwait(false);
 
             SecretsDocument snapshot;
             var now = DateTime.UtcNow;
@@ -799,11 +806,37 @@ public sealed class BearerTokenAuthService(
                CryptographicOperations.FixedTimeEquals(leftBytes, rightBytes);
     }
 
-    private async Task ForceReloadAsync(CancellationToken ct)
+    private async Task TryReloadOnMissAsync(CancellationToken ct)
     {
         if (!File.Exists(pathProvider.SecretsFilePath)) return;
+
+        var lastWrite = File.GetLastWriteTimeUtc(pathProvider.SecretsFilePath);
+        var now = DateTime.UtcNow;
+        var shouldReload = false;
+        lock (_cacheSync)
+        {
+            if (_cached is null || lastWrite != _cachedLastWriteUtc)
+            {
+                shouldReload = true;
+            }
+            else if ((now - _lastMissForceReloadUtc) >= MissForceReloadCooldown)
+            {
+                _lastMissForceReloadUtc = now;
+                shouldReload = true;
+            }
+        }
+
+        if (!shouldReload) return;
+
         await _ioLock.WaitAsync(ct).ConfigureAwait(false);
-        try { await LoadFromDiskLockedAsync(ct).ConfigureAwait(false); }
+        try
+        {
+            await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+            lock (_cacheSync)
+            {
+                _lastMissForceReloadUtc = DateTime.UtcNow;
+            }
+        }
         finally { _ioLock.Release(); }
     }
 
@@ -849,6 +882,26 @@ public sealed class BearerTokenAuthService(
         }
     }
 
+    private async Task EnsureLatestLoadedLockedAsync(CancellationToken ct)
+    {
+        if (!File.Exists(pathProvider.SecretsFilePath))
+        {
+            return;
+        }
+
+        var lastWrite = File.GetLastWriteTimeUtc(pathProvider.SecretsFilePath);
+        bool needsLoad;
+        lock (_cacheSync)
+        {
+            needsLoad = _cached is null || lastWrite != _cachedLastWriteUtc;
+        }
+
+        if (needsLoad)
+        {
+            await LoadFromDiskLockedAsync(ct).ConfigureAwait(false);
+        }
+    }
+
     private async Task LoadFromDiskLockedAsync(CancellationToken ct)
     {
         try
@@ -867,6 +920,8 @@ public sealed class BearerTokenAuthService(
                 _cached = doc;
                 _cachedLastWriteUtc = writeTime;
             }
+
+            Interlocked.Increment(ref _diskReloadCount);
         }
         catch (SecretsCorruptException) { throw; }
         catch (Exception ex)

@@ -136,15 +136,19 @@ public sealed class RunChecksHandler(
             normalizedActionKey,
             ct).ConfigureAwait(false);
 
+        var isLoopBreakerTriggered = loopBreaker.GetStatus().Triggered;
+
         // Gate 3 Precedence: SessionRule > Workspace.AutoApproveOverride (AlwaysAsk / Safe) > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
         string decision;
         string decisionReason;
 
-        var matchedRule = sessionRuleStore.TryMatchRunChecks(
-            workspace.Alias,
-            request.Preset,
-            request.Executable,
-            request.Arguments);
+        var matchedRule = isLoopBreakerTriggered
+            ? null
+            : sessionRuleStore.TryMatchRunChecks(
+                workspace.Alias,
+                request.Preset,
+                request.Executable,
+                request.Arguments);
 
         if (matchedRule is not null)
         {
@@ -226,6 +230,51 @@ public sealed class RunChecksHandler(
         }
 
         // Gate 5: Controlled Process Execution
+        // Re-verify Gate 1-2 invariants immediately before execution (closes TOCTOU during Gate 4 wait)
+        if (controlState.IsPaused)
+        {
+            return Result<RunChecksOutput>.Failure(
+                HaspraErrorCodes.HaspraPaused,
+                gate: 1,
+                message: "Haspra is paused by user.");
+        }
+
+        await using (var freshDb = await dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
+        {
+            var freshWorkspace = await freshDb.Workspaces
+                .AsNoTracking()
+                .FirstOrDefaultAsync(w => w.Alias == request.Workspace, ct)
+                .ConfigureAwait(false);
+
+            if (freshWorkspace is null)
+            {
+                return Result<RunChecksOutput>.Failure(
+                    HaspraErrorCodes.WorkspaceNotFound,
+                    gate: 2,
+                    message: $"Workspace '{request.Workspace}' is no longer registered.");
+            }
+
+            if (!freshWorkspace.Enabled)
+            {
+                return Result<RunChecksOutput>.Failure(
+                    HaspraErrorCodes.WorkspaceDisabled,
+                    gate: 2,
+                    message: $"Workspace '{freshWorkspace.Alias}' was disabled before execution.");
+            }
+
+            var rootComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (!string.Equals(Path.GetFullPath(freshWorkspace.RootPath), Path.GetFullPath(workspace.RootPath), rootComparison))
+            {
+                return Result<RunChecksOutput>.Failure(
+                    HaspraErrorCodes.ConflictModifiedOnDisk,
+                    gate: 2,
+                    message: $"Workspace '{freshWorkspace.Alias}' root path changed during approval; retry command.",
+                    retryable: true);
+            }
+        }
+
         var execRes = await processRunner.ExecuteAsync(
             new ControlledProcessRequest(
                 RequestId: requestContext.RequestId,

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Haspra.Core.Common;
+using Microsoft.Win32.SafeHandles;
 
 namespace Haspra.Execution;
 
@@ -31,18 +32,20 @@ public sealed class WindowsJobObjectProcessGuard : IProcessGuard
     private const int JobObjectExtendedLimitInformationClass = 9;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
 
-    private IntPtr _jobHandle;
+    private readonly object _handleSync = new();
+    private SafeJobObjectHandle? _jobHandle;
 
     public string GuardKind => "WindowsJobObject";
 
     public WindowsJobObjectProcessGuard()
     {
-        _jobHandle = CreateJobObjectW(IntPtr.Zero, null);
-        if (_jobHandle == IntPtr.Zero)
+        var rawHandle = CreateJobObjectW(IntPtr.Zero, null);
+        if (rawHandle == IntPtr.Zero || rawHandle == new IntPtr(-1))
         {
             return;
         }
 
+        var handle = new SafeJobObjectHandle(rawHandle);
         var info = new JobObjectExtendedLimitInformation
         {
             BasicLimitInformation = new JobObjectBasicLimitInformation
@@ -52,53 +55,68 @@ public sealed class WindowsJobObjectProcessGuard : IProcessGuard
         };
 
         var length = (uint)Marshal.SizeOf<JobObjectExtendedLimitInformation>();
-        if (!SetInformationJobObject(_jobHandle, JobObjectExtendedLimitInformationClass, ref info, length))
+        if (!SetInformationJobObject(handle, JobObjectExtendedLimitInformationClass, ref info, length))
         {
-            CloseHandle(_jobHandle);
-            _jobHandle = IntPtr.Zero;
-        }
-    }
-
-    public bool HasActiveJobHandle => Volatile.Read(ref _jobHandle) != IntPtr.Zero;
-
-    public void Attach(Process process)
-    {
-        var handle = Volatile.Read(ref _jobHandle);
-        if (handle == IntPtr.Zero)
-        {
+            handle.Dispose();
             return;
         }
 
-        try
+        _jobHandle = handle;
+    }
+
+    public bool HasActiveJobHandle
+    {
+        get
         {
-            if (process.HasExited)
+            lock (_handleSync)
+            {
+                return _jobHandle is not null && !_jobHandle.IsInvalid && !_jobHandle.IsClosed;
+            }
+        }
+    }
+
+    public void Attach(Process process)
+    {
+        lock (_handleSync)
+        {
+            if (_jobHandle is null || _jobHandle.IsInvalid || _jobHandle.IsClosed)
             {
                 return;
             }
 
-            _ = AssignProcessToJobObject(handle, process.Handle);
-        }
-        catch (InvalidOperationException)
-        {
-            // Process exited between HasExited check and Handle access
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            // Process already exited or handle unavailable
+            try
+            {
+                if (process.HasExited)
+                {
+                    return;
+                }
+
+                _ = AssignProcessToJobObject(_jobHandle, process.Handle);
+            }
+            catch (InvalidOperationException)
+            {
+                // Process exited between HasExited check and Handle access
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // Process already exited or handle unavailable
+            }
         }
     }
 
     public void TerminateTree(Process process)
     {
-        var handle = Volatile.Read(ref _jobHandle);
-        if (handle != IntPtr.Zero)
+        lock (_handleSync)
         {
-            try
+            if (_jobHandle is not null && !_jobHandle.IsInvalid && !_jobHandle.IsClosed)
             {
-                _ = TerminateJobObject(handle, 1);
-            }
-            catch
-            {
+                try
+                {
+                    _ = TerminateJobObject(_jobHandle, 1);
+                }
+                catch
+                {
+                }
             }
         }
 
@@ -116,11 +134,25 @@ public sealed class WindowsJobObjectProcessGuard : IProcessGuard
 
     public void Dispose()
     {
-        var handle = Interlocked.Exchange(ref _jobHandle, IntPtr.Zero);
-        if (handle != IntPtr.Zero)
+        lock (_handleSync)
         {
-            _ = CloseHandle(handle);
+            _jobHandle?.Dispose();
+            _jobHandle = null;
         }
+    }
+
+    private sealed class SafeJobObjectHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public SafeJobObjectHandle() : base(ownsHandle: true)
+        {
+        }
+
+        public SafeJobObjectHandle(IntPtr existingHandle) : base(ownsHandle: true)
+        {
+            SetHandle(existingHandle);
+        }
+
+        protected override bool ReleaseHandle() => CloseHandle(handle);
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -129,18 +161,18 @@ public sealed class WindowsJobObjectProcessGuard : IProcessGuard
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetInformationJobObject(
-        IntPtr hJob,
+        SafeJobObjectHandle hJob,
         int infoType,
         ref JobObjectExtendedLimitInformation lpJobObjectInfo,
         uint cbJobObjectInfoLength);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+    private static extern bool AssignProcessToJobObject(SafeJobObjectHandle hJob, IntPtr hProcess);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool TerminateJobObject(IntPtr hJob, uint uExitCode);
+    private static extern bool TerminateJobObject(SafeJobObjectHandle hJob, uint uExitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

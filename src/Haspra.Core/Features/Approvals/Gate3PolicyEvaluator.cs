@@ -63,12 +63,25 @@ public static class Gate3PolicyEvaluator
             var sub = args[0].Trim().ToLowerInvariant();
             if (sub is "build" or "test")
             {
-                return true;
+                return !HasCustomMsBuildOverrides(args);
             }
 
             if (sub == "format")
             {
-                return args.Any(a => string.Equals(a, "--verify-no-changes", StringComparison.OrdinalIgnoreCase));
+                for (var i = 1; i < args.Count; i++)
+                {
+                    if (args[i] == "--")
+                    {
+                        break;
+                    }
+
+                    if (string.Equals(args[i], "--verify-no-changes", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
             }
 
             return false;
@@ -77,6 +90,8 @@ public static class Gate3PolicyEvaluator
         if (exe == "npm")
         {
             if (args.Count == 0) return false;
+            if (HasUnsafeNpmFlags(args)) return false;
+
             var sub = args[0].Trim().ToLowerInvariant();
             if (sub == "test")
             {
@@ -145,7 +160,13 @@ public static class Gate3PolicyEvaluator
         string scope;
         if (exe == "npm" && args.Count >= 2 && string.Equals(args[0], "run", StringComparison.OrdinalIgnoreCase))
         {
-            scope = $"cmd:npm run {args[1].Trim()}";
+            var scriptName = args[1].Trim();
+            if (string.IsNullOrWhiteSpace(scriptName) || scriptName.StartsWith('-'))
+            {
+                return [];
+            }
+
+            scope = $"cmd:npm run {scriptName}";
         }
         else if (args.Count >= 1 && !args[0].StartsWith('-'))
         {
@@ -153,7 +174,8 @@ public static class Gate3PolicyEvaluator
         }
         else
         {
-            scope = $"cmd:{exe}";
+            // Never allow bare 'cmd:<exe>' scope without a non-flag subcommand/script (Approve Once only)
+            return [];
         }
 
         var display = scope["cmd:".Length..];
@@ -163,6 +185,68 @@ public static class Gate3PolicyEvaluator
                 Scope: scope,
                 Label: $"Allow '{display}' in {workspaceAlias} for this session")
         ];
+    }
+
+    private static bool HasCustomMsBuildOverrides(IReadOnlyList<string> args)
+    {
+        for (var i = 1; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (arg == "--")
+            {
+                break;
+            }
+
+            if (arg.Equals("-p", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("/p", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("-p:", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("/p:", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--property", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("/property", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("--property:", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("/property:", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("-t", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("/t", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("-t:", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("/t:", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--target", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("/target", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("--target:", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("/target:", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasUnsafeNpmFlags(IReadOnlyList<string> args)
+    {
+        for (var i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (arg == "--")
+            {
+                break;
+            }
+
+            if (arg.Equals("--prefix", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("--prefix=", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("-C", StringComparison.Ordinal) ||
+                (arg.StartsWith("-C", StringComparison.Ordinal) && arg.Length > 2 && !arg.StartsWith("--", StringComparison.Ordinal)) ||
+                arg.Equals("--workspace", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("--workspace=", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("-w", StringComparison.Ordinal) ||
+                (arg.StartsWith("-w", StringComparison.Ordinal) && arg.Length > 2 && !arg.StartsWith("--", StringComparison.Ordinal)) ||
+                arg.Equals("--script-shell", StringComparison.OrdinalIgnoreCase) ||
+                arg.StartsWith("--script-shell=", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string? FindCommonDirectoryPrefix(IReadOnlyList<string> relativePaths)

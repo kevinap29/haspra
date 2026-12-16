@@ -3,7 +3,7 @@ using Haspra.Core.Common;
 
 namespace Haspra.Execution;
 
-public sealed class GitContextService : IGitContextService
+public sealed class GitContextService(IWorkspacePathGuard pathGuard) : IGitContextService
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(15);
 
@@ -42,6 +42,21 @@ public sealed class GitContextService : IGitContextService
         {
             args.Add("--");
             args.Add(relativePath);
+            var isDiffMode = mode is "diff_unstaged" or "diff_staged" or "diff_stat";
+            if (isDiffMode)
+            {
+                var candidateFull = Path.Combine(workspaceRootPath, relativePath.Replace('/', Path.DirectorySeparatorChar));
+                if (Directory.Exists(candidateFull))
+                {
+                    AppendSecretExcludePathspecs(args);
+                }
+            }
+        }
+        else if (mode is "diff_unstaged" or "diff_staged" or "diff_stat")
+        {
+            args.Add("--");
+            args.Add(".");
+            AppendSecretExcludePathspecs(args);
         }
 
         var (exitCode, stdout, stderr) = await RunGitAsync(workspaceRootPath, args, ct).ConfigureAwait(false);
@@ -53,7 +68,68 @@ public sealed class GitContextService : IGitContextService
             return Result<GitReadOnlyResult>.Failure(HaspraErrorCodes.InternalError, 5, msg);
         }
 
+        if (mode == "status")
+        {
+            stdout = FilterSecretStatusLines(stdout);
+        }
+
         return Result<GitReadOnlyResult>.Success(new GitReadOnlyResult(branchInfo.CurrentBranch, branchInfo.IsOnProtectedBranch, stdout));
+    }
+
+    private void AppendSecretExcludePathspecs(List<string> args)
+    {
+        foreach (var pattern in pathGuard.HardSecretDenylistPatterns)
+        {
+            if (string.Equals(pattern, ".git", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            args.Add($":(exclude,icase){pattern}");
+            args.Add($":(exclude,icase)**/{pattern}");
+        }
+    }
+
+    private string FilterSecretStatusLines(string rawStatusOutput)
+    {
+        if (string.IsNullOrEmpty(rawStatusOutput))
+        {
+            return rawStatusOutput;
+        }
+
+        var lines = rawStatusOutput.Replace("\r\n", "\n").Split('\n');
+        var kept = new List<string>(lines.Length);
+        foreach (var line in lines)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                continue;
+            }
+
+            // git status -s format: 'XY path' or 'XY old -> new'
+            var pathPart = line.Length > 3 ? line[3..].Trim() : line.Trim();
+            var targets = pathPart.Contains(" -> ", StringComparison.Ordinal)
+                ? pathPart.Split(" -> ", StringSplitOptions.RemoveEmptyEntries)
+                : [pathPart];
+
+            var isSecret = false;
+            foreach (var rawTarget in targets)
+            {
+                var cleanTarget = rawTarget.Trim().Trim('"');
+                if (pathGuard.IsSecretPath(cleanTarget))
+                {
+                    isSecret = true;
+                    break;
+                }
+            }
+
+            if (!isSecret)
+            {
+                kept.Add(line);
+            }
+        }
+
+        return kept.Count == 0 ? string.Empty : string.Join('\n', kept) + "\n";
     }
 
     private static bool IsGitDirectoryPresent(string workspaceRootPath)

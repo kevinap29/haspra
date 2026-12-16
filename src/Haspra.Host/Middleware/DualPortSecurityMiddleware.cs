@@ -52,12 +52,12 @@ public sealed class DualPortSecurityMiddleware(
         }
 
         var reqHost = context.Request.Host.Host;
-        if (!string.IsNullOrWhiteSpace(reqHost) &&
-            opts.AllowedHosts.Count > 0 &&
-            !opts.AllowedHosts.Any(h => string.Equals(h, reqHost, StringComparison.OrdinalIgnoreCase)))
+        if (opts.AllowedHosts.Count > 0 &&
+            (string.IsNullOrWhiteSpace(reqHost) ||
+             !opts.AllowedHosts.Any(h => string.Equals(h, reqHost, StringComparison.OrdinalIgnoreCase))))
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
-            await WriteErrorAsync(context, HaspraErrorCodes.ValidationFailed, "Host header is not in AllowedHosts.").ConfigureAwait(false);
+            await WriteErrorAsync(context, HaspraErrorCodes.ValidationFailed, "Host header is missing or not in AllowedHosts.").ConfigureAwait(false);
             return false;
         }
 

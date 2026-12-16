@@ -57,6 +57,7 @@ builder.Services.AddHaspraExecution();
 
 builder.Services.AddSingleton<AdminNonceProvider>();
 builder.Services.AddSingleton<AuthFailureRateLimiter>();
+builder.Services.AddSingleton<AuthAuditAndRateLimitService>();
 builder.Services.AddSingleton<SseEventHub>();
 builder.Services.AddSingleton<IHaspraEventBroadcaster>(sp => sp.GetRequiredService<SseEventHub>());
 builder.Services.AddScoped<HaspraMcpTools>();

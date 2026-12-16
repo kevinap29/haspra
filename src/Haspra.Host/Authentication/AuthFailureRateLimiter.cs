@@ -53,7 +53,16 @@ public sealed class AuthFailureRateLimiter
         var cutoff = now - Window;
         foreach (var kvp in _buckets)
         {
-            if (kvp.Value.LastActivityUtc < cutoff) _buckets.TryRemove(kvp.Key, out _);
+            bool isStale;
+            lock (kvp.Value)
+            {
+                isStale = kvp.Value.LastActivityUtc < cutoff;
+            }
+
+            if (isStale)
+            {
+                _buckets.TryRemove(kvp.Key, out _);
+            }
         }
     }
 

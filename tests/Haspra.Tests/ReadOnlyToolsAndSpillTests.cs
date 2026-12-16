@@ -457,6 +457,50 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
             matches);
     }
 
+    [Fact]
+    public async Task GitStatusDiff_ExcludesHardSecretDenylistFiles_InStatusAndDiffs()
+    {
+        RunGit(_fixture.WorkspaceDir, "init", "-b", "feature/sec");
+        RunGit(_fixture.WorkspaceDir, "config", "user.email", "test@haspra.local");
+        RunGit(_fixture.WorkspaceDir, "config", "user.name", "Haspra Test");
+
+        var okFile = Path.Combine(_fixture.WorkspaceDir, "app.txt");
+        var envFile = Path.Combine(_fixture.WorkspaceDir, ".env");
+        await File.WriteAllTextAsync(okFile, "ok-v1\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(envFile, "DB_PASS=initial_secret\n", new UTF8Encoding(false));
+        RunGit(_fixture.WorkspaceDir, "add", "app.txt", ".env");
+        RunGit(_fixture.WorkspaceDir, "commit", "-m", "init");
+
+        // Modify .env (staged) and also create an untracked credentials.json + unstaged .env edit
+        await File.WriteAllTextAsync(envFile, "DB_PASS=STAGED_SECRET_VALUE_999\n", new UTF8Encoding(false));
+        RunGit(_fixture.WorkspaceDir, "add", ".env");
+        await File.WriteAllTextAsync(envFile, "DB_PASS=UNSTAGED_SECRET_VALUE_888\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "credentials.json"), "{\"k\":\"v\"}\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(okFile, "ok-v2\n", new UTF8Encoding(false));
+
+        using var sp = _fixture.BuildServices();
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var st = await mediator.SendAsync(new GitStatusDiffQuery("demo", "status"));
+        Assert.True(st.IsSuccess, st.Error?.Message);
+        Assert.Contains("app.txt", st.Value!.Output);
+        Assert.DoesNotContain(".env", st.Value.Output);
+        Assert.DoesNotContain("credentials.json", st.Value.Output);
+
+        var staged = await mediator.SendAsync(new GitStatusDiffQuery("demo", "diff_staged"));
+        Assert.True(staged.IsSuccess, staged.Error?.Message);
+        Assert.DoesNotContain("STAGED_SECRET_VALUE_999", staged.Value!.Output);
+        Assert.DoesNotContain(".env", staged.Value.Output);
+
+        var unstaged = await mediator.SendAsync(new GitStatusDiffQuery("demo", "diff_unstaged"));
+        Assert.True(unstaged.IsSuccess, unstaged.Error?.Message);
+        Assert.Contains("ok-v2", unstaged.Value!.Output);
+        Assert.DoesNotContain("UNSTAGED_SECRET_VALUE_888", unstaged.Value.Output);
+        Assert.DoesNotContain(".env", unstaged.Value.Output);
+    }
+
     private static void RunGit(string cwd, params string[] args)
     {
         var psi = new ProcessStartInfo

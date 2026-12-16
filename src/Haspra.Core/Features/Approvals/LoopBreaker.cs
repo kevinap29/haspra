@@ -11,6 +11,7 @@ namespace Haspra.Core.Features.Approvals;
 
 public sealed class LoopBreaker(
     ISystemControlState controlState,
+    ISessionRuleStore sessionRuleStore,
     IOptions<HaspraOptions> options,
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     IOutputRedactor outputRedactor,
@@ -73,8 +74,9 @@ public sealed class LoopBreaker(
 
             var count = _mutationWindow.Count;
             var autoApproveActive = !string.Equals(controlState.AutoApproveMode, "off", StringComparison.OrdinalIgnoreCase);
+            var hasActiveFastPath = autoApproveActive || sessionRuleStore.GetRules().Count > 0;
 
-            if (count > maxPerMinute && autoApproveActive)
+            if (count > maxPerMinute && hasActiveFastPath)
             {
                 justTripped = true;
                 tripReason = $"Auto-Approve disabled by Loop Breaker: mutation rate exceeded {maxPerMinute}/60s ({count} mutations in window).";
@@ -134,7 +136,8 @@ public sealed class LoopBreaker(
                 _lastFailedCommand = outputRedactor.Redact(commandLabel);
 
                 var autoApproveActive = !string.Equals(controlState.AutoApproveMode, "off", StringComparison.OrdinalIgnoreCase);
-                if (nextCount >= maxFailures && autoApproveActive)
+                var hasActiveFastPath = autoApproveActive || sessionRuleStore.GetRules().Count > 0;
+                if (nextCount >= maxFailures && hasActiveFastPath)
                 {
                     justTripped = true;
                     tripReason = $"Auto-Approve disabled by Loop Breaker: {nextCount} consecutive failures on '{_lastFailedCommand}'.";

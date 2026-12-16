@@ -17,6 +17,7 @@ namespace Haspra.Security;
 public sealed partial class OAuth21Service(
     IBearerTokenAuthService authService,
     IApprovalGateService approvalGateService,
+    ISystemControlState controlState,
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     IHaspraEventBroadcaster broadcaster,
     IOutputRedactor outputRedactor,
@@ -42,11 +43,38 @@ public sealed partial class OAuth21Service(
     [EditorBrowsable(EditorBrowsableState.Never)]
     public void ResetRateLimiterForTesting() => _authorizeRateBuckets.Clear();
 
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public int RateLimitBucketCountForTesting => _authorizeRateBuckets.Count;
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public void FillRateLimitBucketsForTesting(int count)
+    {
+        var now = DateTime.UtcNow;
+        for (var i = 0; i < count; i++)
+        {
+            var q = new Queue<DateTime>();
+            q.Enqueue(now);
+            _authorizeRateBuckets[$"198.18.{i / 256}.{i % 256}"] = q;
+        }
+    }
+
     public async Task<OAuthAuthorizeStartResult> StartAuthorizeAsync(
         OAuthAuthorizeRequest request,
         CancellationToken ct = default)
     {
         PruneExpiredState();
+
+        if (controlState.IsPaused)
+        {
+            return new OAuthAuthorizeStartResult(
+                HttpStatusCode: 503,
+                ReqId: null,
+                PollCookieToken: null,
+                HtmlBody: null,
+                RedirectUrl: null,
+                ErrorCode: "temporarily_unavailable",
+                ErrorDescription: "Haspra is paused by user.");
+        }
 
         var sourceIp = string.IsNullOrWhiteSpace(request.SourceIp) ? "127.0.0.1" : request.SourceIp.Trim();
         if (IsAuthorizeRateLimited(sourceIp))
@@ -401,6 +429,29 @@ public sealed partial class OAuth21Service(
         return new OAuthRevokeResponseResult(HttpStatusCode: 200);
     }
 
+    public int ClearPendingAuthorizationCodes()
+    {
+        var cleared = 0;
+        foreach (var key in _authorizationCodes.Keys.ToList())
+        {
+            if (_authorizationCodes.TryRemove(key, out _))
+            {
+                cleared++;
+            }
+        }
+
+        foreach (var kv in _pendingAuthorizations)
+        {
+            var snap = kv.Value.GetSnapshot();
+            if (string.Equals(snap.Status, "approved", StringComparison.Ordinal))
+            {
+                kv.Value.Complete("rejected", null, "OAuth sessions revoked by owner.");
+            }
+        }
+
+        return cleared;
+    }
+
     public static bool IsAllowedRedirectUri(
         string redirectUri,
         IReadOnlyList<string> allowedPatterns,
@@ -541,6 +592,11 @@ public sealed partial class OAuth21Service(
                     while (kv.Value.Count > 0 && kv.Value.Peek() < cutoff) kv.Value.Dequeue();
                     if (kv.Value.Count == 0) _authorizeRateBuckets.TryRemove(kv.Key, out _);
                 }
+            }
+
+            if (_authorizeRateBuckets.Count >= MaxRateLimitBuckets)
+            {
+                return true;
             }
         }
 

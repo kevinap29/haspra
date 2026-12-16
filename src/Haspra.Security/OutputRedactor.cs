@@ -7,7 +7,7 @@ public sealed partial class OutputRedactor : IOutputRedactor
 {
     private const string RedactedPlaceholder = "[REDACTED]";
 
-    [GeneratedRegex(@"haspra_(?:live|at|rt|secret)_[A-Za-z0-9_\-]+", RegexOptions.Compiled)]
+    [GeneratedRegex(@"haspra_(?:live|at|rt|secret|code|poll)_[A-Za-z0-9_\-]+", RegexOptions.Compiled)]
     private static partial Regex HaspraTokenRegex();
 
     [GeneratedRegex(@"(?i)(Authorization\s*:\s*Bearer\s+)[A-Za-z0-9._\-~+/=]+", RegexOptions.Compiled)]

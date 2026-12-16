@@ -68,6 +68,7 @@ public sealed record RevokeOAuthSessionsCommand() : IRequest<Result<OAuthSession
 
 public sealed class RevokeOAuthSessionsHandler(
     IBearerTokenAuthService authService,
+    IOAuth21Service oauth21Service,
     IHaspraEventBroadcaster broadcaster,
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     IHaspraRequestContext requestContext)
@@ -78,6 +79,7 @@ public sealed class RevokeOAuthSessionsHandler(
         CancellationToken ct = default)
     {
         var res = await authService.RevokeAllOAuthSessionsAsync(ct).ConfigureAwait(false);
+        oauth21Service.ClearPendingAuthorizationCodes();
         await broadcaster.PublishAsync("token_status_changed", res.TokenStatus, ct).ConfigureAwait(false);
         await SecurityAuditWriter.WriteAsync(
             dbContextFactory,

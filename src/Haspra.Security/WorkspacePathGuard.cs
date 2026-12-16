@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Haspra.Core.Common;
 
 namespace Haspra.Security;
@@ -88,6 +89,12 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         var canonicalTarget = ResolveCanonicalTargetSegmentBySegment(combined, allowNonExistentTarget);
         if (canonicalTarget is null || !IsSubPathOrEqual(canonicalRoot, canonicalTarget))
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Symlink or ancestor target escapes workspace root: '{relativePath}'.", false));
+
+        if (OperatingSystem.IsWindows())
+        {
+            canonicalRoot = TryExpandWindowsLongPath(canonicalRoot);
+            canonicalTarget = TryExpandWindowsLongPath(canonicalTarget);
+        }
 
         var finalRel = Path.GetRelativePath(canonicalRoot, canonicalTarget).Replace('\\', '/');
         if (finalRel.StartsWith("..", StringComparison.Ordinal))
@@ -389,4 +396,41 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         return string.Equals(normRoot, normCand, comparison) ||
                normCand.StartsWith(normRoot + Path.DirectorySeparatorChar, comparison);
     }
+
+    private static string TryExpandWindowsLongPath(string path)
+    {
+        if (!OperatingSystem.IsWindows() || string.IsNullOrWhiteSpace(path))
+        {
+            return path;
+        }
+
+        try
+        {
+            var buffer = new char[1024];
+            var len = GetLongPathNameW(path, buffer, (uint)buffer.Length);
+            if (len == 0)
+            {
+                return path;
+            }
+
+            if (len > buffer.Length)
+            {
+                buffer = new char[len];
+                len = GetLongPathNameW(path, buffer, len);
+                if (len == 0 || len >= buffer.Length)
+                {
+                    return path;
+                }
+            }
+
+            return new string(buffer, 0, (int)len);
+        }
+        catch
+        {
+            return path;
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetLongPathNameW(string lpszShortPath, [Out] char[] lpszLongPath, uint cchBuffer);
 }

@@ -258,6 +258,7 @@ public sealed class UpdateWorkspaceHandler(
     IWorkspacePathGuard pathGuard,
     IGitContextService gitContextService,
     IGitIgnoreMatcher gitIgnoreMatcher,
+    ISessionRuleStore sessionRuleStore,
     IHaspraEventBroadcaster broadcaster)
     : IRequestHandler<UpdateWorkspaceCommand, Result<WorkspaceDto>>
 {
@@ -299,6 +300,8 @@ public sealed class UpdateWorkspaceHandler(
         }
 
         var oldPath = entity.RootPath;
+        var oldEnabled = entity.Enabled;
+        var oldPolicy = entity.Policy;
         entity.RootPath = canonicalPath;
         entity.Enabled = request.Enabled;
         entity.Policy = request.Policy;
@@ -309,6 +312,18 @@ public sealed class UpdateWorkspaceHandler(
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         gitIgnoreMatcher.InvalidateCache(oldPath);
         gitIgnoreMatcher.InvalidateCache(canonicalPath);
+
+        var pathComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var rootPathChanged = !string.Equals(Path.GetFullPath(oldPath), canonicalPath, pathComparison);
+        var becameDisabled = oldEnabled && !request.Enabled;
+        var becameReadOnly = !string.Equals(oldPolicy, "ReadOnly", StringComparison.OrdinalIgnoreCase) &&
+                             string.Equals(request.Policy, "ReadOnly", StringComparison.OrdinalIgnoreCase);
+        if (rootPathChanged || becameDisabled || becameReadOnly)
+        {
+            await sessionRuleStore.RemoveRulesForWorkspaceAsync(alias, ct).ConfigureAwait(false);
+        }
 
         var allWorkspaces = await WorkspaceTelemetryMapper
             .LoadAllAsync(dbContextFactory, gitContextService, gitIgnoreMatcher, ct)
@@ -324,6 +339,7 @@ public sealed class DeleteWorkspaceHandler(
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     IGitContextService gitContextService,
     IGitIgnoreMatcher gitIgnoreMatcher,
+    ISessionRuleStore sessionRuleStore,
     IHaspraEventBroadcaster broadcaster)
     : IRequestHandler<DeleteWorkspaceCommand, Result<bool>>
 {
@@ -349,6 +365,7 @@ public sealed class DeleteWorkspaceHandler(
         db.Workspaces.Remove(entity);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         gitIgnoreMatcher.InvalidateCache(oldPath);
+        await sessionRuleStore.RemoveRulesForWorkspaceAsync(alias, ct).ConfigureAwait(false);
 
         var allWorkspaces = await WorkspaceTelemetryMapper
             .LoadAllAsync(dbContextFactory, gitContextService, gitIgnoreMatcher, ct)

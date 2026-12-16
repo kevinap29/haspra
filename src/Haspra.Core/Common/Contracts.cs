@@ -602,6 +602,8 @@ public interface ISessionRuleStore
 
     Task<bool> RemoveRuleAsync(string id, CancellationToken ct = default);
 
+    Task<int> RemoveRulesForWorkspaceAsync(string workspace, CancellationToken ct = default);
+
     Task ClearAllAsync(CancellationToken ct = default);
 }
 
@@ -699,6 +701,7 @@ public interface IOAuth21Service
     Task<OAuthAuthorizeStatusResult> GetAuthorizeStatusAsync(string reqId, string? pollCookieToken, CancellationToken ct = default);
     Task<OAuthTokenResponseResult> ExchangeTokenAsync(OAuthTokenRequest request, CancellationToken ct = default);
     Task<OAuthRevokeResponseResult> RevokeTokenAsync(OAuthRevokeRequest request, CancellationToken ct = default);
+    int ClearPendingAuthorizationCodes();
 }
 
 public sealed record HostInfoDto(

@@ -308,21 +308,67 @@ public sealed class ControlledProcessRunner : IControlledProcessRunner
         SharedCaptureBudget budget,
         ActiveProcessRegistry.ManagedProcessEntry entry)
     {
+        const int maxTailLineChars = 2048;
+        var charBuffer = new char[4096];
+        var tailLineBuilder = new StringBuilder();
+        var tailLineTruncated = false;
+
         try
         {
             while (true)
             {
-                var line = await reader.ReadLineAsync().ConfigureAwait(false);
-                if (line is null) break;
+                var read = await reader.ReadAsync(charBuffer, 0, charBuffer.Length).ConfigureAwait(false);
+                if (read == 0) break;
 
-                var lineBytes = Encoding.UTF8.GetByteCount(line) + 1;
-                if (budget.TryConsume(lineBytes))
+                var chunkBytes = Encoding.UTF8.GetByteCount(charBuffer, 0, read);
+                var granted = budget.ReserveUpTo(chunkBytes);
+                if (granted > 0)
                 {
-                    if (target.Length > 0) target.Append('\n');
-                    target.Append(line);
+                    if (granted >= chunkBytes)
+                    {
+                        target.Append(charBuffer, 0, read);
+                    }
+                    else
+                    {
+                        target.Append(SpillCacheStore.TruncateUtf8Safe(new string(charBuffer, 0, read), (int)granted));
+                    }
                 }
 
-                var redactedTail = _outputRedactor.Redact(line);
+                for (var i = 0; i < read; i++)
+                {
+                    var ch = charBuffer[i];
+                    if (ch == '\r') continue;
+                    if (ch == '\n')
+                    {
+                        if (tailLineTruncated)
+                        {
+                            tailLineBuilder.Append("…[truncated]");
+                        }
+
+                        var redactedTail = _outputRedactor.Redact(tailLineBuilder.ToString());
+                        tailLineBuilder.Clear();
+                        tailLineTruncated = false;
+                        await _registry.AppendTailLineAsync(entry, redactedTail).ConfigureAwait(false);
+                    }
+                    else if (tailLineBuilder.Length < maxTailLineChars)
+                    {
+                        tailLineBuilder.Append(ch);
+                    }
+                    else
+                    {
+                        tailLineTruncated = true;
+                    }
+                }
+            }
+
+            if (tailLineBuilder.Length > 0)
+            {
+                if (tailLineTruncated)
+                {
+                    tailLineBuilder.Append("…[truncated]");
+                }
+
+                var redactedTail = _outputRedactor.Redact(tailLineBuilder.ToString());
                 await _registry.AppendTailLineAsync(entry, redactedTail).ConfigureAwait(false);
             }
         }
@@ -371,17 +417,30 @@ public sealed class ControlledProcessRunner : IControlledProcessRunner
 
         public bool WasTruncated => _truncated;
 
-        public bool TryConsume(long bytes)
+        public long ReserveUpTo(long requestedBytes)
         {
-            if (_truncated) return false;
-            var next = Interlocked.Add(ref _usedBytes, bytes);
-            if (next <= maxBytes)
+            if (requestedBytes <= 0) return 0;
+            while (true)
             {
-                return true;
-            }
+                var current = Volatile.Read(ref _usedBytes);
+                var remaining = maxBytes - current;
+                if (remaining <= 0)
+                {
+                    _truncated = true;
+                    return 0;
+                }
 
-            _truncated = true;
-            return false;
+                var grant = Math.Min(requestedBytes, remaining);
+                if (Interlocked.CompareExchange(ref _usedBytes, current + grant, current) == current)
+                {
+                    if (grant < requestedBytes)
+                    {
+                        _truncated = true;
+                    }
+
+                    return grant;
+                }
+            }
         }
     }
 }

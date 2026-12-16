@@ -10,6 +10,7 @@ namespace Haspra.Execution;
 public sealed class AtomicEditEngine(
     IWorkspacePathGuard pathGuard,
     ISpillCacheStore spillCacheStore,
+    IOutputRedactor outputRedactor,
     ILogger<AtomicEditEngine> logger) : IAtomicEditEngine
 {
     public const int MaxFilesPerBatch = 50;
@@ -114,6 +115,13 @@ public sealed class AtomicEditEngine(
             var plan = filePlanResult.Value!;
             preparedFiles.Add(plan);
 
+            var redactedDiffLines = plan.DiffLines?.
+                Select(l => l with { Text = outputRedactor.Redact(l.Text) })
+                .ToList();
+            var redactedDeletePreview = plan.DeletePreviewLines?.
+                Select(outputRedactor.Redact)
+                .ToList();
+
             var opUpper = plan.Op.ToUpperInvariant();
             payloadFiles.Add(new PreparedEditFileDto(
                 Path: plan.RelativePath,
@@ -125,8 +133,8 @@ public sealed class AtomicEditEngine(
                 HunkCount: plan.HunkCount,
                 Additions: plan.Additions,
                 Deletions: plan.Deletions,
-                DiffLines: plan.DiffLines,
-                DeletePreviewLines: plan.DeletePreviewLines));
+                DiffLines: redactedDiffLines,
+                DeletePreviewLines: redactedDeletePreview));
 
             AppendUnifiedDiffText(combinedDiff, plan);
         }
@@ -134,7 +142,7 @@ public sealed class AtomicEditEngine(
         var dominantOp = ComputeDominantOp(preparedFiles);
         var totalAdditions = preparedFiles.Sum(f => f.Additions);
         var totalDeletions = preparedFiles.Sum(f => f.Deletions);
-        var diffPreview = spillCacheStore.TruncateInline(combinedDiff.ToString());
+        var diffPreview = spillCacheStore.TruncateInline(outputRedactor.Redact(combinedDiff.ToString()));
 
         var approvalPayload = new EditApprovalPayloadDto(
             DominantOp: dominantOp,
@@ -296,6 +304,17 @@ public sealed class AtomicEditEngine(
 
                 return Result<AtomicEditCommitResult>.Success(new AtomicEditCommitResult(appliedFiles));
             }
+        catch (OperationCanceledException)
+        {
+            if (committed.Count > 0)
+            {
+                logger.LogWarning("Atomic commit cancelled on '{FilePath}'. Executing journaled rollback for {Count} committed file(s).",
+                    activeFilePath, committed.Count);
+                await RollbackCommittedAsync(committed).ConfigureAwait(false);
+            }
+
+            throw;
+        }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogError(ex, "Atomic commit failed on '{FilePath}'. Executing journaled rollback for {Count} committed file(s).",

@@ -75,6 +75,7 @@ public sealed class ApplyEditsCommandValidator : AbstractValidator<ApplyEditsCom
 public sealed class ApplyEditsHandler(
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     IGitContextService gitContextService,
+    IGitIgnoreMatcher gitIgnoreMatcher,
     IAtomicEditEngine atomicEditEngine,
     ISystemControlState controlState,
     ISessionRuleStore sessionRuleStore,
@@ -183,12 +184,15 @@ public sealed class ApplyEditsHandler(
             ct).ConfigureAwait(false);
 
         var containsDelete = plan.Files.Any(f => string.Equals(f.Op, "delete", StringComparison.OrdinalIgnoreCase));
+        var isLoopBreakerTriggered = loopBreaker.GetStatus().Triggered;
 
         // Gate 3 Precedence: SessionRule > Workspace.AutoApproveOverride (AlwaysAsk / Safe) > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
         string decision;
         string decisionReason;
 
-        var matchedRule = sessionRuleStore.TryMatchApplyEdits(workspace.Alias, touchedFiles, containsDelete);
+        var matchedRule = isLoopBreakerTriggered
+            ? null
+            : sessionRuleStore.TryMatchApplyEdits(workspace.Alias, touchedFiles, containsDelete);
         if (matchedRule is not null)
         {
             decision = "SESSION";
@@ -247,6 +251,70 @@ public sealed class ApplyEditsHandler(
         }
 
         // Gate 5: Per-Workspace Write Lock, TOCTOU BaseFileHash re-check, atomic write + journaled rollback
+        // Re-verify Gate 1-2 invariants immediately before commit (closes TOCTOU during Gate 4 wait)
+        if (controlState.IsPaused)
+        {
+            return Result<ApplyEditsOutput>.Failure(
+                HaspraErrorCodes.HaspraPaused,
+                gate: 1,
+                message: "Haspra is paused by user.");
+        }
+
+        await using (var freshDb = await dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false))
+        {
+            var freshWorkspace = await freshDb.Workspaces
+                .AsNoTracking()
+                .FirstOrDefaultAsync(w => w.Alias == request.Workspace, ct)
+                .ConfigureAwait(false);
+
+            if (freshWorkspace is null)
+            {
+                return Result<ApplyEditsOutput>.Failure(
+                    HaspraErrorCodes.WorkspaceNotFound,
+                    gate: 2,
+                    message: $"Workspace '{request.Workspace}' is no longer registered.");
+            }
+
+            if (!freshWorkspace.Enabled)
+            {
+                return Result<ApplyEditsOutput>.Failure(
+                    HaspraErrorCodes.WorkspaceDisabled,
+                    gate: 2,
+                    message: $"Workspace '{freshWorkspace.Alias}' was disabled before commit.");
+            }
+
+            if (string.Equals(freshWorkspace.Policy, "ReadOnly", StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<ApplyEditsOutput>.Failure(
+                    HaspraErrorCodes.WorkspaceReadOnly,
+                    gate: 2,
+                    message: $"Workspace '{freshWorkspace.Alias}' is configured as ReadOnly; apply_edits is forbidden.");
+            }
+
+            var rootComparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (!string.Equals(Path.GetFullPath(freshWorkspace.RootPath), Path.GetFullPath(workspace.RootPath), rootComparison))
+            {
+                return Result<ApplyEditsOutput>.Failure(
+                    HaspraErrorCodes.ConflictModifiedOnDisk,
+                    gate: 2,
+                    message: $"Workspace '{freshWorkspace.Alias}' root path changed during approval; re-prepare edits.",
+                    retryable: true);
+            }
+
+            var freshBranchInfo = await gitContextService
+                .GetBranchInfoAsync(freshWorkspace.RootPath, freshWorkspace.GetProtectedBranches(), ct)
+                .ConfigureAwait(false);
+            if (freshBranchInfo.IsOnProtectedBranch)
+            {
+                return Result<ApplyEditsOutput>.Failure(
+                    HaspraErrorCodes.ProtectedBranch,
+                    gate: 2,
+                    message: $"Mutations are blocked on protected branch '{freshBranchInfo.CurrentBranch}' in workspace '{freshWorkspace.Alias}'.");
+            }
+        }
+
         var commitRes = await atomicEditEngine
             .CommitAsync(workspace.Alias, workspace.RootPath, plan, ct)
             .ConfigureAwait(false);
@@ -262,6 +330,11 @@ public sealed class ApplyEditsHandler(
         if (commitRes.IsFailure)
         {
             return Result<ApplyEditsOutput>.Failure(commitRes.Error!);
+        }
+
+        if (commitRes.Value!.Files.Any(f => string.Equals(Path.GetFileName(f.Path), ".gitignore", StringComparison.OrdinalIgnoreCase)))
+        {
+            gitIgnoreMatcher.InvalidateCache(workspace.RootPath);
         }
 
         requestContext.AuditDecision = decision;

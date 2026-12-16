@@ -236,6 +236,39 @@ public sealed class AuthAndCliTests : IDisposable
         ctxUntrusted.Items[HaspraMcpBearerAuthenticationHandler.DirectPeerIsLoopbackItemKey] = false;
         ctxUntrusted.Request.Headers["CF-Connecting-IP"] = "203.0.113.42";
         Assert.Equal("198.51.100.99", HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(ctxUntrusted));
+
+        // Case 3: Malformed CF-Connecting-IP header is ignored and falls back to RemoteIpAddress
+        var ctxMalformed = new DefaultHttpContext();
+        ctxMalformed.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.55");
+        ctxMalformed.Items[HaspraMcpBearerAuthenticationHandler.DirectPeerIsLoopbackItemKey] = true;
+        ctxMalformed.Request.Headers["CF-Connecting-IP"] = "not-an-ip-injection";
+        Assert.Equal("198.51.100.55", HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(ctxMalformed));
+
+        // Case 4: TrustCloudflareHeaders = false ignores valid CF-Connecting-IP even from loopback peer
+        var ctxDisabled = new DefaultHttpContext();
+        ctxDisabled.Connection.RemoteIpAddress = IPAddress.Parse("198.51.100.55");
+        ctxDisabled.Items[HaspraMcpBearerAuthenticationHandler.DirectPeerIsLoopbackItemKey] = true;
+        ctxDisabled.Request.Headers["CF-Connecting-IP"] = "1.2.3.4";
+        Assert.Equal("198.51.100.55", HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(ctxDisabled, trustCloudflareHeaders: false));
+    }
+
+    [Fact]
+    public async Task BearerTokenAuthService_InvalidTokenFlood_ThrottlesDiskDpapiReloadWithCooldown()
+    {
+        var svc = CreateAuthService();
+        await svc.EnsureInitializedAsync();
+        var loadsAfterInit = svc.DiskReloadCount;
+
+        // 10 consecutive invalid tokens within < 1s without modifying secrets.dat
+        for (var i = 0; i < 10; i++)
+        {
+            var res = await svc.ValidateBearerTokenAsync($"haspra_live_invalid_flood_{i:D2}");
+            Assert.False(res.IsAuthenticated);
+        }
+
+        // At most 1 miss force-reload is allowed within the 2s cooldown window (never 10x DPAPI decrypts)
+        var extraLoads = svc.DiskReloadCount - loadsAfterInit;
+        Assert.True(extraLoads <= 1, $"Expected <= 1 disk reload during cooldown, got {extraLoads}.");
     }
 
 

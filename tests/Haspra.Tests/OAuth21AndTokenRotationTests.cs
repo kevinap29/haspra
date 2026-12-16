@@ -10,10 +10,12 @@ using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Core.Features.Security;
 using Haspra.Core.Mediator;
+using Haspra.Host.Authentication;
 using Haspra.Host.Cli;
 using Haspra.Host.Services;
 using Haspra.Security;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -498,6 +500,280 @@ public sealed class OAuth21AndTokenRotationTests : IDisposable
             Assert.Equal(1, badExit);
 
             await watcher.StopAsync(CancellationToken.None);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task OAuth21_TokenAndRevokeEndpoints_RateLimitAuditAndSseOnInvalidClient()
+    {
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var rateLimiter = _factory.Services.GetRequiredService<AuthFailureRateLimiter>();
+        rateLimiter.Reset();
+
+        var authSvc = _factory.Services.GetRequiredService<BearerTokenAuthService>();
+        var status = await authSvc.GetStatusAsync();
+        var clientId = status.OAuth.ClientId;
+
+        // Open SSE stream on :5101 to verify real-time audit_entry broadcast
+        using var sseCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var sseReq = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:5101/admin/api/stream");
+        using var sseRes = await client.SendAsync(sseReq, HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
+        Assert.Equal(HttpStatusCode.OK, sseRes.StatusCode);
+        using var sseReader = new StreamReader(await sseRes.Content.ReadAsStreamAsync(sseCts.Token));
+
+        // 10x invalid client_secret on /oauth/token from same IP -> all 401; 11th -> 429 + Retry-After: 60
+        const string attackerIp1 = "198.51.100.151";
+        for (var i = 0; i < 10; i++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/oauth/token")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["grant_type"] = "authorization_code",
+                    ["client_id"] = clientId,
+                    ["client_secret"] = "haspra_secret_wrong_" + i
+                })
+            };
+            req.Headers.Add("CF-Connecting-IP", attackerIp1);
+            using var res = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
+        }
+
+        using (var eleventhReq = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/oauth/token")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code",
+                ["client_id"] = clientId,
+                ["client_secret"] = "haspra_secret_wrong_11"
+            })
+        })
+        {
+            eleventhReq.Headers.Add("CF-Connecting-IP", attackerIp1);
+            using var eleventhRes = await client.SendAsync(eleventhReq);
+            Assert.Equal(HttpStatusCode.TooManyRequests, eleventhRes.StatusCode);
+            Assert.Equal("60", eleventhRes.Headers.GetValues("Retry-After").First());
+        }
+
+        // 10x invalid client_secret on /oauth/revoke from second IP -> 11th -> 429 + Retry-After: 60
+        const string attackerIp2 = "198.51.100.152";
+        for (var i = 0; i < 10; i++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/oauth/revoke")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["client_id"] = clientId,
+                    ["client_secret"] = "haspra_secret_wrong_rev_" + i,
+                    ["token"] = "haspra_rt_dummy"
+                })
+            };
+            req.Headers.Add("CF-Connecting-IP", attackerIp2);
+            using var res = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, res.StatusCode);
+        }
+
+        using (var eleventhRevReq = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:5100/oauth/revoke")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["client_id"] = clientId,
+                ["client_secret"] = "haspra_secret_wrong_rev_11",
+                ["token"] = "haspra_rt_dummy"
+            })
+        })
+        {
+            eleventhRevReq.Headers.Add("CF-Connecting-IP", attackerIp2);
+            using var eleventhRevRes = await client.SendAsync(eleventhRevReq);
+            Assert.Equal(HttpStatusCode.TooManyRequests, eleventhRevRes.StatusCode);
+            Assert.Equal("60", eleventhRevRes.Headers.GetValues("Retry-After").First());
+        }
+
+        // Verify SQLite audit_entries recorded AUTH_INVALID for both oauth_token and oauth_revoke
+        var dbFactory = _factory.Services.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var entries = await db.AuditEntries.AsNoTracking().ToListAsync();
+        Assert.Contains(entries, e => e.Tool == "oauth_token" && e.Decision == "BLOCKED" && e.ErrorCode == HaspraErrorCodes.AuthInvalid);
+        Assert.Contains(entries, e => e.Tool == "oauth_revoke" && e.Decision == "BLOCKED" && e.ErrorCode == HaspraErrorCodes.AuthInvalid);
+
+        // Verify SSE broadcast emitted real-time audit_entry containing AUTH_INVALID
+        var sawAuditSse = false;
+        while (!sseCts.IsCancellationRequested)
+        {
+            var line = await sseReader.ReadLineAsync(sseCts.Token);
+            if (line is null) break;
+            if (line.Contains("AUTH_INVALID", StringComparison.Ordinal) && line.Contains("oauth_token", StringComparison.Ordinal))
+            {
+                sawAuditSse = true;
+                break;
+            }
+        }
+
+        Assert.True(sawAuditSse, "Expected real-time SSE audit_entry event for oauth_token AUTH_INVALID.");
+    }
+
+    [Fact]
+    public async Task OAuth21_AuthorizeRateLimiter_FailClosedWhenBucketCapReached()
+    {
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var oauthSvc = _factory.Services.GetRequiredService<OAuth21Service>();
+        oauthSvc.ResetRateLimiterForTesting();
+
+        oauthSvc.FillRateLimitBucketsForTesting(10_000);
+        Assert.Equal(10_000, oauthSvc.RateLimitBucketCountForTesting);
+
+        using var req = new HttpRequestMessage(
+            HttpMethod.Get,
+            "http://127.0.0.1:5100/oauth/authorize?response_type=code&client_id=any_client");
+        req.Headers.Add("CF-Connecting-IP", "203.0.113.222");
+        using var res = await client.SendAsync(req);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, res.StatusCode);
+        Assert.Equal("60", res.Headers.GetValues("Retry-After").First());
+        Assert.Equal(10_000, oauthSvc.RateLimitBucketCountForTesting);
+
+        oauthSvc.ResetRateLimiterForTesting();
+    }
+
+    [Fact]
+    public async Task OAuth21_Authorize_Returns503WhenHaspraIsPaused()
+    {
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var controlState = _factory.Services.GetRequiredService<ISystemControlState>();
+        var oauthSvc = _factory.Services.GetRequiredService<OAuth21Service>();
+        oauthSvc.ResetRateLimiterForTesting();
+
+        controlState.SetPaused(true);
+        try
+        {
+            using var req = new HttpRequestMessage(
+                HttpMethod.Get,
+                "http://127.0.0.1:5100/oauth/authorize?response_type=code&client_id=any_client");
+            req.Headers.Add("CF-Connecting-IP", "198.51.100.205");
+            using var res = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, res.StatusCode);
+            Assert.Contains("Haspra is paused by user", await res.Content.ReadAsStringAsync());
+        }
+        finally
+        {
+            controlState.SetPaused(false);
+        }
+    }
+
+    [Fact]
+    public async Task OAuth21_RevokeAllSessions_InvalidatesPendingAuthorizationCodes()
+    {
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var authSvc = _factory.Services.GetRequiredService<BearerTokenAuthService>();
+        var gate = _factory.Services.GetRequiredService<IApprovalGateService>();
+        var oauthSvc = _factory.Services.GetRequiredService<OAuth21Service>();
+        oauthSvc.ResetRateLimiterForTesting();
+
+        var rotated = await authSvc.RotateOAuthClientSecretAsync("revoke_now");
+        var (verifier, challenge) = CreatePkcePair();
+        const string redirectUri = "http://127.0.0.1:6274/oauth/cb";
+
+        var authorizeUrl =
+            $"http://127.0.0.1:5100/oauth/authorize?response_type=code&client_id={Uri.EscapeDataString(rotated.ClientId)}" +
+            $"&redirect_uri={Uri.EscapeDataString(redirectUri)}&scope=mcp%3Atools&code_challenge={Uri.EscapeDataString(challenge)}&code_challenge_method=S256";
+
+        using var authReq = new HttpRequestMessage(HttpMethod.Get, authorizeUrl);
+        authReq.Headers.Add("CF-Connecting-IP", "198.51.100.211");
+        using var authRes = await client.SendAsync(authReq);
+        Assert.Equal(HttpStatusCode.OK, authRes.StatusCode);
+        var html = await authRes.Content.ReadAsStringAsync();
+        var cookieValue = ExtractCookieValue(Assert.Single(authRes.Headers.GetValues("Set-Cookie")), OAuth21Service.PollCookieName);
+        var reqId = Regex.Match(html, @"/oauth/authorize/(oar_[a-f0-9]+)/status").Groups[1].Value;
+
+        var card = gate.GetPendingApprovals().Single(p => p.Tool == "oauth_authorize" && p.RequestId == reqId);
+        Assert.True((await gate.ResolveAsync(card.Id, "once")).IsSuccess);
+
+        string? authCode = null;
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (DateTime.UtcNow < deadline)
+        {
+            using var pollReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:5100/oauth/authorize/{reqId}/status");
+            pollReq.Headers.Add("Cookie", $"{OAuth21Service.PollCookieName}={cookieValue}");
+            using var pollRes = await client.SendAsync(pollReq);
+            using var doc = JsonDocument.Parse(await pollRes.Content.ReadAsStringAsync());
+            if (doc.RootElement.GetProperty("status").GetString() == "approved")
+            {
+                var redir = doc.RootElement.GetProperty("redirectUrl").GetString()!;
+                authCode = Uri.UnescapeDataString(Regex.Match(redir, @"[?&]code=([^&]+)").Groups[1].Value);
+                break;
+            }
+            await Task.Delay(25);
+        }
+        Assert.False(string.IsNullOrWhiteSpace(authCode));
+
+        // Revoke all OAuth sessions via Mediator -> must ALSO invalidate pending authorization_code!
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var revRes = await mediator.SendAsync(new RevokeOAuthSessionsCommand());
+            Assert.True(revRes.IsSuccess);
+        }
+
+        using var tokenRes = await PostFormAsync(client, "http://127.0.0.1:5100/oauth/token", new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code",
+            ["client_id"] = rotated.ClientId,
+            ["client_secret"] = rotated.PlaintextClientSecret,
+            ["code"] = authCode!,
+            ["redirect_uri"] = redirectUri,
+            ["code_verifier"] = verifier
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, tokenRes.StatusCode);
+        Assert.Contains("invalid_grant", await tokenRes.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task BearerTokenAuthService_CliRotateThenDaemonMutation_DoesNotOverwriteCliPat()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "haspra-lost-update-" + Guid.NewGuid().ToString("N")[..10]);
+        var dataDir = Path.Combine(tempRoot, "data");
+        Directory.CreateDirectory(dataDir);
+
+        try
+        {
+            var paths = new HaspraPathProvider(dataDir);
+            var protector = OperatingSystem.IsWindows()
+                ? (ISecretProtector)new WindowsDpapiSecretProtector()
+                : new UnixFileModeSecretProtector();
+            var opts = Options.Create(new HaspraOptions());
+            var pathGuard = new WorkspacePathGuard(paths);
+
+            var daemonAuth = new BearerTokenAuthService(paths, protector, opts, NullLogger<BearerTokenAuthService>.Instance);
+            await daemonAuth.EnsureInitializedAsync();
+
+            // Wait briefly so filesystem LastWriteTimeUtc advances cleanly on all platforms
+            await Task.Delay(30);
+
+            // External CLI rotates PAT directly on disk
+            var cliAuth = new BearerTokenAuthService(paths, protector, opts, NullLogger<BearerTokenAuthService>.Instance);
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await CliCommandHandler.TryHandleAsync(
+                ["token", "rotate", "--mode", "revoke_now"],
+                paths, cliAuth, pathGuard, opts, CancellationToken.None, stdout, stderr);
+            Assert.Equal(0, exit);
+
+            var cliPat = Regex.Match(stdout.ToString(), @"Static Bearer PAT\s*:\s*(haspra_live_[A-Za-z0-9_-]+)").Groups[1].Value;
+            Assert.StartsWith("haspra_live_", cliPat);
+
+            // Before any FileSystemWatcher event fires, daemon mutates secrets.dat via OAuth operations
+            var session = await daemonAuth.IssueOAuthSessionAsync("gemini.google.com");
+            Assert.StartsWith("haspra_at_", session.AccessToken);
+            _ = await daemonAuth.RotateOAuthClientSecretAsync("revoke_now");
+
+            // CLI-rotated PAT MUST still be valid (not clobbered by stale daemon cache!)
+            var patCheck = await daemonAuth.ValidateBearerTokenAsync(cliPat);
+            Assert.True(patCheck.IsAuthenticated, "CLI-rotated PAT was overwritten by stale daemon secrets.dat cache!");
+            Assert.True((await daemonAuth.ValidateBearerTokenAsync(session.AccessToken)).IsAuthenticated);
         }
         finally
         {

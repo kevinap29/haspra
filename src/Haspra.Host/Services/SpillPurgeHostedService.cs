@@ -12,11 +12,27 @@ public sealed class SpillPurgeHostedService(
     IActiveProcessRegistry activeProcessRegistry,
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     ISpillCacheStore spillCacheStore,
-    ILogger<SpillPurgeHostedService> logger) : IHostedService
+    ILogger<SpillPurgeHostedService> logger,
+    IHostApplicationLifetime? lifetime = null) : IHostedService
 {
     private int _stopped;
+    private int _finalized;
+    private bool _registeredStoppedCallback;
+    private CancellationTokenRegistration _stoppedRegistration;
 
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (lifetime is not null && !_registeredStoppedCallback)
+        {
+            _registeredStoppedCallback = true;
+            _stoppedRegistration = lifetime.ApplicationStopped.Register(() =>
+            {
+                FinalizeWalAndSpillsAsync().GetAwaiter().GetResult();
+            });
+        }
+
+        return Task.CompletedTask;
+    }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
@@ -49,7 +65,21 @@ public sealed class SpillPurgeHostedService(
             SafeLogWarning(ex, "Error terminating active process trees during graceful shutdown.");
         }
 
-        // 3. Checkpoint & close SQLite WAL connections cleanly
+        // Fallback for direct StopAsync invocation in unit tests (when ApplicationStopped will not fire)
+        if (!_registeredStoppedCallback)
+        {
+            await FinalizeWalAndSpillsAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task FinalizeWalAndSpillsAsync()
+    {
+        if (Interlocked.Exchange(ref _finalized, 1) == 1)
+        {
+            return;
+        }
+
+        // 3. Checkpoint & close SQLite WAL connections cleanly (after Kestrel drains active requests)
         try
         {
             await using var db = await dbContextFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
@@ -75,6 +105,7 @@ public sealed class SpillPurgeHostedService(
         // 4. Purge <cache>/spills/
         SafeLogInformation("Purging Haspra spill cache on graceful shutdown.");
         spillCacheStore.PurgeAll();
+        try { _stoppedRegistration.Dispose(); } catch { }
     }
 
     private void SafeLogInformation(string message)
