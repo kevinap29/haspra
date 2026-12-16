@@ -18,8 +18,26 @@ jobs:
     name: Build & Test
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout (SHA-256 compatible)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          REF_NAME: ${{ github.ref_name }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::${AUTH_HEADER}"
+          git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            clone --depth 1 --branch "$REF_NAME" --single-branch "$REPO_URL" .
+          ACTUAL_SHA=$(git rev-parse HEAD | tr -d '\r')
+          echo "Checked out ${REF_NAME} (${ACTUAL_SHA}, object-format=$(git rev-parse --show-object-format | tr -d '\r'))"
+          if [ -n "$EXPECTED_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out SHA ($ACTUAL_SHA) does not match github.sha ($EXPECTED_SHA)"
+            exit 1
+          fi
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
@@ -57,8 +75,26 @@ jobs:
             binary: haspra
             is_windows: false
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout (SHA-256 compatible)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          REF_NAME: ${{ github.ref_name }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::${AUTH_HEADER}"
+          git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            clone --depth 1 --branch "$REF_NAME" --single-branch "$REPO_URL" .
+          ACTUAL_SHA=$(git rev-parse HEAD | tr -d '\r')
+          echo "Checked out ${REF_NAME} (${ACTUAL_SHA}, object-format=$(git rev-parse --show-object-format | tr -d '\r'))"
+          if [ -n "$EXPECTED_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out SHA ($ACTUAL_SHA) does not match github.sha ($EXPECTED_SHA)"
+            exit 1
+          fi
 
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
