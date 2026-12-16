@@ -41,7 +41,7 @@ printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL --pr
 **Updating later (uses the same env var; `Authorization` is automatically stripped on CDN redirects):**
 ```bash
 haspra update --check
-haspra update --restart
+haspra update          # Auto-restarts installed daemon (use --no-restart to skip, or --restart to force even when up to date)
 ```
 </details>
 
@@ -55,11 +55,15 @@ Configures your public HTTPS domain (`PublicMcpUrl`, `AllowedHosts`), proxy/tunn
 ### 3. Start as Background Service
 
 ```bash
-# Windows (hidden logon task — no Admin/UAC required) or macOS (LaunchAgent)
+# Windows (truly hidden logon task via %SystemRoot%\System32\conhost.exe --headless — no Admin/UAC required) or macOS (LaunchAgent)
 haspra service install
 
 # Optional: also manage Cloudflare Named Tunnel in the background
 haspra service install --with-tunnel <tunnel-name-or-uuid>
+
+# Restart or inspect installed daemon service (Windows / Linux systemd / macOS launchd)
+haspra service restart
+haspra service status
 
 # Linux VPS (systemd — automatically uses SUDO_USER, never runs daemon as root)
 sudo haspra service install
@@ -79,7 +83,11 @@ Haspra's running daemon stays **100% offline** (zero silent background self-exec
 # Check if a newer release exists (no download)
 haspra update --check
 
-# Download, verify SHA-256 against SHA256SUMS.txt, atomically swap binary, and restart service
+# Download, verify SHA-256 against SHA256SUMS.txt, atomically swap binary, and auto-restart installed daemon
+haspra update
+
+# Skip automatic service restart, or force restart even when already up to date
+haspra update --no-restart
 haspra update --restart
 ```
 
@@ -118,8 +126,8 @@ haspra --help                                           # Show CLI subcommands
 haspra setup                                            # Interactive config, tunnel, workspace & secret setup
 haspra init                                             # Create default config.json & secrets.dat
 haspra check-config                                     # Validate config.json, workspaces & SDLC bundle
-haspra service install|uninstall|status [--with-tunnel <id>] [--user] [--dry-run]
-haspra update [--check] [--version vX.Y.Z] [--restart]  # Explicit SHA-256-verified self-updater
+haspra service install|uninstall|restart|status [--with-tunnel <id>] [--user] [--dry-run]
+haspra update [--check] [--version vX.Y.Z] [--restart|--no-restart]  # Explicit SHA-256-verified self-updater (auto-restarts daemon)
 haspra token rotate --mode grace_10m|revoke_now         # Rotate Static Bearer PAT
 haspra                                                  # Run daemon in foreground (initializes haspra.db)
 ```

@@ -107,8 +107,9 @@ public sealed class CliDxAndUpdateTests : IDisposable
             Assert.Equal(0, exit);
             var help = stdout.ToString();
             Assert.Contains("setup", help, StringComparison.Ordinal);
-            Assert.Contains("service", help, StringComparison.Ordinal);
+            Assert.Contains("haspra service <install|uninstall|restart|status>", help, StringComparison.Ordinal);
             Assert.Contains("update", help, StringComparison.Ordinal);
+            Assert.Contains("--no-restart", help, StringComparison.Ordinal);
             Assert.Contains("check-config", help, StringComparison.Ordinal);
             Assert.Contains("token rotate", help, StringComparison.Ordinal);
             Assert.Equal(string.Empty, stderr.ToString());
@@ -568,11 +569,48 @@ public sealed class CliDxAndUpdateTests : IDisposable
         Assert.Equal(@"WORKSTATION\dev", principal.Element(ns + "UserId")?.Value);
         Assert.Equal("LeastPrivilege", principal.Element(ns + "RunLevel")?.Value);
         Assert.Equal("true", winDoc.Descendants(ns + "Hidden").Single().Value);
+        var execCommand = Assert.Single(winDoc.Descendants(ns + "Command"));
+        var execArguments = Assert.Single(winDoc.Descendants(ns + "Arguments"));
+        Assert.Equal(ServiceManagerCommand.WindowsHeadlessHostCommand, execCommand.Value);
+        Assert.Equal("--headless \"C:\\Users\\dev\\AppData\\Local\\Haspra\\bin\\haspra.exe\"", execArguments.Value);
+        Assert.DoesNotContain("<Command>conhost.exe</Command>", winXml, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("false", winDoc.Descendants(ns + "DisallowStartIfOnBatteries").Single().Value);
         Assert.Equal("false", winDoc.Descendants(ns + "StopIfGoingOnBatteries").Single().Value);
         Assert.Equal("PT0S", winDoc.Descendants(ns + "ExecutionTimeLimit").Single().Value);
         Assert.Equal("PT1M", winDoc.Descendants(ns + "RestartOnFailure").Single().Element(ns + "Interval")?.Value);
         Assert.Equal("3", winDoc.Descendants(ns + "RestartOnFailure").Single().Element(ns + "Count")?.Value);
+
+        // 1b. Direct generator with hiddenConsole: false emits direct <Command> and omits empty <Arguments>
+        var directWinXml = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe",
+            string.Empty,
+            "Haspra Daemon Direct",
+            @"C:\Users\dev\AppData\Local\Haspra\bin",
+            userId: @"WORKSTATION\dev",
+            hiddenConsole: false);
+        XDocument directWinDoc;
+        using (var directStream = new MemoryStream(Encoding.Unicode.GetBytes(directWinXml)))
+        {
+            directWinDoc = XDocument.Load(directStream);
+        }
+        Assert.Equal(
+            @"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe",
+            Assert.Single(directWinDoc.Descendants(ns + "Command")).Value);
+        Assert.Empty(directWinDoc.Descendants(ns + "Arguments"));
+
+        // 1c. Reject double-quote, trailing backslash, and control characters in executablePath (command-line breakout prevention)
+        Assert.Throws<ArgumentException>(() => ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Users\dev\bad""quote\haspra.exe",
+            string.Empty,
+            "Haspra Daemon"));
+        Assert.Throws<ArgumentException>(() => ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Haspra\",
+            string.Empty,
+            "Haspra Daemon"));
+        Assert.Throws<ArgumentException>(() => ServiceManagerCommand.BuildWindowsTaskXml(
+            "C:\\Users\\dev\\bad\nline\\haspra.exe",
+            string.Empty,
+            "Haspra Daemon"));
 
         // 2. Direct generator validation: Linux systemd (system vs --user + SUDO_USER resolution)
         Assert.Equal("alice", ServiceManagerCommand.ResolveLinuxSystemRunAsUser("alice", "root"));
@@ -612,7 +650,75 @@ public sealed class CliDxAndUpdateTests : IDisposable
         Assert.Contains("<string>/Users/dev/.local/bin/haspra</string>", plist, StringComparison.Ordinal);
         Assert.Contains("/Users/dev/Library/Logs/Haspra/com.haspra.daemon.stdout.log", plist, StringComparison.Ordinal);
 
-        // 4. Dry-run CLI execution with --with-tunnel across all 3 OS targets
+        // 4. Service CLI 'restart --dry-run' across Windows, Linux (system & --user), and macOS
+        using (var svcDryOut = new StringWriter())
+        using (var svcDryErr = new StringWriter())
+        {
+            var svcDryExit = await ServiceManagerCommand.ExecuteAsync(
+                ["service", "restart", "--dry-run"],
+                svcDryOut,
+                svcDryErr,
+                CancellationToken.None,
+                targetOsOverride: "windows",
+                executablePathOverride: @"C:\Haspra\haspra.exe");
+            Assert.Equal(0, svcDryExit);
+            Assert.Equal(string.Empty, svcDryErr.ToString());
+            var outText = svcDryOut.ToString();
+            Assert.Contains("schtasks.exe /End /TN HaspraDaemon", outText, StringComparison.Ordinal);
+            Assert.Contains("schtasks.exe /Run /TN HaspraDaemon", outText, StringComparison.Ordinal);
+        }
+
+        using (var linSysOut = new StringWriter())
+        using (var linSysErr = new StringWriter())
+        {
+            var linSysExit = await ServiceManagerCommand.ExecuteAsync(
+                ["service", "restart", "--dry-run"],
+                linSysOut,
+                linSysErr,
+                CancellationToken.None,
+                targetOsOverride: "linux",
+                executablePathOverride: "/usr/local/bin/haspra");
+            Assert.Equal(0, linSysExit);
+            Assert.Equal(string.Empty, linSysErr.ToString());
+            var outText = linSysOut.ToString();
+            Assert.Contains("systemctl restart haspra.service", outText, StringComparison.Ordinal);
+            Assert.DoesNotContain("--user", outText, StringComparison.Ordinal);
+        }
+
+        using (var linUserOut = new StringWriter())
+        using (var linUserErr = new StringWriter())
+        {
+            var linUserExit = await ServiceManagerCommand.ExecuteAsync(
+                ["service", "restart", "--user", "--dry-run"],
+                linUserOut,
+                linUserErr,
+                CancellationToken.None,
+                targetOsOverride: "linux",
+                executablePathOverride: "/home/dev/.local/bin/haspra");
+            Assert.Equal(0, linUserExit);
+            Assert.Equal(string.Empty, linUserErr.ToString());
+            Assert.Contains("systemctl --user restart haspra.service", linUserOut.ToString(), StringComparison.Ordinal);
+        }
+
+        using (var macRestartOut = new StringWriter())
+        using (var macRestartErr = new StringWriter())
+        {
+            var macRestartExit = await ServiceManagerCommand.ExecuteAsync(
+                ["service", "restart", "--dry-run"],
+                macRestartOut,
+                macRestartErr,
+                CancellationToken.None,
+                targetOsOverride: "macos",
+                executablePathOverride: "/Users/dev/.local/bin/haspra");
+            Assert.Equal(0, macRestartExit);
+            Assert.Equal(string.Empty, macRestartErr.ToString());
+            var outText = macRestartOut.ToString();
+            Assert.Contains("launchctl unload ", outText, StringComparison.Ordinal);
+            Assert.Contains("launchctl load -w ", outText, StringComparison.Ordinal);
+            Assert.Contains("com.haspra.daemon.plist", outText, StringComparison.Ordinal);
+        }
+
+        // 5. Dry-run CLI execution with --with-tunnel across all 3 OS targets
         using (var outWin = new StringWriter())
         using (var errWin = new StringWriter())
         {
@@ -627,7 +733,10 @@ public sealed class CliDxAndUpdateTests : IDisposable
             var text = outWin.ToString();
             Assert.Contains("HaspraDaemon", text, StringComparison.Ordinal);
             Assert.Contains("HaspraCloudflared", text, StringComparison.Ordinal);
-            Assert.Contains("tunnel run haspra-prod-01", text, StringComparison.Ordinal);
+            Assert.Contains(ServiceManagerCommand.WindowsHeadlessHostCommand, text, StringComparison.Ordinal);
+            Assert.Contains("--headless \"C:\\Haspra\\haspra.exe\"", text, StringComparison.Ordinal);
+            Assert.Contains("--headless \"cloudflared.exe\" tunnel run haspra-prod-01", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("<Command>conhost.exe</Command>", text, StringComparison.OrdinalIgnoreCase);
         }
 
         using (var outLin = new StringWriter())
@@ -1560,6 +1669,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
             Assert.Contains("HASPRA_GITHUB_TOKEN", usage, StringComparison.Ordinal);
             Assert.Contains("GITHUB_TOKEN", usage, StringComparison.Ordinal);
             Assert.Contains("GH_TOKEN", usage, StringComparison.Ordinal);
+            Assert.Contains("--restart", usage, StringComparison.Ordinal);
+            Assert.Contains("--no-restart", usage, StringComparison.Ordinal);
             Assert.DoesNotContain("--token", usage, StringComparison.Ordinal);
         }
         finally
@@ -1568,6 +1679,327 @@ public sealed class CliDxAndUpdateTests : IDisposable
             Environment.SetEnvironmentVariable("GITHUB_TOKEN", origGithub);
             Environment.SetEnvironmentVariable("GH_TOKEN", origGh);
         }
+    }
+
+    [Fact]
+    public async Task SelfUpdate_AutoRestartFlags_FollowsRestartMatrix_AndRejectsConflictingFlags()
+    {
+        var oldBytes = Encoding.UTF8.GetBytes("OLD_HASPRA_BINARY_v0.3.2");
+        var newWinBytes = Encoding.UTF8.GetBytes("NEW_HASPRA_BINARY_v0.9.0");
+        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newWinBytes));
+        var zipSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
+
+        var targetWinExe = Path.Combine(_tempRoot, "restart-matrix", "haspra.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetWinExe)!);
+
+        using var handler = BuildReleaseMockHandler(
+            "v0.9.0",
+            assetName: "haspra-win-x64.zip",
+            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+            assetBytes: zipBytes,
+            sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
+            sumsText: $"{zipSha}  haspra-win-x64.zip\n");
+
+        // Case 1: Default 'haspra update' (new version) calls restartServiceOverride once with quietWhenMissing == true
+        {
+            await File.WriteAllBytesAsync(targetWinExe, oldBytes);
+            var restartCalls = new List<bool>();
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"],
+                stdout, stderr, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "",
+                restartServiceOverride: (_, _, quietWhenMissing, _) =>
+                {
+                    restartCalls.Add(quietWhenMissing);
+                    return Task.FromResult(true);
+                });
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+            Assert.Equal([true], restartCalls);
+            Assert.Equal(newWinBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // Case 2: 'haspra update --no-restart' (new version) does NOT call restartServiceOverride
+        {
+            await File.WriteAllBytesAsync(targetWinExe, oldBytes);
+            var restartCalls = new List<bool>();
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update", "--no-restart"],
+                stdout, stderr, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "",
+                restartServiceOverride: (_, _, quietWhenMissing, _) =>
+                {
+                    restartCalls.Add(quietWhenMissing);
+                    return Task.FromResult(true);
+                });
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+            Assert.Empty(restartCalls);
+            Assert.Equal(newWinBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // Case 3: 'haspra update --restart' (new version) calls restartServiceOverride once with quietWhenMissing == false
+        {
+            await File.WriteAllBytesAsync(targetWinExe, oldBytes);
+            var restartCalls = new List<bool>();
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update", "--restart"],
+                stdout, stderr, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "",
+                restartServiceOverride: (_, _, quietWhenMissing, _) =>
+                {
+                    restartCalls.Add(quietWhenMissing);
+                    return Task.FromResult(true);
+                });
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+            Assert.Equal([false], restartCalls);
+        }
+
+        // Case 4: 'haspra update' (already up to date) does NOT call restartServiceOverride
+        {
+            var restartCalls = new List<bool>();
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"],
+                stdout, stderr, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.9.0",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "",
+                restartServiceOverride: (_, _, quietWhenMissing, _) =>
+                {
+                    restartCalls.Add(quietWhenMissing);
+                    return Task.FromResult(true);
+                });
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+            Assert.Contains("already up to date", stdout.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(restartCalls);
+        }
+
+        // Case 5: 'haspra update --restart' (already up to date) calls restartServiceOverride once with quietWhenMissing == false
+        {
+            var restartCalls = new List<bool>();
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update", "--restart"],
+                stdout, stderr, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.9.0",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "",
+                restartServiceOverride: (_, _, quietWhenMissing, _) =>
+                {
+                    restartCalls.Add(quietWhenMissing);
+                    return Task.FromResult(true);
+                });
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+            Assert.Equal([false], restartCalls);
+        }
+
+        // Case 6: 'haspra update --restart --no-restart' (both orders) fails with exit 1 and zero network/restart calls
+        foreach (var conflictingArgs in new[]
+        {
+            new[] { "update", "--restart", "--no-restart" },
+            new[] { "update", "--no-restart", "--restart" }
+        })
+        {
+            var httpCalls = 0;
+            var restartCalls = new List<bool>();
+            using var countingHandler = new MockHttpMessageHandler(_ =>
+            {
+                httpCalls++;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            });
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                conflictingArgs,
+                stdout, stderr, CancellationToken.None,
+                httpHandler: countingHandler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "",
+                restartServiceOverride: (_, _, quietWhenMissing, _) =>
+                {
+                    restartCalls.Add(quietWhenMissing);
+                    return Task.FromResult(true);
+                });
+
+            Assert.Equal(1, exit);
+            Assert.Equal(0, httpCalls);
+            Assert.Empty(restartCalls);
+            Assert.Contains("Options '--restart' and '--no-restart' cannot be combined.", stderr.ToString(), StringComparison.Ordinal);
+        }
+
+        // Case 7: 'haspra update --check --restart' never calls restartServiceOverride
+        {
+            var restartCalls = new List<bool>();
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update", "--check", "--restart"],
+                stdout, stderr, CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "",
+                restartServiceOverride: (_, _, quietWhenMissing, _) =>
+                {
+                    restartCalls.Add(quietWhenMissing);
+                    return Task.FromResult(true);
+                });
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+            Assert.Empty(restartCalls);
+        }
+    }
+
+    [Fact]
+    public async Task SelfUpdate_WindowsLockedOldBackup_FallsBackToUniqueOldFile_AndCleanupRemovesAll()
+    {
+        var v1Bytes = Encoding.UTF8.GetBytes("HASPRA_WIN_V1");
+        var v2Bytes = Encoding.UTF8.GetBytes("HASPRA_WIN_V2");
+        var v3Bytes = Encoding.UTF8.GetBytes("HASPRA_WIN_V3");
+
+        var v2Zip = CreateZipArchiveBytes(("haspra.exe", v2Bytes));
+        var v2Sha = Convert.ToHexStringLower(SHA256.HashData(v2Zip));
+        var v3Zip = CreateZipArchiveBytes(("haspra.exe", v3Bytes));
+        var v3Sha = Convert.ToHexStringLower(SHA256.HashData(v3Zip));
+
+        var binDir = Path.Combine(_tempRoot, "win-locked-old");
+        Directory.CreateDirectory(binDir);
+        var targetWinExe = Path.Combine(binDir, "haspra.exe");
+        await File.WriteAllBytesAsync(targetWinExe, v1Bytes);
+
+        // Update 1 (v0.3.2 -> v0.9.0): moves v1 to haspra.exe.old and installs v2
+        using (var handlerV2 = BuildReleaseMockHandler(
+            "v0.9.0",
+            assetName: "haspra-win-x64.zip",
+            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+            assetBytes: v2Zip,
+            sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
+            sumsText: $"{v2Sha}  haspra-win-x64.zip\n"))
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exit1 = await SelfUpdateCommand.ExecuteAsync(
+                ["update", "--no-restart"],
+                stdout, stderr, CancellationToken.None,
+                httpHandler: handlerV2,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "");
+
+            Assert.Equal(0, exit1);
+            Assert.Equal(string.Empty, stderr.ToString());
+            Assert.Equal(v2Bytes, await File.ReadAllBytesAsync(targetWinExe));
+            Assert.True(File.Exists(targetWinExe + ".old"));
+        }
+
+        string fallbackBackupPath;
+        using (var handlerV3 = BuildReleaseMockHandler(
+            "v0.9.1",
+            assetName: "haspra-win-x64.zip",
+            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.1/haspra-win-x64.zip",
+            assetBytes: v3Zip,
+            sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.1/SHA256SUMS.txt",
+            sumsText: $"{v3Sha}  haspra-win-x64.zip\n"))
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                // Lock haspra.exe.old exclusively (simulating still-running old daemon process on Windows)
+                using var lockStream = new FileStream(targetWinExe + ".old", FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+                var exit2 = await SelfUpdateCommand.ExecuteAsync(
+                    ["update", "--no-restart"],
+                    stdout, stderr, CancellationToken.None,
+                    httpHandler: handlerV3,
+                    currentVersionOverride: "0.9.0",
+                    targetExecutablePathOverride: targetWinExe,
+                    targetRidOverride: "win-x64",
+                    githubTokenOverride: "");
+
+                Assert.Equal(0, exit2);
+                Assert.Equal(string.Empty, stderr.ToString());
+                Assert.Equal(v3Bytes, await File.ReadAllBytesAsync(targetWinExe));
+
+                var fallbackBackups = Directory.GetFiles(binDir, "haspra.exe.*.old");
+                fallbackBackupPath = Assert.Single(fallbackBackups);
+                Assert.Equal(v2Bytes, await File.ReadAllBytesAsync(fallbackBackupPath));
+            }
+            else
+            {
+                // On POSIX (Linux/macOS), FileShare.None advisory flock does not block unlink(); verify the second update
+                // succeeds cleanly and seed a simulated fallback sibling backup to verify CleanupStaleBackupBinary.
+                var exit2 = await SelfUpdateCommand.ExecuteAsync(
+                    ["update", "--no-restart"],
+                    stdout, stderr, CancellationToken.None,
+                    httpHandler: handlerV3,
+                    currentVersionOverride: "0.9.0",
+                    targetExecutablePathOverride: targetWinExe,
+                    targetRidOverride: "win-x64",
+                    githubTokenOverride: "");
+
+                Assert.Equal(0, exit2);
+                Assert.Equal(string.Empty, stderr.ToString());
+                Assert.Equal(v3Bytes, await File.ReadAllBytesAsync(targetWinExe));
+                Assert.True(File.Exists(targetWinExe + ".old"));
+
+                fallbackBackupPath = $"{targetWinExe}.{Guid.NewGuid():N}.old";
+                await File.WriteAllBytesAsync(fallbackBackupPath, v2Bytes);
+                Assert.True(File.Exists(fallbackBackupPath));
+            }
+        }
+
+        // After lock is released, CleanupStaleBackupBinary removes both haspra.exe.old and haspra.exe.<guid>.old
+        SelfUpdateCommand.CleanupStaleBackupBinary(targetWinExe);
+        Assert.False(File.Exists(targetWinExe + ".old"));
+        Assert.False(File.Exists(fallbackBackupPath));
+        Assert.Empty(Directory.GetFiles(binDir, "haspra.exe.*.old"));
+        Assert.Equal(v3Bytes, await File.ReadAllBytesAsync(targetWinExe));
     }
 
     private static bool HasUtf8Bom(byte[] bytes) =>
