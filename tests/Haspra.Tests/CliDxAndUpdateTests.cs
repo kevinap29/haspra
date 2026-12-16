@@ -541,16 +541,16 @@ public sealed class CliDxAndUpdateTests : IDisposable
     [Fact]
     public async Task ServiceManager_DryRun_GeneratesValidWindowsTaskXml_LinuxSystemd_AndMacOsPlist()
     {
-        // 1. Direct generator validation: Windows Task XML (UTF-8 declaration matching UTF-8 bytes + UserId in LogonTrigger & Principal)
+        // 1. Direct generator validation: Windows Task XML (UTF-16 declaration matching UTF-16LE bytes for schtasks/MSXML6 + UserId in LogonTrigger & Principal)
         var winXml = ServiceManagerCommand.BuildWindowsTaskXml(
             @"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe",
             string.Empty,
             "Haspra Daemon",
             @"C:\Users\dev\AppData\Local\Haspra\bin",
             userId: @"WORKSTATION\dev");
-        Assert.Contains("encoding=\"utf-8\"", winXml, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("encoding=\"utf-16\"", winXml, StringComparison.OrdinalIgnoreCase);
         XDocument winDoc;
-        using (var winStream = new MemoryStream(Encoding.UTF8.GetBytes(winXml)))
+        using (var winStream = new MemoryStream(Encoding.Unicode.GetBytes(winXml)))
         {
             winDoc = XDocument.Load(winStream);
         }

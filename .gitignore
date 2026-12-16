@@ -21,3 +21,4 @@ secrets.dat
 *.env
 .env*
 appsettings.Secrets.json
+github_pat.txt

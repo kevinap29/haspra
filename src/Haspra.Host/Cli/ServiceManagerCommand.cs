@@ -127,13 +127,13 @@ public static partial class ServiceManagerCommand
         RejectControlChars(resolvedUserId, nameof(userId));
 
         const string taskNs = "http://schemas.microsoft.com/windows/2004/02/mit/task";
-        using var sw = new Utf8StringWriter();
+        using var sw = new StringWriter();
         var settings = new XmlWriterSettings
         {
             Indent = true,
             IndentChars = "  ",
             OmitXmlDeclaration = false,
-            Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
+            Encoding = Encoding.Unicode
         };
 
         using (var writer = XmlWriter.Create(sw, settings))
@@ -564,7 +564,8 @@ public static partial class ServiceManagerCommand
         var tempXmlPath = Path.Combine(Path.GetTempPath(), $"haspra-task-{Guid.NewGuid():N}.xml");
         try
         {
-            await File.WriteAllTextAsync(tempXmlPath, taskXml, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct).ConfigureAwait(false);
+            // Windows schtasks.exe loads /XML into a UTF-16 COM BSTR for MSXML6; write UTF-16LE with BOM matching encoding="utf-16".
+            await File.WriteAllTextAsync(tempXmlPath, taskXml, Encoding.Unicode, ct).ConfigureAwait(false);
 
             var create = await RunProcessAsync(
                 "schtasks.exe",

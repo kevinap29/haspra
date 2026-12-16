@@ -40,8 +40,22 @@ curl -fsSL https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/insta
 
 > **Install versi tertentu / folder custom:** Set env var `HASPRA_VERSION=v1.0.0` atau `HASPRA_INSTALL_DIR=...` sebelum menjalankan installer, atau unduh manual dari halaman [GitHub Releases](https://github.com/kevinap29/haspra/releases).
 
-#### Jika Repo Bersifat Private (Collaborator dengan Akses `Read`)
-Setiap collaborator cukup membuat **Fine-Grained PAT** miliknya sendiri khusus repo `kevinap29/haspra` dengan izin minimal **`Contents: Read-only`**, lalu set env var `HASPRA_GITHUB_TOKEN` (atau `GITHUB_TOKEN` / `GH_TOKEN`):
+#### Jika Repo Bersifat Private (Owner / Collaborator dengan Akses `Read`)
+
+##### Cara Membuat Fine-Grained PAT (`github_pat_...`) di GitHub
+Setiap user (owner maupun collaborator yang sudah diberi akses **Read** ke repo `kevinap29/haspra`) wajib membuat token dari **akun GitHub masing-masing** *(jangan pernah share PAT antar user)*:
+
+1. Login ke GitHub, klik foto profil di pojok kanan atas → **Settings** → **Developer settings** *(paling bawah di sidebar kiri)* → **Personal access tokens** → **Fine-grained tokens** *(atau buka langsung `https://github.com/settings/personal-access-tokens/new`)*.
+2. Klik **Generate new token**, lalu isi:
+   - **Token name:** mis. `haspra-release-read`
+   - **Expiration:** pilih masa berlaku (mis. 90 hari / custom)
+   - **Resource owner:** pilih akun pemilik repo (`kevinap29`, atau akun lo sendiri bila repo ada di akun lo; pastikan collaborator sudah menerima undangan repo terlebih dulu)
+   - **Repository access:** pilih **Only select repositories** → pilih **`kevinap29/haspra`**
+   - **Permissions → Repository permissions → Contents:** ubah ke **`Read-only`** *(otomatis mengaktifkan `Metadata: Read-only`; tidak perlu izin lain)*
+3. Klik **Generate token**, lalu langsung **copy** string yang berawalan **`github_pat_...`** *(hanya ditampilkan 1 kali)*.
+
+##### Jalankan Installer dengan Token Tersebut
+Set environment variable `HASPRA_GITHUB_TOKEN` (atau `GITHUB_TOKEN` / `GH_TOKEN`) pada sesi terminal, lalu jalankan installer:
 
 - **Windows (PowerShell):**
   ```powershell
@@ -53,7 +67,8 @@ Setiap collaborator cukup membuat **Fine-Grained PAT** miliknya sendiri khusus r
   export GITHUB_TOKEN="github_pat_..."
   printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL --proto '=https' --tlsv1.2 -K - https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.sh | bash
   ```
-*(Saat mengunduh asset release, installer & `haspra update` otomatis mengambil via `assets[].url` dan men-strip header `Authorization` saat redirect `302` ke CDN GitHub.)*
+
+> **Tips untuk `haspra update` nanti:** Saat ingin mengecek/install rilis baru di repo private, cukup set `$env:GITHUB_TOKEN = "github_pat_..."` (Windows) atau `export GITHUB_TOKEN="github_pat_..."` (Linux/macOS) di terminal lalu jalankan `haspra update --restart`. *(Installer & `haspra update` otomatis mengambil via `assets[].url` dan men-strip header `Authorization` saat redirect `302` ke CDN GitHub.)*
 
 ---
 
