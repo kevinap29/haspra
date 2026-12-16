@@ -7,25 +7,189 @@ param(
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-function Assert-TrustedGitHubUrl {
-    param([string]$Url)
+function Assert-TrustedHttpsUrl {
+    param(
+        [string]$Url,
+        [string[]]$AllowedHosts
+    )
 
     if ([string]::IsNullOrWhiteSpace($Url)) {
         throw 'Download URL is empty.'
     }
 
-    $uri = [Uri]$Url
+    $uri = $null
+    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) {
+        throw "Invalid download URL '$Url'."
+    }
+
     if ($uri.Scheme -ne 'https') {
         throw "Untrusted URL scheme '$($uri.Scheme)' for '$Url'. HTTPS is required."
     }
 
-    $trustedHosts = @(
+    if (-not [string]::IsNullOrEmpty($uri.UserInfo)) {
+        throw "Untrusted URL containing userinfo for '$Url'."
+    }
+
+    if (-not $uri.IsDefaultPort) {
+        throw "Untrusted non-default port '$($uri.Port)' for '$Url'."
+    }
+
+    if ($AllowedHosts -notcontains $uri.Host.ToLowerInvariant()) {
+        throw "Untrusted download host '$($uri.Host)' for '$Url'."
+    }
+}
+
+function Assert-TrustedGitHubUrl {
+    param([string]$Url)
+
+    Assert-TrustedHttpsUrl -Url $Url -AllowedHosts @(
         'github.com',
+        'api.github.com',
         'objects.githubusercontent.com',
         'release-assets.githubusercontent.com'
     )
-    if ($trustedHosts -notcontains $uri.Host.ToLowerInvariant()) {
-        throw "Untrusted download host '$($uri.Host)' for '$Url'."
+}
+
+function Assert-TrustedCdnDownloadUrl {
+    param([string]$Url)
+
+    Assert-TrustedHttpsUrl -Url $Url -AllowedHosts @(
+        'objects.githubusercontent.com',
+        'release-assets.githubusercontent.com',
+        'github.com'
+    )
+}
+
+function Resolve-GitHubToken {
+    $candidates = @(
+        $env:HASPRA_GITHUB_TOKEN,
+        $env:GITHUB_TOKEN,
+        $env:GH_TOKEN
+    )
+
+    foreach ($candidate in $candidates) {
+        if ([string]::IsNullOrEmpty($candidate)) {
+            continue
+        }
+
+        if ($candidate -match '[\x00-\x1F\x7F]') {
+            throw 'GitHub token contains invalid control characters.'
+        }
+
+        $trimmed = $candidate.Trim()
+        if (-not [string]::IsNullOrEmpty($trimmed)) {
+            return $trimmed
+        }
+    }
+
+    return $null
+}
+
+function Get-HttpStatusCodeFromException {
+    param([System.Exception]$Exception)
+
+    $current = $Exception
+    while ($current) {
+        $respProp = $current.PSObject.Properties['Response']
+        if ($respProp -and $respProp.Value) {
+            $statusProp = $respProp.Value.PSObject.Properties['StatusCode']
+            if ($statusProp -and $null -ne $statusProp.Value) {
+                return [int]$statusProp.Value
+            }
+        }
+        $current = $current.InnerException
+    }
+
+    return $null
+}
+
+function Invoke-GitHubReleaseAssetDownload {
+    param(
+        [pscustomobject]$Asset,
+        [string]$OutFile,
+        [string]$GitHubToken,
+        [string]$Repo
+    )
+
+    if ([string]::IsNullOrEmpty($GitHubToken)) {
+        $downloadUrl = $Asset.browser_download_url
+        Assert-TrustedGitHubUrl -Url $downloadUrl
+        Invoke-WebRequest -Uri $downloadUrl -OutFile $OutFile -Headers @{ 'User-Agent' = 'haspra-installer' } -UseBasicParsing
+        return
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Asset.url)) {
+        throw "Release asset '$($Asset.name)' is missing an API 'url' required for authenticated download."
+    }
+    $assetApiUrl = $Asset.url
+    Assert-TrustedHttpsUrl -Url $assetApiUrl -AllowedHosts @('api.github.com')
+
+    $request = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($assetApiUrl)
+    $request.Method = 'GET'
+    $request.AllowAutoRedirect = $false
+    $request.UserAgent = 'haspra-installer'
+    $request.Accept = 'application/octet-stream'
+    $request.Headers['Authorization'] = "Bearer $GitHubToken"
+    $request.Headers['X-GitHub-Api-Version'] = '2022-11-28'
+
+    $response = $null
+    $redirectLocation = $null
+    try {
+        try {
+            $response = [System.Net.HttpWebResponse]$request.GetResponse()
+        }
+        catch [System.Net.WebException] {
+            if ($_.Exception.Response) {
+                $response = [System.Net.HttpWebResponse]$_.Exception.Response
+            }
+            else {
+                throw
+            }
+        }
+
+        $statusCode = [int]$response.StatusCode
+        if ($statusCode -in @(301, 302, 303, 307, 308)) {
+            $redirectLocation = $response.Headers['Location']
+            if ([string]::IsNullOrWhiteSpace($redirectLocation)) {
+                throw "GitHub API returned HTTP $statusCode without a Location header for '$assetApiUrl'."
+            }
+            Assert-TrustedCdnDownloadUrl -Url $redirectLocation
+        }
+        elseif ($statusCode -eq 200) {
+            $responseStream = $response.GetResponseStream()
+            try {
+                $fileStream = [System.IO.File]::Create($OutFile)
+                try {
+                    $responseStream.CopyTo($fileStream)
+                }
+                finally {
+                    $fileStream.Dispose()
+                }
+            }
+            finally {
+                if ($responseStream) {
+                    $responseStream.Dispose()
+                }
+            }
+        }
+        elseif ($statusCode -eq 404) {
+            throw "Release asset not found (HTTP 404) at '$assetApiUrl'. Hint: Verify that your GitHub token has access to '$Repo' with 'Contents: Read-only' permission and that a release is published."
+        }
+        elseif ($statusCode -eq 401 -or $statusCode -eq 403) {
+            throw "GitHub API rejected authentication while downloading release asset (HTTP $statusCode). Verify that your HASPRA_GITHUB_TOKEN / GITHUB_TOKEN / GH_TOKEN is valid and has 'Contents: Read-only' permission on '$Repo'."
+        }
+        else {
+            throw "Failed to download release asset from '$assetApiUrl' (HTTP $statusCode)."
+        }
+    }
+    finally {
+        if ($response) {
+            $response.Dispose()
+        }
+    }
+
+    if ($redirectLocation) {
+        Invoke-WebRequest -Uri $redirectLocation -OutFile $OutFile -Headers @{ 'User-Agent' = 'haspra-installer' } -UseBasicParsing
     }
 }
 
@@ -47,7 +211,17 @@ function Invoke-SchtasksSafe {
     }
 }
 
-$headers = @{ 'User-Agent' = 'haspra-installer' }
+$githubToken = Resolve-GitHubToken
+
+$apiHeaders = @{
+    'User-Agent'           = 'haspra-installer'
+    'Accept'               = 'application/vnd.github+json'
+    'X-GitHub-Api-Version' = '2022-11-28'
+}
+if ($githubToken) {
+    $apiHeaders['Authorization'] = "Bearer $githubToken"
+}
+
 $apiUrl = if ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq 'latest') {
     "https://api.github.com/repos/$Repo/releases/latest"
 }
@@ -56,7 +230,26 @@ else {
 }
 
 Write-Host "Fetching release metadata from $apiUrl ..." -ForegroundColor Cyan
-$release = Invoke-RestMethod -Uri $apiUrl -Headers $headers
+try {
+    $release = Invoke-RestMethod -Uri $apiUrl -Headers $apiHeaders
+}
+catch {
+    $statusCode = Get-HttpStatusCodeFromException -Exception $_.Exception
+    if ($statusCode -eq 404 -and -not $githubToken) {
+        throw "Release not found (HTTP 404) at '$apiUrl'. If '$Repo' is a private repository, set HASPRA_GITHUB_TOKEN, GITHUB_TOKEN, or GH_TOKEN (Fine-Grained PAT with Contents: Read-only)."
+    }
+    if ($statusCode -eq 404 -and $githubToken) {
+        throw "Release not found (HTTP 404) at '$apiUrl'. Hint: Verify that your GitHub token has access to '$Repo' with 'Contents: Read-only' permission and that a release is published."
+    }
+    if (($statusCode -eq 401 -or $statusCode -eq 403) -and $githubToken) {
+        throw "GitHub API rejected authentication (HTTP $statusCode). Verify that your HASPRA_GITHUB_TOKEN / GITHUB_TOKEN / GH_TOKEN is valid and has 'Contents: Read-only' permission on '$Repo'."
+    }
+    if ($statusCode) {
+        throw "Failed to fetch release metadata from '$apiUrl' (HTTP $statusCode)."
+    }
+    throw
+}
+
 $tagName = $release.tag_name
 if ([string]::IsNullOrWhiteSpace($tagName)) {
     throw "Could not determine release tag from $apiUrl."
@@ -75,12 +268,6 @@ if (-not $sumsAsset) {
     throw "Release '$tagName' does not contain asset '$sumsName'."
 }
 
-$zipUrl = $zipAsset.browser_download_url
-$sumsUrl = $sumsAsset.browser_download_url
-
-Assert-TrustedGitHubUrl -Url $zipUrl
-Assert-TrustedGitHubUrl -Url $sumsUrl
-
 $tempDir = Join-Path $env:TEMP ("haspra-install-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
 
@@ -92,8 +279,8 @@ try {
     $stageDir = Join-Path $tempDir 'stage'
 
     Write-Host "Downloading $assetName ($tagName)..." -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -Headers $headers -UseBasicParsing
-    Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsPath -Headers $headers -UseBasicParsing
+    Invoke-GitHubReleaseAssetDownload -Asset $zipAsset -OutFile $zipPath -GitHubToken $githubToken -Repo $Repo
+    Invoke-GitHubReleaseAssetDownload -Asset $sumsAsset -OutFile $sumsPath -GitHubToken $githubToken -Repo $Repo
 
     $sumsContent = Get-Content -Path $sumsPath
     $expectedHash = $null

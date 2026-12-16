@@ -40,6 +40,21 @@ curl -fsSL https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/insta
 
 > **Install versi tertentu / folder custom:** Set env var `HASPRA_VERSION=v1.0.0` atau `HASPRA_INSTALL_DIR=...` sebelum menjalankan installer, atau unduh manual dari halaman [GitHub Releases](https://github.com/kevinap29/haspra/releases).
 
+#### Jika Repo Bersifat Private (Collaborator dengan Akses `Read`)
+Setiap collaborator cukup membuat **Fine-Grained PAT** miliknya sendiri khusus repo `kevinap29/haspra` dengan izin minimal **`Contents: Read-only`**, lalu set env var `HASPRA_GITHUB_TOKEN` (atau `GITHUB_TOKEN` / `GH_TOKEN`):
+
+- **Windows (PowerShell):**
+  ```powershell
+  $env:GITHUB_TOKEN = "github_pat_..."
+  irm https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.ps1 -Headers @{ Authorization = "Bearer $env:GITHUB_TOKEN" } | iex
+  ```
+- **Linux / macOS:**
+  ```bash
+  export GITHUB_TOKEN="github_pat_..."
+  printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL --proto '=https' --tlsv1.2 -K - https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.sh | bash
+  ```
+*(Saat mengunduh asset release, installer & `haspra update` otomatis mengambil via `assets[].url` dan men-strip header `Authorization` saat redirect `302` ke CDN GitHub.)*
+
 ---
 
 ### Langkah 2 — Konfigurasi Interaktif (`haspra setup`)

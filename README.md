@@ -21,6 +21,30 @@ curl -fsSL https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/insta
 ```
 *(No `.NET Runtime` required; automatically verifies `SHA256SUMS.txt`, installs to `PATH`, and runs `xattr` + ad-hoc `codesign` on macOS.)*
 
+<details>
+<summary><strong>Private Repository Access (Fine-Grained PAT: <code>Contents: Read-only</code>)</strong></summary>
+
+Each collaborator with **Read** access to `kevinap29/haspra` can install and update using their own Fine-Grained PAT scoped strictly to `kevinap29/haspra` with **`Contents: Read-only`** via environment variables (`HASPRA_GITHUB_TOKEN` → `GITHUB_TOKEN` → `GH_TOKEN`):
+
+**Windows (PowerShell):**
+```powershell
+$env:GITHUB_TOKEN = "github_pat_..."
+irm https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.ps1 -Headers @{ Authorization = "Bearer $env:GITHUB_TOKEN" } | iex
+```
+
+**Linux / macOS:**
+```bash
+export GITHUB_TOKEN="github_pat_..."
+printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL --proto '=https' --tlsv1.2 -K - https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.sh | bash
+```
+
+**Updating later (uses the same env var; `Authorization` is automatically stripped on CDN redirects):**
+```bash
+haspra update --check
+haspra update --restart
+```
+</details>
+
 ### 2. Interactive Setup Wizard
 
 ```bash

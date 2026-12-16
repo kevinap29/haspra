@@ -709,6 +709,7 @@ public sealed class CliDxAndUpdateTests : IDisposable
 
         using var handler = new MockHttpMessageHandler(req =>
         {
+            Assert.Null(req.Headers.Authorization);
             requestedUris.Add(req.RequestUri!.AbsoluteUri);
             if (req.RequestUri.AbsoluteUri.EndsWith("/releases/latest", StringComparison.Ordinal))
             {
@@ -730,7 +731,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 out1, err1, CancellationToken.None,
                 httpHandler: handler,
                 currentVersionOverride: "0.3.2",
-                targetRidOverride: "win-x64");
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(0, exit1);
             Assert.Equal(string.Empty, err1.ToString());
@@ -750,7 +752,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 out2, err2, CancellationToken.None,
                 httpHandler: handler,
                 currentVersionOverride: "0.9.0",
-                targetRidOverride: "win-x64");
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(0, exit2);
             Assert.Contains("up to date", out2.ToString(), StringComparison.OrdinalIgnoreCase);
@@ -765,7 +768,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 out3, err3, CancellationToken.None,
                 httpHandler: handler,
                 currentVersionOverride: "1.0.0",
-                targetRidOverride: "win-x64");
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(0, exit3);
             Assert.Contains("up to date", out3.ToString(), StringComparison.OrdinalIgnoreCase);
@@ -796,14 +800,30 @@ public sealed class CliDxAndUpdateTests : IDisposable
             html_url = "https://github.com/kevinap29/haspra/releases/tag/v0.9.0",
             assets = new[]
             {
-                new { name = "haspra-win-x64.zip", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" },
-                new { name = "haspra-linux-x64.tar.gz", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-linux-x64.tar.gz" },
-                new { name = "SHA256SUMS.txt", browser_download_url = "https://objects.githubusercontent.com/haspra/v0.9.0/SHA256SUMS.txt" }
+                new
+                {
+                    name = "haspra-win-x64.zip",
+                    url = "https://api.github.com/repos/kevinap29/haspra/releases/assets/201",
+                    browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip"
+                },
+                new
+                {
+                    name = "haspra-linux-x64.tar.gz",
+                    url = "https://api.github.com/repos/kevinap29/haspra/releases/assets/202",
+                    browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-linux-x64.tar.gz"
+                },
+                new
+                {
+                    name = "SHA256SUMS.txt",
+                    url = "https://api.github.com/repos/kevinap29/haspra/releases/assets/203",
+                    browser_download_url = "https://objects.githubusercontent.com/haspra/v0.9.0/SHA256SUMS.txt"
+                }
             }
         });
 
         using var handler = new MockHttpMessageHandler(req =>
         {
+            Assert.Null(req.Headers.Authorization);
             var uri = req.RequestUri!.AbsoluteUri;
             if (uri.EndsWith("/releases/latest", StringComparison.Ordinal))
             {
@@ -814,8 +834,10 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 };
             }
 
-            // Binary & checksum downloads must NOT carry GitHub JSON Accept header
+            // Public unauthenticated downloads must use browser_download_url and never carry GitHub JSON Accept or API version headers
+            Assert.DoesNotContain("/releases/assets/", uri, StringComparison.Ordinal);
             Assert.DoesNotContain(req.Headers.Accept, h => h.MediaType == "application/vnd.github+json");
+            Assert.False(req.Headers.Contains("X-GitHub-Api-Version"));
 
             if (uri.EndsWith("haspra-win-x64.zip", StringComparison.Ordinal))
             {
@@ -857,7 +879,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 httpHandler: handler,
                 currentVersionOverride: "0.3.2",
                 targetExecutablePathOverride: targetWinExe,
-                targetRidOverride: "win-x64");
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(0, exitWin);
             Assert.Equal(string.Empty, errWin.ToString());
@@ -885,7 +908,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 httpHandler: handler,
                 currentVersionOverride: "0.3.2",
                 targetExecutablePathOverride: targetLinBin,
-                targetRidOverride: "linux-x64");
+                targetRidOverride: "linux-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(0, exitLin);
             Assert.Equal(string.Empty, errLin.ToString());
@@ -922,7 +946,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
             var exit = await SelfUpdateCommand.ExecuteAsync(
                 ["update"], stdout, stderr, CancellationToken.None,
                 httpHandler: handler, currentVersionOverride: "0.3.2",
-                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(1, exit);
             Assert.Contains("SHA-256 verification FAILED", stderr.ToString(), StringComparison.Ordinal);
@@ -950,7 +975,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
             var exit = await SelfUpdateCommand.ExecuteAsync(
                 ["update"], stdout, stderr, CancellationToken.None,
                 httpHandler: handler, currentVersionOverride: "0.3.2",
-                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(1, exit);
             Assert.Contains("untrusted", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
@@ -986,7 +1012,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
             var exit = await SelfUpdateCommand.ExecuteAsync(
                 ["update"], stdout, stderr, CancellationToken.None,
                 httpHandler: handler, currentVersionOverride: "0.3.2",
-                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(1, exit);
             Assert.Contains("untrusted", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
@@ -1008,7 +1035,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
             var exit = await SelfUpdateCommand.ExecuteAsync(
                 ["update"], stdout, stderr, CancellationToken.None,
                 httpHandler: handler, currentVersionOverride: "0.3.2",
-                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(1, exit);
             Assert.Contains("SHA256SUMS.txt", stderr.ToString(), StringComparison.Ordinal);
@@ -1035,7 +1063,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
             var exit = await SelfUpdateCommand.ExecuteAsync(
                 ["update"], stdout, stderr, CancellationToken.None,
                 httpHandler: handler, currentVersionOverride: "0.3.2",
-                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64");
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(1, exit);
             Assert.Contains("Zip-Slip", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
@@ -1062,11 +1091,482 @@ public sealed class CliDxAndUpdateTests : IDisposable
             var exit = await SelfUpdateCommand.ExecuteAsync(
                 ["update"], stdout, stderr, CancellationToken.None,
                 httpHandler: handler, currentVersionOverride: "0.3.2",
-                targetExecutablePathOverride: targetLinBin, targetRidOverride: "linux-x64");
+                targetExecutablePathOverride: targetLinBin, targetRidOverride: "linux-x64",
+                githubTokenOverride: "");
 
             Assert.Equal(1, exit);
             Assert.Contains("Zip-Slip", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
             Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetLinBin));
+        }
+    }
+
+    [Fact]
+    public async Task SelfUpdate_PrivateRepo_WithGitHubToken_UsesApiAssetUrls_AndStripsAuthorizationOnCdnRedirect()
+    {
+        const string testToken = "ghp_test_private_token_12345";
+        var oldBytes = Encoding.UTF8.GetBytes("OLD_HASPRA_BINARY_v0.3.2");
+        var newWinBytes = Encoding.UTF8.GetBytes("NEW_PRIVATE_HASPRA_BINARY_v0.9.0");
+        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newWinBytes));
+        var zipSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
+        var sumsText = $"{zipSha}  haspra-win-x64.zip\n";
+
+        var checksumsApiUrl = "https://api.github.com/repos/kevinap29/haspra/releases/assets/101";
+        var zipApiUrl = "https://api.github.com/repos/kevinap29/haspra/releases/assets/102";
+        var signedChecksumsCdnUrl = "https://objects.githubusercontent.com/signed-checksums?sig=abc";
+        var signedArchiveCdnUrl = "https://objects.githubusercontent.com/signed-archive?sig=xyz";
+
+        var releaseJson = JsonSerializer.Serialize(new
+        {
+            tag_name = "v0.9.0",
+            html_url = "https://github.com/kevinap29/haspra/releases/tag/v0.9.0",
+            assets = new[]
+            {
+                new
+                {
+                    name = "SHA256SUMS.txt",
+                    url = checksumsApiUrl,
+                    browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt"
+                },
+                new
+                {
+                    name = "haspra-win-x64.zip",
+                    url = zipApiUrl,
+                    browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip"
+                }
+            }
+        });
+
+        var requestedUris = new List<string>();
+        using var handler = new MockHttpMessageHandler(req =>
+        {
+            var uri = req.RequestUri!.AbsoluteUri;
+            requestedUris.Add(uri);
+
+            if (uri.EndsWith("/releases/latest", StringComparison.Ordinal))
+            {
+                Assert.NotNull(req.Headers.Authorization);
+                Assert.Equal("Bearer", req.Headers.Authorization!.Scheme);
+                Assert.Equal(testToken, req.Headers.Authorization.Parameter);
+                Assert.Contains(req.Headers.Accept, h => h.MediaType == "application/vnd.github+json");
+                Assert.True(req.Headers.TryGetValues("X-GitHub-Api-Version", out var versions));
+                Assert.Contains("2022-11-28", versions);
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                };
+            }
+
+            if (string.Equals(uri, checksumsApiUrl, StringComparison.Ordinal))
+            {
+                Assert.NotNull(req.Headers.Authorization);
+                Assert.Equal("Bearer", req.Headers.Authorization!.Scheme);
+                Assert.Equal(testToken, req.Headers.Authorization.Parameter);
+                Assert.Contains(req.Headers.Accept, h => h.MediaType == "application/octet-stream");
+                Assert.True(req.Headers.TryGetValues("X-GitHub-Api-Version", out var versions));
+                Assert.Contains("2022-11-28", versions);
+
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri(signedChecksumsCdnUrl);
+                return redirect;
+            }
+
+            if (string.Equals(uri, zipApiUrl, StringComparison.Ordinal))
+            {
+                Assert.NotNull(req.Headers.Authorization);
+                Assert.Equal("Bearer", req.Headers.Authorization!.Scheme);
+                Assert.Equal(testToken, req.Headers.Authorization.Parameter);
+                Assert.Contains(req.Headers.Accept, h => h.MediaType == "application/octet-stream");
+                Assert.True(req.Headers.TryGetValues("X-GitHub-Api-Version", out var versions));
+                Assert.Contains("2022-11-28", versions);
+
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri(signedArchiveCdnUrl);
+                return redirect;
+            }
+
+            if (string.Equals(uri, signedChecksumsCdnUrl, StringComparison.Ordinal))
+            {
+                Assert.Null(req.Headers.Authorization);
+                Assert.Empty(req.Headers.Accept);
+                Assert.False(req.Headers.Contains("X-GitHub-Api-Version"));
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(sumsText, Encoding.UTF8, "text/plain")
+                };
+            }
+
+            if (string.Equals(uri, signedArchiveCdnUrl, StringComparison.Ordinal))
+            {
+                Assert.Null(req.Headers.Authorization);
+                Assert.Empty(req.Headers.Accept);
+                Assert.False(req.Headers.Contains("X-GitHub-Api-Version"));
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(zipBytes)
+                };
+            }
+
+            throw new InvalidOperationException($"Unexpected URL requested during private repo update: {uri}");
+        });
+
+        var targetWinExe = Path.Combine(_tempRoot, "bin-private-win", "haspra.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetWinExe)!);
+        await File.WriteAllBytesAsync(targetWinExe, oldBytes);
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var exit = await SelfUpdateCommand.ExecuteAsync(
+            ["update"],
+            stdout,
+            stderr,
+            CancellationToken.None,
+            httpHandler: handler,
+            currentVersionOverride: "0.3.2",
+            targetExecutablePathOverride: targetWinExe,
+            targetRidOverride: "win-x64",
+            githubTokenOverride: testToken);
+
+        Assert.Equal(0, exit);
+        Assert.Equal(string.Empty, stderr.ToString());
+        var outText = stdout.ToString();
+        Assert.Contains("SHA-256 verified", outText, StringComparison.Ordinal);
+        Assert.DoesNotContain(testToken, outText, StringComparison.Ordinal);
+        Assert.Equal(newWinBytes, await File.ReadAllBytesAsync(targetWinExe));
+        Assert.Equal(5, requestedUris.Count);
+        Assert.DoesNotContain(requestedUris, u => u.Contains("/releases/download/", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SelfUpdate_PrivateRepo_SecurityGuards_RejectUntrustedRedirect_ControlCharToken_AndNeverEchoToken()
+    {
+        var originalBytes = Encoding.UTF8.GetBytes("ORIGINAL_PRIVATE_UNTOUCHED_BINARY");
+        var targetWinExe = Path.Combine(_tempRoot, "sec-private-win", "haspra.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetWinExe)!);
+        await File.WriteAllBytesAsync(targetWinExe, originalBytes);
+
+        var validZip = CreateZipArchiveBytes(("haspra.exe", Encoding.UTF8.GetBytes("NEW_PAYLOAD")));
+        var goodHash = Convert.ToHexStringLower(SHA256.HashData(validZip));
+        var checksumsApiUrl = "https://api.github.com/repos/kevinap29/haspra/releases/assets/101";
+        var zipApiUrl = "https://api.github.com/repos/kevinap29/haspra/releases/assets/102";
+
+        // 1. Untrusted redirect from api.github.com asset endpoint -> fail closed, evil host NEVER receives a request
+        {
+            const string token = "ghp_private_redirect_guard_token";
+            var evilHostContacted = false;
+            var releaseJson = JsonSerializer.Serialize(new
+            {
+                tag_name = "v0.9.0",
+                assets = new[]
+                {
+                    new { name = "SHA256SUMS.txt", url = checksumsApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt" },
+                    new { name = "haspra-win-x64.zip", url = zipApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" }
+                }
+            });
+
+            using var handler = new MockHttpMessageHandler(req =>
+            {
+                var uri = req.RequestUri!.AbsoluteUri;
+                if (string.Equals(req.RequestUri.Host, "evil.example.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    evilHostContacted = true;
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                }
+
+                if (uri.EndsWith("/releases/latest", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                    };
+                }
+
+                if (string.Equals(uri, checksumsApiUrl, StringComparison.Ordinal))
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                    redirect.Headers.Location = new Uri("https://objects.githubusercontent.com/signed-sums");
+                    return redirect;
+                }
+
+                if (string.Equals(uri, "https://objects.githubusercontent.com/signed-sums", StringComparison.Ordinal))
+                {
+                    Assert.Null(req.Headers.Authorization);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent($"{goodHash}  haspra-win-x64.zip\n", Encoding.UTF8, "text/plain")
+                    };
+                }
+
+                if (string.Equals(uri, zipApiUrl, StringComparison.Ordinal))
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                    redirect.Headers.Location = new Uri("https://evil.example.com/haspra.zip");
+                    return redirect;
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"],
+                stdout,
+                stderr,
+                CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: token);
+
+            Assert.Equal(1, exit);
+            Assert.False(evilHostContacted);
+            var errText = stderr.ToString();
+            Assert.Contains("untrusted", errText, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(token, errText, StringComparison.Ordinal);
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // 2. Token containing control characters (\r\n or \0) -> fail-closed BEFORE any HTTP call, never echoed
+        foreach (var malformedToken in new[] { "ghp_bad\r\nX-Injected: 1", "ghp_bad\0null" })
+        {
+            var requestCount = 0;
+            using var handler = new MockHttpMessageHandler(_ =>
+            {
+                requestCount++;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            });
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"],
+                stdout,
+                stderr,
+                CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: malformedToken);
+
+            Assert.Equal(1, exit);
+            Assert.Equal(0, requestCount);
+            var errText = stderr.ToString();
+            Assert.NotEmpty(errText);
+            Assert.DoesNotContain("ghp_bad", errText, StringComparison.Ordinal);
+            Assert.DoesNotContain("X-Injected", errText, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, stdout.ToString());
+        }
+
+        // 3. HTTP 404 without token -> helpful private repo hint with HASPRA_GITHUB_TOKEN & Contents: Read-only
+        {
+            using var handler = new MockHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"],
+                stdout,
+                stderr,
+                CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "");
+
+            Assert.Equal(1, exit);
+            var errText = stderr.ToString();
+            Assert.Contains("HASPRA_GITHUB_TOKEN", errText, StringComparison.Ordinal);
+            Assert.Contains("Contents: Read-only", errText, StringComparison.Ordinal);
+        }
+
+        // 3b. HTTP 404 WITH token (e.g., fine-grained PAT lacks access to private repo) -> helpful hint, NEVER echo token
+        {
+            const string unauthorizedRepoToken = "github_pat_404_NO_REPO_ACCESS_SECRET";
+            using var handler = new MockHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"],
+                stdout,
+                stderr,
+                CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: unauthorizedRepoToken);
+
+            Assert.Equal(1, exit);
+            var errText = stderr.ToString();
+            Assert.Contains("Contents: Read-only", errText, StringComparison.Ordinal);
+            Assert.Contains("requested release exists", errText, StringComparison.Ordinal);
+            Assert.DoesNotContain(unauthorizedRepoToken, errText, StringComparison.Ordinal);
+            Assert.DoesNotContain(unauthorizedRepoToken, stdout.ToString(), StringComparison.Ordinal);
+        }
+
+        // 4. HTTP 401 (metadata) & 403 (asset) with token -> helpful Contents: Read-only hint, NEVER echo raw token
+        {
+            const string secretToken = "github_pat_SUPER_SECRET_NEVER_LOG";
+
+            // 4a. 401 on metadata fetch
+            using (var handler401 = new MockHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)))
+            using (var stdout = new StringWriter())
+            using (var stderr = new StringWriter())
+            {
+                var exit = await SelfUpdateCommand.ExecuteAsync(
+                    ["update"],
+                    stdout,
+                    stderr,
+                    CancellationToken.None,
+                    httpHandler: handler401,
+                    currentVersionOverride: "0.3.2",
+                    targetExecutablePathOverride: targetWinExe,
+                    targetRidOverride: "win-x64",
+                    githubTokenOverride: secretToken);
+
+                Assert.Equal(1, exit);
+                var errText = stderr.ToString();
+                Assert.Contains("Contents: Read-only", errText, StringComparison.Ordinal);
+                Assert.DoesNotContain(secretToken, errText, StringComparison.Ordinal);
+                Assert.DoesNotContain(secretToken, stdout.ToString(), StringComparison.Ordinal);
+            }
+
+            // 4b. 403 on asset download
+            var releaseJson = JsonSerializer.Serialize(new
+            {
+                tag_name = "v0.9.0",
+                assets = new[]
+                {
+                    new { name = "SHA256SUMS.txt", url = checksumsApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt" },
+                    new { name = "haspra-win-x64.zip", url = zipApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" }
+                }
+            });
+
+            using (var handler403 = new MockHttpMessageHandler(req =>
+            {
+                if (req.RequestUri!.AbsoluteUri.EndsWith("/releases/latest", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                    };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.Forbidden);
+            }))
+            using (var stdout = new StringWriter())
+            using (var stderr = new StringWriter())
+            {
+                var exit = await SelfUpdateCommand.ExecuteAsync(
+                    ["update"],
+                    stdout,
+                    stderr,
+                    CancellationToken.None,
+                    httpHandler: handler403,
+                    currentVersionOverride: "0.3.2",
+                    targetExecutablePathOverride: targetWinExe,
+                    targetRidOverride: "win-x64",
+                    githubTokenOverride: secretToken);
+
+                Assert.Equal(1, exit);
+                var errText = stderr.ToString();
+                Assert.Contains("Contents: Read-only", errText, StringComparison.Ordinal);
+                Assert.DoesNotContain(secretToken, errText, StringComparison.Ordinal);
+                Assert.DoesNotContain(secretToken, stdout.ToString(), StringComparison.Ordinal);
+            }
+        }
+
+        // 5. Reject --token CLI flag (tokens are env-var only to prevent shell history / ps leakage)
+        {
+            var requestCount = 0;
+            using var handler = new MockHttpMessageHandler(_ =>
+            {
+                requestCount++;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            });
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update", "--token", "ghp_cli_arg_forbidden"],
+                stdout,
+                stderr,
+                CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "");
+
+            Assert.Equal(1, exit);
+            Assert.Equal(0, requestCount);
+            Assert.Contains("Unknown option", stderr.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task SelfUpdate_ResolveGitHubToken_FollowsEnvPrecedence_AndOverrideRules()
+    {
+        var origHaspra = Environment.GetEnvironmentVariable("HASPRA_GITHUB_TOKEN");
+        var origGithub = Environment.GetEnvironmentVariable("GITHUB_TOKEN");
+        var origGh = Environment.GetEnvironmentVariable("GH_TOKEN");
+
+        try
+        {
+            Environment.SetEnvironmentVariable("HASPRA_GITHUB_TOKEN", null);
+            Environment.SetEnvironmentVariable("GITHUB_TOKEN", null);
+            Environment.SetEnvironmentVariable("GH_TOKEN", null);
+
+            // None set -> null
+            Assert.Null(SelfUpdateCommand.ResolveGitHubToken());
+
+            // GH_TOKEN alone
+            Environment.SetEnvironmentVariable("GH_TOKEN", "  gh_tok_3  ");
+            Assert.Equal("gh_tok_3", SelfUpdateCommand.ResolveGitHubToken());
+
+            // GITHUB_TOKEN overrides GH_TOKEN
+            Environment.SetEnvironmentVariable("GITHUB_TOKEN", "  github_tok_2  ");
+            Assert.Equal("github_tok_2", SelfUpdateCommand.ResolveGitHubToken());
+
+            // HASPRA_GITHUB_TOKEN overrides GITHUB_TOKEN & GH_TOKEN
+            Environment.SetEnvironmentVariable("HASPRA_GITHUB_TOKEN", "  haspra_tok_1  ");
+            Assert.Equal("haspra_tok_1", SelfUpdateCommand.ResolveGitHubToken());
+
+            // Whitespace-only higher-priority var falls through to next var
+            Environment.SetEnvironmentVariable("HASPRA_GITHUB_TOKEN", "   ");
+            Assert.Equal("github_tok_2", SelfUpdateCommand.ResolveGitHubToken());
+
+            // Explicit empty/whitespace override forces unauthenticated mode (null) even when env vars are set
+            Environment.SetEnvironmentVariable("HASPRA_GITHUB_TOKEN", "haspra_tok_1");
+            Assert.Null(SelfUpdateCommand.ResolveGitHubToken(""));
+            Assert.Null(SelfUpdateCommand.ResolveGitHubToken("   "));
+
+            // Explicit non-empty override wins over env vars and is trimmed
+            Assert.Equal("override_tok", SelfUpdateCommand.ResolveGitHubToken("  override_tok  "));
+
+            // Usage text documents env vars and does not advertise any --token CLI flag
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var helpExit = await SelfUpdateCommand.ExecuteAsync(["update", "--help"], stdout, stderr, CancellationToken.None);
+            Assert.Equal(0, helpExit);
+            var usage = stdout.ToString();
+            Assert.Contains("HASPRA_GITHUB_TOKEN", usage, StringComparison.Ordinal);
+            Assert.Contains("GITHUB_TOKEN", usage, StringComparison.Ordinal);
+            Assert.Contains("GH_TOKEN", usage, StringComparison.Ordinal);
+            Assert.DoesNotContain("--token", usage, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HASPRA_GITHUB_TOKEN", origHaspra);
+            Environment.SetEnvironmentVariable("GITHUB_TOKEN", origGithub);
+            Environment.SetEnvironmentVariable("GH_TOKEN", origGh);
         }
     }
 

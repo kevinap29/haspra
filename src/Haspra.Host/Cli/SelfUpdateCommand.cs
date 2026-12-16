@@ -19,11 +19,26 @@ public static partial class SelfUpdateCommand
     public const long MaxChecksumsBytes = 1L * 1024 * 1024;
     public const long MaxReleaseMetadataBytes = 2L * 1024 * 1024;
     private const int MaxRedirects = 5;
+    private const string GitHubApiHost = "api.github.com";
+    private const string GitHubApiVersion = "2022-11-28";
+    private const string PrivateRepo404Hint =
+        "Hint: If this is a private repository, set HASPRA_GITHUB_TOKEN (or GITHUB_TOKEN / GH_TOKEN) to a fine-grained PAT with 'Contents: Read-only' permission.";
+    private const string AuthenticatedRepo404Hint =
+        "Hint: Verify that your GitHub token has access to this repository with 'Contents: Read-only' permission and that the requested release exists.";
+    private const string InvalidGitHubTokenHint =
+        "Hint: Verify that your GitHub token is valid, not expired, and has 'Contents: Read-only' access to this repository.";
+
+    private static readonly string[] GitHubTokenEnvVars =
+    [
+        "HASPRA_GITHUB_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_TOKEN"
+    ];
 
     private static readonly HashSet<string> TrustedHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "github.com",
-        "api.github.com",
+        GitHubApiHost,
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com"
     };
@@ -225,6 +240,38 @@ public static partial class SelfUpdateCommand
         return false;
     }
 
+    public static string? ResolveGitHubToken(string? overrideToken = null)
+    {
+        if (overrideToken is not null)
+        {
+            return string.IsNullOrWhiteSpace(overrideToken) ? null : overrideToken.Trim();
+        }
+
+        foreach (var envVar in GitHubTokenEnvVars)
+        {
+            var value = Environment.GetEnvironmentVariable(envVar);
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value.Trim();
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsValidGitHubToken(string token)
+    {
+        foreach (var ch in token)
+        {
+            if (char.IsControl(ch) || char.IsWhiteSpace(ch) || ch > 0x7E)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public static async Task<int> ExecuteAsync(
         string[] args,
         TextWriter? stdout = null,
@@ -233,7 +280,8 @@ public static partial class SelfUpdateCommand
         HttpMessageHandler? httpHandler = null,
         string? currentVersionOverride = null,
         string? targetExecutablePathOverride = null,
-        string? targetRidOverride = null)
+        string? targetRidOverride = null,
+        string? githubTokenOverride = null)
     {
         var outWriter = stdout ?? Console.Out;
         var errWriter = stderr ?? Console.Error;
@@ -280,9 +328,17 @@ public static partial class SelfUpdateCommand
             return 1;
         }
 
+        var githubToken = ResolveGitHubToken(githubTokenOverride);
+        if (githubToken is not null && !IsValidGitHubToken(githubToken))
+        {
+            errWriter.WriteLine(
+                "Invalid GitHub token: token must not contain control characters, whitespace, or non-ASCII characters.");
+            return 1;
+        }
+
         var apiUrl = normalizedRequestedTag is null
-            ? $"https://api.github.com/repos/{DefaultRepository}/releases/latest"
-            : $"https://api.github.com/repos/{DefaultRepository}/releases/tags/{normalizedRequestedTag}";
+            ? $"https://{GitHubApiHost}/repos/{DefaultRepository}/releases/latest"
+            : $"https://{GitHubApiHost}/repos/{DefaultRepository}/releases/tags/{normalizedRequestedTag}";
 
         using var ownsHandler = httpHandler is null
             ? new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(15) }
@@ -310,18 +366,31 @@ public static partial class SelfUpdateCommand
                 apiUri,
                 MaxReleaseMetadataBytes,
                 ct,
-                acceptMediaType: "application/vnd.github+json").ConfigureAwait(false);
+                acceptMediaType: "application/vnd.github+json",
+                githubToken: githubToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            errWriter.WriteLine($"Failed to fetch release metadata from GitHub: {SanitizeErrorMessage(ex.Message, githubToken)}");
+            WriteGitHubAuthHintIfApplicable(
+                errWriter,
+                ex.StatusCode,
+                hasToken: githubToken is not null,
+                includePrivateRepo404Hint: true);
+            return 1;
         }
         catch (Exception ex)
         {
-            errWriter.WriteLine($"Failed to fetch release metadata from GitHub: {ex.Message}");
+            errWriter.WriteLine($"Failed to fetch release metadata from GitHub: {SanitizeErrorMessage(ex.Message, githubToken)}");
             return 1;
         }
 
         string tagName;
         string? htmlUrl;
-        string? assetDownloadUrl = null;
-        string? checksumsDownloadUrl = null;
+        string? assetApiUrl = null;
+        string? assetBrowserUrl = null;
+        string? checksumsApiUrl = null;
+        string? checksumsBrowserUrl = null;
 
         try
         {
@@ -335,22 +404,32 @@ public static partial class SelfUpdateCommand
             {
                 foreach (var asset in assetsProp.EnumerateArray())
                 {
-                    var name = asset.TryGetProperty("name", out var nProp) ? nProp.GetString() : null;
-                    var dlUrl = asset.TryGetProperty("browser_download_url", out var uProp) ? uProp.GetString() : null;
+                    var name = asset.TryGetProperty("name", out var nProp) && nProp.ValueKind == JsonValueKind.String
+                        ? nProp.GetString()
+                        : null;
+                    var apiAssetUrl = asset.TryGetProperty("url", out var apiUrlProp) && apiUrlProp.ValueKind == JsonValueKind.String
+                        ? apiUrlProp.GetString()
+                        : null;
+                    var browserUrl = asset.TryGetProperty("browser_download_url", out var browserUrlProp) && browserUrlProp.ValueKind == JsonValueKind.String
+                        ? browserUrlProp.GetString()
+                        : null;
+
                     if (string.Equals(name, assetName, StringComparison.Ordinal))
                     {
-                        assetDownloadUrl = dlUrl;
+                        assetApiUrl = apiAssetUrl;
+                        assetBrowserUrl = browserUrl;
                     }
                     else if (string.Equals(name, "SHA256SUMS.txt", StringComparison.Ordinal))
                     {
-                        checksumsDownloadUrl = dlUrl;
+                        checksumsApiUrl = apiAssetUrl;
+                        checksumsBrowserUrl = browserUrl;
                     }
                 }
             }
         }
         catch (Exception ex)
         {
-            errWriter.WriteLine($"Failed to parse GitHub release JSON: {ex.Message}");
+            errWriter.WriteLine($"Failed to parse GitHub release JSON: {SanitizeErrorMessage(ex.Message, githubToken)}");
             return 1;
         }
 
@@ -383,7 +462,16 @@ public static partial class SelfUpdateCommand
             return 0;
         }
 
-        // Step 3: Validate asset presence and Host Allowlist (Fail-Closed)
+        // Step 3: Select asset URLs (API URL for private/authenticated repos, browser URL for public) and validate Host Allowlist (Fail-Closed)
+        var hasGitHubToken = githubToken is not null;
+        var assetDownloadUrl = hasGitHubToken
+            ? (!string.IsNullOrWhiteSpace(assetApiUrl) ? assetApiUrl : assetBrowserUrl)
+            : assetBrowserUrl;
+        var checksumsDownloadUrl = hasGitHubToken
+            ? (!string.IsNullOrWhiteSpace(checksumsApiUrl) ? checksumsApiUrl : checksumsBrowserUrl)
+            : checksumsBrowserUrl;
+        var assetAcceptMediaType = hasGitHubToken ? "application/octet-stream" : null;
+
         if (string.IsNullOrWhiteSpace(assetDownloadUrl))
         {
             errWriter.WriteLine($"Release '{tagName}' does not contain required asset '{assetName}'.");
@@ -426,7 +514,13 @@ public static partial class SelfUpdateCommand
 
             // Step 4: Download SHA256SUMS.txt + Archive with strict size caps & redirect host allowlist
             outWriter.WriteLine($"Downloading {assetName} (v{latestSemVer})...");
-            var checksumsBytes = await DownloadBytesTrustedAsync(httpClient, checksumsUri, MaxChecksumsBytes, ct).ConfigureAwait(false);
+            var checksumsBytes = await DownloadBytesTrustedAsync(
+                httpClient,
+                checksumsUri,
+                MaxChecksumsBytes,
+                ct,
+                acceptMediaType: assetAcceptMediaType,
+                githubToken: githubToken).ConfigureAwait(false);
             var checksumsText = Encoding.UTF8.GetString(checksumsBytes);
 
             if (!TryParseChecksumForAsset(checksumsText, assetName, out var expectedHash))
@@ -435,7 +529,14 @@ public static partial class SelfUpdateCommand
                 return 1;
             }
 
-            await DownloadToFileTrustedAsync(httpClient, assetUri, archivePath, MaxArchiveBytes, ct).ConfigureAwait(false);
+            await DownloadToFileTrustedAsync(
+                httpClient,
+                assetUri,
+                archivePath,
+                MaxArchiveBytes,
+                ct,
+                acceptMediaType: assetAcceptMediaType,
+                githubToken: githubToken).ConfigureAwait(false);
 
             // Step 5: Constant-time SHA-256 verification (Fail-Closed)
             byte[] actualHash;
@@ -486,9 +587,19 @@ public static partial class SelfUpdateCommand
 
             return 0;
         }
+        catch (HttpRequestException ex)
+        {
+            errWriter.WriteLine($"Update failed: {SanitizeErrorMessage(ex.Message, githubToken)}");
+            WriteGitHubAuthHintIfApplicable(
+                errWriter,
+                ex.StatusCode,
+                hasToken: githubToken is not null,
+                includePrivateRepo404Hint: false);
+            return 1;
+        }
         catch (Exception ex)
         {
-            errWriter.WriteLine($"Update failed: {ex.Message}");
+            errWriter.WriteLine($"Update failed: {SanitizeErrorMessage(ex.Message, githubToken)}");
             return 1;
         }
         finally
@@ -497,14 +608,61 @@ public static partial class SelfUpdateCommand
         }
     }
 
+    private static void WriteGitHubAuthHintIfApplicable(
+        TextWriter errWriter,
+        HttpStatusCode? statusCode,
+        bool hasToken,
+        bool includePrivateRepo404Hint)
+    {
+        if (statusCode == HttpStatusCode.NotFound)
+        {
+            if (hasToken)
+            {
+                errWriter.WriteLine(AuthenticatedRepo404Hint);
+            }
+            else if (includePrivateRepo404Hint)
+            {
+                errWriter.WriteLine(PrivateRepo404Hint);
+            }
+
+            return;
+        }
+
+        if (hasToken && statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            errWriter.WriteLine(InvalidGitHubTokenHint);
+        }
+    }
+
+    private static string SanitizeErrorMessage(string? message, string? secret)
+    {
+        if (string.IsNullOrEmpty(message))
+        {
+            return string.Empty;
+        }
+
+        if (string.IsNullOrEmpty(secret))
+        {
+            return message;
+        }
+
+        return message.Replace(secret, "[REDACTED]", StringComparison.Ordinal);
+    }
+
     private static async Task<byte[]> DownloadBytesTrustedAsync(
         HttpClient client,
         Uri initialUri,
         long maxBytes,
         CancellationToken ct,
-        string? acceptMediaType = null)
+        string? acceptMediaType = null,
+        string? githubToken = null)
     {
-        using var response = await SendTrustedGetAsync(client, initialUri, ct, acceptMediaType).ConfigureAwait(false);
+        using var response = await SendTrustedGetAsync(
+            client,
+            initialUri,
+            ct,
+            acceptMediaType,
+            githubToken).ConfigureAwait(false);
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         using var ms = new MemoryStream();
         await CopyWithLimitAsync(stream, ms, maxBytes, ct).ConfigureAwait(false);
@@ -516,9 +674,16 @@ public static partial class SelfUpdateCommand
         Uri initialUri,
         string destinationPath,
         long maxBytes,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? acceptMediaType = null,
+        string? githubToken = null)
     {
-        using var response = await SendTrustedGetAsync(client, initialUri, ct, acceptMediaType: null).ConfigureAwait(false);
+        using var response = await SendTrustedGetAsync(
+            client,
+            initialUri,
+            ct,
+            acceptMediaType,
+            githubToken).ConfigureAwait(false);
         await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
         await using var fs = new FileStream(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
         await CopyWithLimitAsync(stream, fs, maxBytes, ct).ConfigureAwait(false);
@@ -528,7 +693,8 @@ public static partial class SelfUpdateCommand
         HttpClient client,
         Uri initialUri,
         CancellationToken ct,
-        string? acceptMediaType = null)
+        string? acceptMediaType = null,
+        string? githubToken = null)
     {
         var currentUri = initialUri;
         for (var hop = 0; hop <= MaxRedirects; hop++)
@@ -539,10 +705,21 @@ public static partial class SelfUpdateCommand
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Get, validatedUri);
-            if (!string.IsNullOrWhiteSpace(acceptMediaType))
+            var isGitHubApiHost = string.Equals(validatedUri.Host, GitHubApiHost, StringComparison.OrdinalIgnoreCase);
+            if (isGitHubApiHost)
             {
-                request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(acceptMediaType));
+                request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", GitHubApiVersion);
+                if (!string.IsNullOrWhiteSpace(githubToken))
+                {
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", githubToken);
+                }
+
+                if (!string.IsNullOrWhiteSpace(acceptMediaType))
+                {
+                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(acceptMediaType));
+                }
             }
+
             var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
 
             if (IsRedirectStatusCode(response.StatusCode) && response.Headers.Location is not null)
@@ -562,10 +739,14 @@ public static partial class SelfUpdateCommand
 
             if (!response.IsSuccessStatusCode)
             {
-                var status = (int)response.StatusCode;
+                var statusCode = response.StatusCode;
+                var status = (int)statusCode;
                 var reason = response.ReasonPhrase;
                 response.Dispose();
-                throw new HttpRequestException($"HTTP {status} {reason} while requesting '{validatedUri}'.");
+                throw new HttpRequestException(
+                    $"HTTP {status} {reason} while requesting '{validatedUri}'.",
+                    inner: null,
+                    statusCode: statusCode);
             }
 
             return response;
@@ -921,5 +1102,8 @@ public static partial class SelfUpdateCommand
         writer.WriteLine("  --check              Check latest GitHub Release without downloading");
         writer.WriteLine("  --version <vX.Y.Z>   Install a specific release version");
         writer.WriteLine("  --restart            Restart installed background service after updating");
+        writer.WriteLine("Environment (optional, for private repositories):");
+        writer.WriteLine("  HASPRA_GITHUB_TOKEN, GITHUB_TOKEN, or GH_TOKEN");
+        writer.WriteLine("                       Fine-grained GitHub PAT with 'Contents: Read-only' permission");
     }
 }
