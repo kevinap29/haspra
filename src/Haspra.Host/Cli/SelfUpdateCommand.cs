@@ -55,6 +55,7 @@ public static partial class SelfUpdateCommand
         public bool CheckOnly { get; set; }
         public string? RequestedVersion { get; set; }
         public bool RestartService { get; set; }
+        public bool NoRestart { get; set; }
     }
 
     public static void CleanupStaleBackupBinary(string? exePathOverride = null)
@@ -72,7 +73,19 @@ public static partial class SelfUpdateCommand
             var backupPath = exePath + ".old";
             if (File.Exists(backupPath))
             {
-                File.Delete(backupPath);
+                try { File.Delete(backupPath); } catch { }
+            }
+
+            var directory = Path.GetDirectoryName(exePath);
+            var fileName = Path.GetFileName(exePath);
+            if (!string.IsNullOrWhiteSpace(directory) &&
+                !string.IsNullOrWhiteSpace(fileName) &&
+                Directory.Exists(directory))
+            {
+                foreach (var staleBackup in Directory.EnumerateFiles(directory, $"{fileName}.*.old"))
+                {
+                    try { File.Delete(staleBackup); } catch { }
+                }
             }
         }
         catch
@@ -281,7 +294,8 @@ public static partial class SelfUpdateCommand
         string? currentVersionOverride = null,
         string? targetExecutablePathOverride = null,
         string? targetRidOverride = null,
-        string? githubTokenOverride = null)
+        string? githubTokenOverride = null,
+        Func<TextWriter, TextWriter, bool, CancellationToken, Task<bool>>? restartServiceOverride = null)
     {
         var outWriter = stdout ?? Console.Out;
         var errWriter = stderr ?? Console.Error;
@@ -459,6 +473,17 @@ public static partial class SelfUpdateCommand
         if (normalizedRequestedTag is null && cmp <= 0)
         {
             outWriter.WriteLine($"Haspra is already up to date (v{currentSemVer}).");
+            if (parsed.RestartService)
+            {
+                await TryRestartDaemonAfterUpdateAsync(
+                    outWriter,
+                    errWriter,
+                    quietWhenMissing: false,
+                    targetExecutablePathOverride,
+                    restartServiceOverride,
+                    ct).ConfigureAwait(false);
+            }
+
             return 0;
         }
 
@@ -580,9 +605,15 @@ public static partial class SelfUpdateCommand
 
             outWriter.WriteLine($"Updated Haspra to v{latestSemVer} at: {targetExePath}");
 
-            if (parsed.RestartService)
+            if (!parsed.NoRestart)
             {
-                await ServiceManagerCommand.TryRestartInstalledServiceAsync(outWriter, errWriter, ct).ConfigureAwait(false);
+                await TryRestartDaemonAfterUpdateAsync(
+                    outWriter,
+                    errWriter,
+                    quietWhenMissing: !parsed.RestartService,
+                    targetExecutablePathOverride,
+                    restartServiceOverride,
+                    ct).ConfigureAwait(false);
             }
 
             return 0;
@@ -606,6 +637,28 @@ public static partial class SelfUpdateCommand
         {
             try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
         }
+    }
+
+    private static Task<bool> TryRestartDaemonAfterUpdateAsync(
+        TextWriter outWriter,
+        TextWriter errWriter,
+        bool quietWhenMissing,
+        string? targetExecutablePathOverride,
+        Func<TextWriter, TextWriter, bool, CancellationToken, Task<bool>>? restartServiceOverride,
+        CancellationToken ct)
+    {
+        if (restartServiceOverride is not null)
+        {
+            return restartServiceOverride(outWriter, errWriter, quietWhenMissing, ct);
+        }
+
+        if (targetExecutablePathOverride is null)
+        {
+            return ServiceManagerCommand.TryRestartInstalledServiceAsync(outWriter, errWriter, ct, quietWhenMissing);
+        }
+
+        // Never touch a live OS service when targetExecutablePathOverride is set (unit tests) unless explicitly overridden.
+        return Task.FromResult(false);
     }
 
     private static void WriteGitHubAuthHintIfApplicable(
@@ -946,6 +999,11 @@ public static partial class SelfUpdateCommand
                     try { File.Delete(backupPath); } catch { }
                 }
 
+                if (File.Exists(backupPath))
+                {
+                    backupPath = $"{targetPath}.{Guid.NewGuid():N}.old";
+                }
+
                 var hadExisting = File.Exists(targetPath);
                 if (hadExisting)
                 {
@@ -1070,6 +1128,12 @@ public static partial class SelfUpdateCommand
                 continue;
             }
 
+            if (string.Equals(arg, "--no-restart", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed.NoRestart = true;
+                continue;
+            }
+
             if (string.Equals(arg, "--version", StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 >= args.Length)
@@ -1092,6 +1156,12 @@ public static partial class SelfUpdateCommand
             return false;
         }
 
+        if (parsed.RestartService && parsed.NoRestart)
+        {
+            error = "Options '--restart' and '--no-restart' cannot be combined.";
+            return false;
+        }
+
         return true;
     }
 
@@ -1101,7 +1171,8 @@ public static partial class SelfUpdateCommand
         writer.WriteLine("Options:");
         writer.WriteLine("  --check              Check latest GitHub Release without downloading");
         writer.WriteLine("  --version <vX.Y.Z>   Install a specific release version");
-        writer.WriteLine("  --restart            Restart installed background service after updating");
+        writer.WriteLine("  --restart            Restart installed background service (even if already up to date; verbose if none installed)");
+        writer.WriteLine("  --no-restart         Skip automatic background service restart after updating");
         writer.WriteLine("Environment (optional, for private repositories):");
         writer.WriteLine("  HASPRA_GITHUB_TOKEN, GITHUB_TOKEN, or GH_TOKEN");
         writer.WriteLine("                       Fine-grained GitHub PAT with 'Contents: Read-only' permission");

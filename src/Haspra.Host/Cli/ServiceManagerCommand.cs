@@ -7,12 +7,15 @@ namespace Haspra.Host.Cli;
 
 public static partial class ServiceManagerCommand
 {
+    public const string WindowsHeadlessHostCommand = @"%SystemRoot%\System32\conhost.exe";
     public const string WindowsDaemonTaskName = "HaspraDaemon";
     public const string WindowsTunnelTaskName = "HaspraCloudflared";
     public const string LinuxDaemonUnitName = "haspra.service";
     public const string LinuxTunnelUnitName = "haspra-cloudflared.service";
     public const string MacOsDaemonLabel = "com.haspra.daemon";
     public const string MacOsTunnelLabel = "com.haspra.cloudflared";
+
+    private static readonly TimeSpan WindowsStopSettleDelay = TimeSpan.FromMilliseconds(1500);
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", RegexOptions.CultureInvariant)]
     private static partial Regex TunnelIdentifierRegex();
@@ -30,6 +33,7 @@ public static partial class ServiceManagerCommand
     {
         Install,
         Uninstall,
+        Restart,
         Status
     }
 
@@ -105,12 +109,17 @@ public static partial class ServiceManagerCommand
         string arguments,
         string description,
         string? workingDirectory = null,
-        string? userId = null)
+        string? userId = null,
+        bool hiddenConsole = true)
     {
         if (string.IsNullOrWhiteSpace(executablePath))
             throw new ArgumentException("Executable path cannot be empty.", nameof(executablePath));
 
         RejectControlChars(executablePath, nameof(executablePath));
+        if (executablePath.Contains('"'))
+            throw new ArgumentException("Executable path cannot contain double-quote characters.", nameof(executablePath));
+        if (executablePath.TrimEnd().EndsWith('\\'))
+            throw new ArgumentException("Executable path cannot end with a trailing backslash.", nameof(executablePath));
         RejectControlChars(arguments, nameof(arguments));
         RejectControlChars(description, nameof(description));
         if (workingDirectory is not null) RejectControlChars(workingDirectory, nameof(workingDirectory));
@@ -182,13 +191,18 @@ public static partial class ServiceManagerCommand
             writer.WriteEndElement();
             writer.WriteEndElement();
 
+            var execCommand = hiddenConsole ? WindowsHeadlessHostCommand : executablePath;
+            var execArguments = hiddenConsole
+                ? BuildHiddenWindowsCommandLine(executablePath, arguments)
+                : arguments;
+
             writer.WriteStartElement("Actions", taskNs);
             writer.WriteAttributeString("Context", "Author");
             writer.WriteStartElement("Exec", taskNs);
-            writer.WriteElementString("Command", taskNs, executablePath);
-            if (!string.IsNullOrWhiteSpace(arguments))
+            writer.WriteElementString("Command", taskNs, execCommand);
+            if (!string.IsNullOrWhiteSpace(execArguments))
             {
-                writer.WriteElementString("Arguments", taskNs, arguments);
+                writer.WriteElementString("Arguments", taskNs, execArguments);
             }
             if (!string.IsNullOrWhiteSpace(workingDirectory))
             {
@@ -336,19 +350,28 @@ public static partial class ServiceManagerCommand
     public static async Task<bool> TryRestartInstalledServiceAsync(
         TextWriter stdout,
         TextWriter stderr,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool quietWhenMissing = false)
     {
         if (OperatingSystem.IsWindows())
         {
             var query = await RunProcessAsync("schtasks.exe", ["/Query", "/TN", WindowsDaemonTaskName], ct).ConfigureAwait(false);
             if (query.ExitCode != 0)
             {
-                stdout.WriteLine($"No installed Windows scheduled task '{WindowsDaemonTaskName}' found to restart.");
+                if (!quietWhenMissing)
+                {
+                    stdout.WriteLine($"No installed Windows scheduled task '{WindowsDaemonTaskName}' found to restart.");
+                }
+
                 return false;
             }
 
-            await RunProcessAsync("schtasks.exe", ["/End", "/TN", WindowsDaemonTaskName], ct).ConfigureAwait(false);
-            await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+            var stop = await RunProcessAsync("schtasks.exe", ["/End", "/TN", WindowsDaemonTaskName], ct).ConfigureAwait(false);
+            if (stop.ExitCode == 0)
+            {
+                await Task.Delay(WindowsStopSettleDelay, ct).ConfigureAwait(false);
+            }
+
             var start = await RunProcessAsync("schtasks.exe", ["/Run", "/TN", WindowsDaemonTaskName], ct).ConfigureAwait(false);
             if (start.ExitCode == 0)
             {
@@ -368,32 +391,20 @@ public static partial class ServiceManagerCommand
 
             if (File.Exists(userUnit))
             {
-                var res = await RunProcessAsync("systemctl", ["--user", "restart", LinuxDaemonUnitName], ct).ConfigureAwait(false);
-                if (res.ExitCode == 0)
-                {
-                    stdout.WriteLine($"Restarted user systemd service '{LinuxDaemonUnitName}'.");
-                    return true;
-                }
-
-                stderr.WriteLine($"Failed to restart user systemd service: {res.CombinedOutput}");
-                return false;
+                return await RestartLinuxUnitAsync(isUserScope: true, stdout, stderr, ct).ConfigureAwait(false);
             }
 
             var systemUnit = $"/etc/systemd/system/{LinuxDaemonUnitName}";
             if (File.Exists(systemUnit))
             {
-                var res = await RunProcessAsync("systemctl", ["restart", LinuxDaemonUnitName], ct).ConfigureAwait(false);
-                if (res.ExitCode == 0)
-                {
-                    stdout.WriteLine($"Restarted systemd service '{LinuxDaemonUnitName}'.");
-                    return true;
-                }
-
-                stderr.WriteLine($"Failed to restart systemd service (try with sudo): {res.CombinedOutput}");
-                return false;
+                return await RestartLinuxUnitAsync(isUserScope: false, stdout, stderr, ct).ConfigureAwait(false);
             }
 
-            stdout.WriteLine("No installed systemd service found to restart.");
+            if (!quietWhenMissing)
+            {
+                stdout.WriteLine("No installed systemd service found to restart.");
+            }
+
             return false;
         }
 
@@ -404,23 +415,66 @@ public static partial class ServiceManagerCommand
                 "Library", "LaunchAgents", $"{MacOsDaemonLabel}.plist");
             if (!File.Exists(plistPath))
             {
-                stdout.WriteLine($"No installed LaunchAgent '{MacOsDaemonLabel}' found to restart.");
+                if (!quietWhenMissing)
+                {
+                    stdout.WriteLine($"No installed LaunchAgent '{MacOsDaemonLabel}' found to restart.");
+                }
+
                 return false;
             }
 
-            await RunProcessAsync("launchctl", ["unload", plistPath], ct).ConfigureAwait(false);
-            var load = await RunProcessAsync("launchctl", ["load", "-w", plistPath], ct).ConfigureAwait(false);
-            if (load.ExitCode == 0)
-            {
-                stdout.WriteLine($"Restarted LaunchAgent '{MacOsDaemonLabel}'.");
-                return true;
-            }
-
-            stderr.WriteLine($"Failed to restart LaunchAgent: {load.CombinedOutput}");
-            return false;
+            return await RestartMacOsPlistAsync(plistPath, stdout, stderr, ct).ConfigureAwait(false);
         }
 
         return false;
+    }
+
+    private static async Task<bool> RestartLinuxUnitAsync(
+        bool isUserScope,
+        TextWriter stdout,
+        TextWriter stderr,
+        CancellationToken ct)
+    {
+        var res = await RunSystemctlAsync(isUserScope, ["restart", LinuxDaemonUnitName], ct).ConfigureAwait(false);
+        if (res.ExitCode == 0)
+        {
+            stdout.WriteLine(isUserScope
+                ? $"Restarted user systemd service '{LinuxDaemonUnitName}'."
+                : $"Restarted systemd service '{LinuxDaemonUnitName}'.");
+            return true;
+        }
+
+        stderr.WriteLine(isUserScope
+            ? $"Failed to restart user systemd service: {res.CombinedOutput}"
+            : $"Failed to restart systemd service (try with sudo): {res.CombinedOutput}");
+        return false;
+    }
+
+    private static async Task<bool> RestartMacOsPlistAsync(
+        string plistPath,
+        TextWriter stdout,
+        TextWriter stderr,
+        CancellationToken ct)
+    {
+        await RunProcessAsync("launchctl", ["unload", plistPath], ct).ConfigureAwait(false);
+        var load = await RunProcessAsync("launchctl", ["load", "-w", plistPath], ct).ConfigureAwait(false);
+        if (load.ExitCode == 0)
+        {
+            stdout.WriteLine($"Restarted LaunchAgent '{MacOsDaemonLabel}'.");
+            return true;
+        }
+
+        stderr.WriteLine($"Failed to restart LaunchAgent: {load.CombinedOutput}");
+        return false;
+    }
+
+    private static string BuildHiddenWindowsCommandLine(string executablePath, string arguments)
+    {
+        var quotedExe = $"\"{executablePath}\"";
+        var targetCmd = string.IsNullOrWhiteSpace(arguments)
+            ? quotedExe
+            : $"{quotedExe} {arguments}";
+        return $"--headless {targetCmd}";
     }
 
     private static async Task<int> HandleWindowsAsync(
@@ -489,6 +543,19 @@ public static partial class ServiceManagerCommand
             }
 
             return 0;
+        }
+
+        if (parsed.Action == ServiceAction.Restart)
+        {
+            if (parsed.DryRun)
+            {
+                stdout.WriteLine($"[DRY-RUN] Command: schtasks.exe /End /TN {WindowsDaemonTaskName}");
+                stdout.WriteLine($"[DRY-RUN] Command: schtasks.exe /Run /TN {WindowsDaemonTaskName}");
+                return 0;
+            }
+
+            var restarted = await TryRestartInstalledServiceAsync(stdout, stderr, ct, quietWhenMissing: false).ConfigureAwait(false);
+            return restarted ? 0 : 1;
         }
 
         if (parsed.Action == ServiceAction.Uninstall)
@@ -561,6 +628,16 @@ public static partial class ServiceManagerCommand
         TextWriter stderr,
         CancellationToken ct)
     {
+        var existing = await RunProcessAsync("schtasks.exe", ["/Query", "/TN", taskName], ct).ConfigureAwait(false);
+        if (existing.ExitCode == 0)
+        {
+            var stop = await RunProcessAsync("schtasks.exe", ["/End", "/TN", taskName], ct).ConfigureAwait(false);
+            if (stop.ExitCode == 0)
+            {
+                await Task.Delay(WindowsStopSettleDelay, ct).ConfigureAwait(false);
+            }
+        }
+
         var tempXmlPath = Path.Combine(Path.GetTempPath(), $"haspra-task-{Guid.NewGuid():N}.xml");
         try
         {
@@ -706,6 +783,46 @@ public static partial class ServiceManagerCommand
             return 0;
         }
 
+        if (parsed.Action == ServiceAction.Restart)
+        {
+            if (parsed.DryRun)
+            {
+                stdout.WriteLine($"[DRY-RUN] Command: systemctl {systemctlScopePrefix}restart {LinuxDaemonUnitName}");
+                return 0;
+            }
+
+            var userDaemonUnitPath = $"{home.TrimEnd('/')}/.config/systemd/user/{LinuxDaemonUnitName}";
+            var systemDaemonUnitPath = $"/etc/systemd/system/{LinuxDaemonUnitName}";
+
+            bool effectiveUserScope;
+            if (parsed.IsUserScope)
+            {
+                if (!File.Exists(userDaemonUnitPath))
+                {
+                    stdout.WriteLine($"No installed user systemd service '{LinuxDaemonUnitName}' found to restart.");
+                    return 1;
+                }
+
+                effectiveUserScope = true;
+            }
+            else if (File.Exists(systemDaemonUnitPath))
+            {
+                effectiveUserScope = false;
+            }
+            else if (File.Exists(userDaemonUnitPath))
+            {
+                effectiveUserScope = true;
+            }
+            else
+            {
+                stdout.WriteLine("No installed systemd service found to restart.");
+                return 1;
+            }
+
+            var restarted = await RestartLinuxUnitAsync(effectiveUserScope, stdout, stderr, ct).ConfigureAwait(false);
+            return restarted ? 0 : 1;
+        }
+
         if (parsed.Action == ServiceAction.Uninstall)
         {
             if (parsed.DryRun)
@@ -827,6 +944,25 @@ public static partial class ServiceManagerCommand
             }
 
             return 0;
+        }
+
+        if (parsed.Action == ServiceAction.Restart)
+        {
+            if (parsed.DryRun)
+            {
+                stdout.WriteLine($"[DRY-RUN] Command: launchctl unload {daemonPlistPath}");
+                stdout.WriteLine($"[DRY-RUN] Command: launchctl load -w {daemonPlistPath}");
+                return 0;
+            }
+
+            if (!File.Exists(daemonPlistPath))
+            {
+                stdout.WriteLine($"No installed LaunchAgent '{MacOsDaemonLabel}' found to restart.");
+                return 1;
+            }
+
+            var restarted = await RestartMacOsPlistAsync(daemonPlistPath, stdout, stderr, ct).ConfigureAwait(false);
+            return restarted ? 0 : 1;
         }
 
         if (parsed.Action == ServiceAction.Uninstall)
@@ -1064,7 +1200,7 @@ public static partial class ServiceManagerCommand
 
         if (startIndex >= args.Length)
         {
-            error = "Missing service action. Expected: install, uninstall, or status.";
+            error = "Missing service action. Expected: install, uninstall, restart, or status.";
             return false;
         }
 
@@ -1083,11 +1219,14 @@ public static partial class ServiceManagerCommand
             case "uninstall":
                 parsed.Action = ServiceAction.Uninstall;
                 break;
+            case "restart":
+                parsed.Action = ServiceAction.Restart;
+                break;
             case "status":
                 parsed.Action = ServiceAction.Status;
                 break;
             default:
-                error = $"Unknown service action '{actionToken}'. Expected: install, uninstall, or status.";
+                error = $"Unknown service action '{actionToken}'. Expected: install, uninstall, restart, or status.";
                 return false;
         }
 
@@ -1139,7 +1278,7 @@ public static partial class ServiceManagerCommand
 
     private static void WriteUsage(TextWriter writer)
     {
-        writer.WriteLine("Usage: haspra service <install|uninstall|status> [options]");
+        writer.WriteLine("Usage: haspra service <install|uninstall|restart|status> [options]");
         writer.WriteLine("Options:");
         writer.WriteLine("  --with-tunnel <name-or-uuid>   Also manage companion cloudflared tunnel service");
         writer.WriteLine("  --user                         Install Linux systemd unit in ~/.config/systemd/user");

@@ -278,8 +278,8 @@ public static class CliCommandHandler
         outWriter.WriteLine("Usage:");
         outWriter.WriteLine("  haspra                                     Start MCP (:5100) + Admin UI (:5101) daemon");
         outWriter.WriteLine("  haspra setup [--non-interactive ...]       Interactive setup wizard (domain, tunnel, workspace)");
-        outWriter.WriteLine("  haspra service <install|uninstall|status>  Manage OS background service [--with-tunnel <id>] [--user] [--dry-run]");
-        outWriter.WriteLine("  haspra update [--check] [--version vX.Y.Z] Verified SHA-256 self-updater from GitHub Releases [--restart]");
+        outWriter.WriteLine("  haspra service <install|uninstall|restart|status>  Manage OS background service [--with-tunnel <id>] [--user] [--dry-run]");
+        outWriter.WriteLine("  haspra update [--check] [--version vX.Y.Z]         Verified SHA-256 self-updater from GitHub Releases [--restart|--no-restart]");
         outWriter.WriteLine("  haspra init                                Create default config.json and bootstrap secrets");
         outWriter.WriteLine("  haspra check-config                        Validate config.json, workspace paths, and runtime prerequisites");
         outWriter.WriteLine("  haspra token rotate --mode <mode>          Rotate static bearer PAT (grace_10m | revoke_now)");

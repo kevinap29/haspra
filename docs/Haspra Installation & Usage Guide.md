@@ -68,7 +68,7 @@ Set environment variable `HASPRA_GITHUB_TOKEN` (atau `GITHUB_TOKEN` / `GH_TOKEN`
   printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL --proto '=https' --tlsv1.2 -K - https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.sh | bash
   ```
 
-> **Tips untuk `haspra update` nanti:** Saat ingin mengecek/install rilis baru di repo private, cukup set `$env:GITHUB_TOKEN = "github_pat_..."` (Windows) atau `export GITHUB_TOKEN="github_pat_..."` (Linux/macOS) di terminal lalu jalankan `haspra update --restart`. *(Installer & `haspra update` otomatis mengambil via `assets[].url` dan men-strip header `Authorization` saat redirect `302` ke CDN GitHub.)*
+> **Tips untuk `haspra update` nanti:** Saat ingin mengecek/install rilis baru di repo private, cukup set `$env:GITHUB_TOKEN = "github_pat_..."` (Windows) atau `export GITHUB_TOKEN="github_pat_..."` (Linux/macOS) di terminal lalu jalankan `haspra update` (otomatis restart daemon jika terpasang; tambah `--no-restart` untuk lewati, atau `--restart` untuk paksa restart meski sudah *up to date*). *(Installer & `haspra update` otomatis mengambil via `assets[].url` dan men-strip header `Authorization` saat redirect `302` ke CDN GitHub.)*
 
 ---
 
@@ -101,7 +101,7 @@ haspra check-config
 
 Tidak perlu lagi membuka 2 jendela terminal setiap kali ingin memakai Haspra!
 
-#### Windows Laptop *(tanpa perlu Administrator / UAC, jalan hidden di background saat login)*
+#### Windows Laptop *(tanpa perlu Administrator / UAC, jalan benar-benar hidden lewat `%SystemRoot%\System32\conhost.exe --headless` tanpa jendela terminal)*
 ```powershell
 # Jalankan Haspra daemon saja di background:
 haspra service install
@@ -109,7 +109,8 @@ haspra service install
 # Atau sekalian jalankan Cloudflare Named Tunnel di background:
 haspra service install --with-tunnel <nama-atau-uuid-tunnel>
 
-# Cek status / hapus service:
+# Restart / cek status / hapus service:
+haspra service restart
 haspra service status
 haspra service uninstall
 ```
@@ -147,7 +148,11 @@ Demi keamanan, **daemon Haspra yang sedang berjalan tetap 100% offline** dan tid
 # Cek apakah ada versi baru (tanpa download):
 haspra update --check
 
-# Download, verifikasi SHA-256 wajib terhadap SHA256SUMS.txt, ganti binary secara atomik, & restart service:
+# Download, verifikasi SHA-256 wajib terhadap SHA256SUMS.txt, ganti binary secara atomik, & otomatis restart service jika terpasang:
+haspra update
+
+# Lewati restart otomatis, atau paksa restart meski versi sudah up to date:
+haspra update --no-restart
 haspra update --restart
 ```
 
