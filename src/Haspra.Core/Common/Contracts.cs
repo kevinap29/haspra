@@ -414,6 +414,29 @@ public interface ISdlcGuardrailBridge
         CancellationToken ct = default);
 }
 
+public interface ISdlcBundleConfigStore
+{
+    string? CurrentPath { get; }
+
+    Task<Result<string?>> SetPathAsync(string? normalizedPath, CancellationToken ct = default);
+}
+
+public sealed record SdlcBundleStatusDto(
+    bool IsValid,
+    string Status,
+    string? ConfiguredPath,
+    string? NormalizedStoredPath,
+    string? ResolvedRootPath,
+    bool DirectoryExists,
+    bool HasGuardrailsScript,
+    bool HasVerifyGateScript,
+    bool HasAgentsDir,
+    bool HasRulesDir,
+    bool HasSkillsDir,
+    bool NodeAvailable,
+    string? Warning = null,
+    string? Error = null);
+
 public sealed record ActiveProcessDto(
     int Pid,
     string RequestId,

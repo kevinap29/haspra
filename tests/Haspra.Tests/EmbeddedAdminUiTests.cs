@@ -177,6 +177,10 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         Assert.Contains("id=\"btn-notify\"", html, StringComparison.Ordinal);
         Assert.Contains("Notification", html, StringComparison.Ordinal);
         Assert.Contains("haspra_notify_enabled", html, StringComparison.Ordinal);
+
+        // SDLC Bundle runtime settings modal markers
+        Assert.Contains("id=\"btn-configure-sdlc\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"dlg-sdlc-bundle\"", html, StringComparison.Ordinal);
     }
 
     [Fact]

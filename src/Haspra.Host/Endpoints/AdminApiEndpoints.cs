@@ -5,6 +5,7 @@ using Haspra.Core.Features.Approvals;
 using Haspra.Core.Features.Audit;
 using Haspra.Core.Features.Processes;
 using Haspra.Core.Features.Security;
+using Haspra.Core.Features.Settings;
 using Haspra.Core.Features.Workspaces;
 using Haspra.Core.Mediator;
 using Haspra.Host.Middleware;
@@ -326,6 +327,25 @@ public static class AdminApiEndpoints
             await mediator.SendAsync(new ExportAuditJsonlCommand(context.Response.Body), ct).ConfigureAwait(false);
         });
 
+        // 22-23. Runtime Settings: SDLC Guardrail Bundle Validation & Live Update
+        api.MapPost("/settings/sdlc-bundle/validate", async (
+            SdlcBundlePathBody body,
+            IMediator mediator,
+            CancellationToken ct) =>
+        {
+            var res = await mediator.SendAsync(new ValidateSdlcBundleQuery(body.Path), ct).ConfigureAwait(false);
+            return ToResult(res);
+        });
+
+        api.MapPut("/settings/sdlc-bundle", async (
+            SdlcBundlePathBody body,
+            IMediator mediator,
+            CancellationToken ct) =>
+        {
+            var res = await mediator.SendAsync(new UpdateSdlcBundleCommand(body.Path), ct).ConfigureAwait(false);
+            return ToResult(res);
+        });
+
         return app;
     }
 
@@ -404,6 +424,9 @@ public static class AdminApiEndpoints
 
             HaspraErrorCodes.CsrfInvalid => StatusCodes.Status403Forbidden,
 
+            HaspraErrorCodes.AtomicCommitFailed or
+            HaspraErrorCodes.InternalError => StatusCodes.Status500InternalServerError,
+
             _ => StatusCodes.Status400BadRequest
         };
 
@@ -446,6 +469,7 @@ public static class AdminApiEndpoints
     public sealed record ResolveApprovalBody(string? Decision, string? SessionScope = null, string? Reason = null);
     public sealed record SetAutoApproveBody(string? Mode);
     public sealed record RotateModeBody(string? Mode);
+    public sealed record SdlcBundlePathBody(string? Path = null);
     public sealed record WorkspaceUpsertBody(
         string? Alias = null,
         string? RootPath = null,

@@ -382,7 +382,7 @@ Semua penolakan dari `Result<T>.Failure(HaspraError)` **wajib dikembalikan melal
       - **`dotnet`:** Strict subcommand allowlist (`build`, `test`, `format`, `restore`, `clean`, `list`, `pack`, `publish` + standalone `--version`/`--info`/`--list-sdks`/`--list-runtimes`), tolak leading host flags, tolak total `@*.rsp` response files, `-t:`/`--target`, loader/config flags (`--test-adapter-path`, `--settings`, `-s*` pada `test`, `--configfile`, `--vstest-logger`, RunSettings `TestAdaptersPaths`/`DataCollectionRunSettings`), serta wajibkan strict allowlist properti MSBuild aman pada `-p:`/`-property:`/`-rp:`/`-restoreProperty:`.
     - **Generic Path & URI Guard (`ValidateCommandPathArguments`):** Blokir scheme `file:` di seluruh argumen, validasi nilai RHS pada `key=/path` dan seluruh switch colon/equals/attached-short `dotnet` (termasuk setelah `--`) melalui `WorkspacePathGuard`.
   - **Guardrail CLI (`SdlcGuardrailBridge` — Kontrak Terverifikasi terhadap `antigravity-sdlc`):**
-    - **Auto-Resolusi Dual-Layout `SdlcBundlePath`:** Mendukung baik direktori plugin terinstall (`<root>/hooks/sdlc-guardrails.mjs`, `<root>/scripts/verify-gate.mjs`, `<root>/rules/*.md`, `<root>/skills/*/SKILL.md`) maupun repo sumber monorepo (`<root>/plugins/antigravity-sdlc/hooks/sdlc-guardrails.mjs`, `<root>/plugins/antigravity-sdlc/scripts/verify-gate.mjs`, `<root>/plugins/antigravity-sdlc/rules/*.md`, `<root>/plugins/antigravity-sdlc/skills/*/SKILL.md`, serta `<root>/agents/*.md`). Jika `SdlcBundlePath` kosong → *Silent Skip* pada `load_sdlc_context` dan guardrail bridge; jika terkonfigurasi namun skrip/Node gagal → **fail-closed (`GUARDRAIL_UNAVAILABLE`)**.
+    - **Auto-Resolusi Tri-Layout `SdlcBundlePath`:** Mendukung direktori flat (`<root>/hooks/sdlc-guardrails.mjs`, `<root>/scripts/verify-gate.mjs`, `<root>/rules/*.md`, `<root>/skills/*/SKILL.md`, `<root>/agents/*.md`), monorepo sumber (`<root>/plugins/antigravity-sdlc/...` + `<root>/agents/*.md`), dan instalasi Antigravity (`<root>/config/plugins/antigravity-sdlc/...` + `<root>/config/agents/*.md` atau `<root>/antigravity/agents/*.md`). Path UNC/device (`\\...`, `//...`) ditolak *fail-closed*. Jika `SdlcBundlePath` kosong → *Silent Skip* pada `load_sdlc_context` dan guardrail bridge; jika terkonfigurasi namun skrip/Node gagal → **fail-closed (`GUARDRAIL_UNAVAILABLE`)**.
     - **Eksekusi & Env Wajib:** Jalankan `node "<resolved-sdlc-guardrails.mjs>"` (`UseShellExecute = false`, timeout **`5s`**) dengan env **`SDLC_GUARDRAIL_FAIL_CLOSED=1`** (wajib agar stdin kosong/malformed selalu *fail-closed*).
     - **Payload Stdin JSON (dibaca oleh `extractCommand` & `extractCwd` pada `hooks/lib/parser.mjs`):**
       ```json
@@ -583,6 +583,8 @@ Detail lengkap desain visual, interaksi, dan 7 skenario simulator ada di [Haspra
 | `POST /admin/api/security/token/revoke-previous` | Menghanguskan `PreviousTokenHash` Static PAT seketika sebelum masa transisi 10 menit berakhir; memancarkan SSE `token_status_changed`. |
 | `GET /admin/api/audit` | Query historis audit dari SQLite (`?limit=200&decision=...&workspace=...&q=...`), mengembalikan `AuditEntryDto[]`. |
 | `GET /admin/api/audit/export` | Mengunduh log audit dari SQLite `audit_entries` dalam format `application/x-ndjson` (`.jsonl`). Catatan: tombol `Clear` di UI Live Audit Trail hanya membersihkan tampilan buffer lokal browser (tidak pernah menghapus baris audit di SQLite demi integritas jejak audit). |
+| `POST /admin/api/settings/sdlc-bundle/validate` | Body `{ "path": string \| null }`; validasi *dry-run* `SdlcBundlePath` (menolak UNC/device/relative non-`~`), mengembalikan `SdlcBundleStatusDto` (`status`, `hasGuardrailsScript`, `hasVerifyGateScript`, `hasAgentsDir`, `hasRulesDir`, `hasSkillsDir`, `nodeAvailable`, `warning?`, `error?`). |
+| `PUT /admin/api/settings/sdlc-bundle` | Body `{ "path": string \| null }`; memvalidasi & menerapkan `SdlcBundlePath` secara *live* tanpa restart, menulis atomik ke `config.json`, mencatat audit `admin_settings`, serta memancarkan SSE `audit_entry` + `host_updated`. |
 
 ### Kontrak Error HTTP Admin API (`/admin/api/*`)
 Semua respons error `4xx`/`5xx` dari `/admin/api/*` (validasi FluentValidation `400`, CSRF/Host ditolak `403`, tidak ditemukan `404`, konflik alias/approval expired `409`) mengembalikan JSON seragam yang cocok langsung dengan `LiveHaspraClient`:
@@ -775,7 +777,7 @@ interface TokenStatusDto {
   };
 }
 
-// Kontrak Payload 10 Event SSE (GET /admin/api/stream)
+// Kontrak Payload 11 Event SSE (GET /admin/api/stream)
 interface SseEventPayloadMap {
   snapshot: BootstrapStateDto;
   pending_approval: PendingApprovalDto;
@@ -787,6 +789,7 @@ interface SseEventPayloadMap {
   session_rules_updated: SessionRuleDto[];
   workspaces_updated: WorkspaceDto[];
   token_status_changed: TokenStatusDto;
+  host_updated: HostInfoDto;
 }
 ```
 

@@ -87,7 +87,7 @@ Wizard interaktif ini akan menuntun lo mengisi:
    - **`[2] Cloudflare Quick Tunnel`** → untuk testing cepat tanpa domain (`cloudflared tunnel --url http://127.0.0.1:5100`).
    - **`[3] Caddy / Nginx / Reverse Proxy`** → mengatur `trustCloudflareHeaders: false` (lihat contoh config di [README.md](../README.md)).
 3. **Workspace pertama (opsional):** Daftarkan alias + path lokal (divalidasi langsung oleh Gate 2 `IWorkspacePathGuard`).
-4. **Antigravity SDLC Bundle (opsional, 100% lokal & lintas OS):** `haspra setup` otomatis mendeteksi `~/.gemini` jika sudah terpasang plugin `antigravity-sdlc` dan menyimpan path portabel **`"~/.gemini"`** (atau masukkan path clone repo `antigravity-custom-agents`, atau `none` untuk mode `SilentSkip`). Haspra mendukung 3 layout sekaligus: flat (`<root>/hooks/...`), monorepo (`<root>/plugins/antigravity-sdlc/...`), dan instalasi Antigravity (`<root>/config/plugins/antigravity-sdlc/...` + `<root>/agents/...`). *(Catatan keamanan: aman dipakai sebagai `sdlcBundlePath`, tetapi jangan pernah daftarkan `~/.gemini` sebagai workspace biasa.)*
+4. **Antigravity SDLC Bundle (opsional, 100% lokal & lintas OS):** `haspra setup` otomatis mendeteksi `~/.gemini` jika sudah terpasang plugin `antigravity-sdlc` dan menyimpan path portabel **`"~/.gemini"`** (atau masukkan path clone repo `antigravity-custom-agents`, atau `none` untuk mode `SilentSkip`). Haspra mendukung 3 layout sekaligus: flat (`<root>/hooks/...`), monorepo (`<root>/plugins/antigravity-sdlc/...` + `<root>/agents/...`), dan instalasi Antigravity (`<root>/config/plugins/antigravity-sdlc/...` + `<root>/config/agents/...` atau `<root>/antigravity/agents/...`). *(Catatan keamanan: aman dipakai sebagai `sdlcBundlePath`, tetapi jangan pernah daftarkan `~/.gemini` sebagai workspace biasa.)*
 5. **Inisialisasi Kredensial (`secrets.dat`):** Mencetak 3 kredensial sekali tampil (**`OAuth Client ID`**, **`OAuth Client Secret`**, **`Static Bearer PAT`**) bila baru pertama kali dibuat.
 
 Verifikasi opsional kapan saja (`hooks/sdlc-guardrails.mjs` hilang → error `exit 1`; `scripts/verify-gate.mjs` hilang → warning `exit 0`):
@@ -195,6 +195,7 @@ Buka **`http://127.0.0.1:5101`** di browser lokal *(di Edge/Chrome lo juga bisa 
   - **Policy:** `AskApprove` (read-only otomatis, tulis/CLI lewat approval) atau `ReadOnly`.
   - **Auto-Approve Override:** `FollowGlobal` | `AlwaysAsk` | `Safe`.
   - **Protected Branches:** Default `main, master, production` (mutasi file di branch ini diblokir di Gate 2 — pindah ke branch fitur saat mengedit kode).
+- **Konfigurasi Live `SDLC Guardrail Bundle`:** Klik tombol **`Configure`** pada baris `SDLC Guardrail Bundle` di kartu **Gate 2 Hard Security Boundaries** untuk mengganti `SdlcBundlePath` secara langsung (termasuk tombol cepat `Use ~/.gemini`, `Clear (SilentSkip)`, dan `Test Path`). Perubahan langsung aktif (*live apply*) pada `load_sdlc_context` & `sdlc-guardrails.mjs` dan tersimpan atomik ke `config.json` tanpa restart daemon.
 
 ### 3. Kontrol Harian (Tab `Live Console`)
 - **Shortcut Keyboard Approval (kartu teratas):** `A` (*Approve Once*), `S` (*Approve for Session*, otomatis nonaktif pada OAuth/`DELETE`/file manifest `.csproj`/`package.json`/command tanpa subcommand), `R` (*Reject* + catatan koreksi untuk Gemini Web).
