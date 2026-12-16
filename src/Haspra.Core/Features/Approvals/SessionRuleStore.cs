@@ -77,7 +77,8 @@ public sealed class SessionRuleStore(
         IReadOnlyList<string> relativePaths,
         bool containsDelete)
     {
-        // Delete operations NEVER match session rules (spec: dir:<prefix>/* and workspace:* exclude delete)
+        // Delete operations and high-risk build/manifest files NEVER match session rules
+        // (spec: dir:<prefix>/* and workspace:* exclude delete and build/manifest files)
         if (containsDelete || relativePaths is null || relativePaths.Count == 0)
         {
             return null;
@@ -87,7 +88,7 @@ public sealed class SessionRuleStore(
             .Select(NormalizeRelativePath)
             .Where(p => !string.IsNullOrEmpty(p))
             .ToList();
-        if (normalizedPaths.Count == 0)
+        if (normalizedPaths.Count == 0 || Gate3PolicyEvaluator.ContainsHighRiskBuildOrManifestFile(normalizedPaths))
         {
             return null;
         }
@@ -257,7 +258,19 @@ public sealed class SessionRuleStore(
                 return string.Equals(tokens[0], "verify_gate", StringComparison.OrdinalIgnoreCase);
             }
 
-            return tokens.Length >= 2 && !tokens[1].StartsWith('-');
+            if (tokens.Length < 2 || tokens[1].StartsWith('-'))
+            {
+                return false;
+            }
+
+            if (string.Equals(tokens[0], "npm", StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(tokens[1], "run", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(tokens[1], "run-script", StringComparison.OrdinalIgnoreCase)))
+            {
+                return tokens.Length >= 3 && !tokens[2].StartsWith('-');
+            }
+
+            return true;
         }
 
         return false;

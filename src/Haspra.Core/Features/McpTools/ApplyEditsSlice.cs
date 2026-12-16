@@ -184,6 +184,8 @@ public sealed class ApplyEditsHandler(
             ct).ConfigureAwait(false);
 
         var containsDelete = plan.Files.Any(f => string.Equals(f.Op, "delete", StringComparison.OrdinalIgnoreCase));
+        var containsHighRiskManifest = Gate3PolicyEvaluator.ContainsHighRiskBuildOrManifestFile(touchedFiles);
+        var isHighRisk = containsDelete || containsHighRiskManifest;
         var isLoopBreakerTriggered = loopBreaker.GetStatus().Triggered;
 
         // Gate 3 Precedence: SessionRule > Workspace.AutoApproveOverride (AlwaysAsk / Safe) > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
@@ -209,7 +211,7 @@ public sealed class ApplyEditsHandler(
                 decision = "AUTO";
                 decisionReason = "Auto-Approve (Full)";
             }
-            else if (effectiveMode == "safe" && !containsDelete)
+            else if (effectiveMode == "safe" && !isHighRisk)
             {
                 decision = "AUTO";
                 decisionReason = "Auto-Approve (Safe)";
@@ -218,13 +220,20 @@ public sealed class ApplyEditsHandler(
             {
                 // Gate 4: Manual Approval Queue
                 var scopeOptions = Gate3PolicyEvaluator.BuildApplyEditsScopeOptions(workspace.Alias, plan);
+                var highRiskReason = (containsDelete, containsHighRiskManifest) switch
+                {
+                    (true, true) => "High Risk (Delete + Build/Manifest File) — Manual Only in Safe Mode",
+                    (true, false) => "High Risk — Manual Only in Safe Mode",
+                    (false, true) => "High Risk (Build/Manifest File) — Manual Only in Safe Mode",
+                    _ => null
+                };
                 var approvalSpec = new ApprovalRequestSpec(
                     RequestId: requestContext.RequestId,
                     Tool: "apply_edits",
                     Workspace: workspace.Alias,
                     Branch: branchInfo.CurrentBranch ?? "n/a",
-                    HighRisk: containsDelete,
-                    HighRiskReason: containsDelete ? "High Risk — Manual Only in Safe Mode" : null,
+                    HighRisk: isHighRisk,
+                    HighRiskReason: highRiskReason,
                     SessionScopeOptions: scopeOptions,
                     EditPayload: plan.ApprovalPayload);
 

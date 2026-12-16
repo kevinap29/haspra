@@ -307,6 +307,78 @@ public sealed class PathAndSecretGuardTests : IDisposable
         Assert.True(_guard.IsSecretPath(Path.GetRelativePath(_fixture.WorkspaceDir, expanded)));
     }
 
+    [Fact]
+    public void ValidateWorkspaceRootPathWithLongPathResolver_BlocksShortPathExpandingToProtectedOrSelfDataDirectory()
+    {
+        var shortCandidate = Path.Combine(_fixture.TempRoot, "SHORT~1");
+
+        // 1. Short-path root expanding to Haspra DataDirectory -> PATH_ESCAPE (Gate 2)
+        var dataRes = _guard.ValidateWorkspaceRootPathWithLongPathResolver(
+            shortCandidate,
+            candidate => string.Equals(candidate, shortCandidate, StringComparison.OrdinalIgnoreCase)
+                ? _paths.DataDirectory
+                : null);
+        Assert.False(dataRes.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.PathEscape, dataRes.Error!.ErrorCode);
+        Assert.Equal(2, dataRes.Error.Gate);
+
+        // 2. Short-path root expanding to Haspra CacheDirectory -> PATH_ESCAPE (Gate 2)
+        var cacheRes = _guard.ValidateWorkspaceRootPathWithLongPathResolver(
+            shortCandidate,
+            candidate => string.Equals(candidate, shortCandidate, StringComparison.OrdinalIgnoreCase)
+                ? _paths.CacheDirectory
+                : null);
+        Assert.False(cacheRes.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.PathEscape, cacheRes.Error!.ErrorCode);
+        Assert.Equal(2, cacheRes.Error.Gate);
+
+        // 3. Short-path root expanding to ~/.ssh -> PATH_ESCAPE (Gate 2)
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!string.IsNullOrWhiteSpace(home))
+        {
+            var sshDir = Path.Combine(home, ".ssh");
+            var sshRes = _guard.ValidateWorkspaceRootPathWithLongPathResolver(
+                shortCandidate,
+                candidate => string.Equals(candidate, shortCandidate, StringComparison.OrdinalIgnoreCase)
+                    ? sshDir
+                    : null);
+            Assert.False(sshRes.IsAllowed);
+            Assert.Equal(HaspraErrorCodes.PathEscape, sshRes.Error!.ErrorCode);
+            Assert.Equal(2, sshRes.Error.Gate);
+        }
+
+        // 4. Short-path root expanding to OS protected system directory -> PATH_ESCAPE (Gate 2)
+        var sysDir = OperatingSystem.IsWindows() ? @"C:\Windows" : "/etc";
+        var sysRes = _guard.ValidateWorkspaceRootPathWithLongPathResolver(
+            shortCandidate,
+            candidate => string.Equals(candidate, shortCandidate, StringComparison.OrdinalIgnoreCase)
+                ? sysDir
+                : null);
+        Assert.False(sysRes.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.PathEscape, sysRes.Error!.ErrorCode);
+        Assert.Equal(2, sysRes.Error.Gate);
+
+        // 5. Short-path root expanding to raw drive/filesystem root -> PATH_ESCAPE (Gate 2)
+        var rootDir = OperatingSystem.IsWindows() ? @"C:\" : "/";
+        var rootRes = _guard.ValidateWorkspaceRootPathWithLongPathResolver(
+            shortCandidate,
+            candidate => string.Equals(candidate, shortCandidate, StringComparison.OrdinalIgnoreCase)
+                ? rootDir
+                : null);
+        Assert.False(rootRes.IsAllowed);
+        Assert.Equal(HaspraErrorCodes.PathEscape, rootRes.Error!.ErrorCode);
+        Assert.Equal(2, rootRes.Error.Gate);
+
+        // 6. Short-path root expanding to safe workspace directory -> Allowed with expanded path
+        var safeRes = _guard.ValidateWorkspaceRootPathWithLongPathResolver(
+            shortCandidate,
+            candidate => string.Equals(candidate, shortCandidate, StringComparison.OrdinalIgnoreCase)
+                ? _fixture.WorkspaceDir
+                : null);
+        Assert.True(safeRes.IsAllowed, safeRes.Error?.Message);
+        Assert.Equal(Path.GetFullPath(_fixture.WorkspaceDir), safeRes.ResolvedFullPath);
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetShortPathNameW(string lpszLongPath, [Out] char[] lpszShortPath, uint cchBuffer);
 

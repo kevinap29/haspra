@@ -24,7 +24,18 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
 
     public IReadOnlyList<string> HardSecretDenylistPatterns => SecretPatterns;
 
-    public PathGuardResult ValidateWorkspaceRootPath(string rootPath)
+    public PathGuardResult ValidateWorkspaceRootPath(string rootPath) =>
+        ValidateWorkspaceRootPathCore(rootPath, OperatingSystem.IsWindows() ? TryGetLongPathDirect : null);
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public PathGuardResult ValidateWorkspaceRootPathWithLongPathResolver(
+        string rootPath,
+        Func<string, string?> longPathResolver) =>
+        ValidateWorkspaceRootPathCore(rootPath, longPathResolver);
+
+    private PathGuardResult ValidateWorkspaceRootPathCore(
+        string rootPath,
+        Func<string, string?>? longPathResolver)
     {
         if (string.IsNullOrWhiteSpace(rootPath))
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, "Workspace root path cannot be empty.", false));
@@ -46,10 +57,15 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         if (fullRoot is null)
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Workspace root contains a broken or cyclic symlink: '{trimmed}'.", false));
 
+        if (longPathResolver is not null)
+        {
+            fullRoot = ExpandWindowsLongPathWithResolver(fullRoot, longPathResolver);
+        }
+
         if (IsRawDriveOrFilesystemRoot(fullRoot))
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, "Raw drive root or filesystem root cannot be registered as a workspace.", false));
 
-        if (IsProtectedSystemOrSelfDirectory(fullRoot))
+        if (IsProtectedSystemOrSelfDirectory(fullRoot, longPathResolver))
             return PathGuardResult.Denied(new HaspraError(HaspraErrorCodes.PathEscape, 2, $"Workspace root '{trimmed}' points to or encloses a protected system or Haspra self-data directory.", false));
 
         return PathGuardResult.Allowed(fullRoot, ".");
@@ -188,20 +204,20 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         return string.Equals(trimPath, trimRoot, StringComparison.OrdinalIgnoreCase);
     }
 
-    private bool IsProtectedSystemOrSelfDirectory(string canonicalFullPath)
+    private bool IsProtectedSystemOrSelfDirectory(string canonicalFullPath, Func<string, string?>? longPathResolver = null)
     {
         var userSensitiveDirs = new List<string>
         {
-            CanonicalizeExistingOrAncestorPath(pathProvider.DataDirectory),
-            CanonicalizeExistingOrAncestorPath(pathProvider.CacheDirectory)
+            CanonicalizeExistingOrAncestorPath(pathProvider.DataDirectory, longPathResolver),
+            CanonicalizeExistingOrAncestorPath(pathProvider.CacheDirectory, longPathResolver)
         };
 
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (!string.IsNullOrWhiteSpace(home))
         {
-            userSensitiveDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".ssh")));
-            userSensitiveDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".gnupg")));
-            userSensitiveDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".aws")));
+            userSensitiveDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".ssh"), longPathResolver));
+            userSensitiveDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".gnupg"), longPathResolver));
+            userSensitiveDirs.Add(CanonicalizeExistingOrAncestorPath(Path.Combine(home, ".aws"), longPathResolver));
         }
 
         // Bidirectional protection: workspace cannot be INSIDE a sensitive dir NOR be an ANCESTOR enclosing it
@@ -217,7 +233,7 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         {
             osSystemDirs.Add(@"C:\Windows");
             var winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            if (!string.IsNullOrWhiteSpace(winDir)) osSystemDirs.Add(winDir);
+            if (!string.IsNullOrWhiteSpace(winDir)) osSystemDirs.Add(CanonicalizeExistingOrAncestorPath(winDir, longPathResolver));
         }
         else
         {
@@ -231,9 +247,14 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
         return osSystemDirs.Any(dir => !string.IsNullOrWhiteSpace(dir) && IsSubPathOrEqual(dir, canonicalFullPath));
     }
 
-    private static string CanonicalizeExistingOrAncestorPath(string fullPath)
+    private static string CanonicalizeExistingOrAncestorPath(string fullPath, Func<string, string?>? longPathResolver = null)
     {
         var resolved = ResolveCanonicalTargetSegmentBySegment(Path.GetFullPath(fullPath), allowNonExistentTarget: true) ?? Path.GetFullPath(fullPath);
+        if (longPathResolver is not null)
+        {
+            resolved = ExpandWindowsLongPathWithResolver(resolved, longPathResolver);
+        }
+
         return CanonicalizeMacOsSystemPrefix(resolved);
     }
 

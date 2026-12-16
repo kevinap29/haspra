@@ -41,8 +41,8 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
               process.exit(0);
             }
             const cmd = data?.tool_input?.CommandLine ?? '';
-            if (cmd.includes('ef database update')) {
-              console.log(JSON.stringify({ decision: 'deny', reason: '[SDLC Guardrail] Code-first DB migration blocked' }));
+            if (cmd.includes('forbidden-token')) {
+              console.log(JSON.stringify({ decision: 'deny', reason: '[SDLC Guardrail] Forbidden command pattern blocked' }));
             } else {
               console.log(JSON.stringify({ decision: 'allow' }));
             }
@@ -64,10 +64,20 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
             WorkspaceRootPath: _fixture.WorkspaceDir,
             WorkingDirectory: _fixture.WorkspaceDir,
             Executable: "dotnet",
-            Arguments: ["ef", "database", "update"]));
+            Arguments: ["test", "Haspra.slnx", "--filter", "forbidden-token"]));
         Assert.True(denyRes.IsFailure);
         Assert.Equal(HaspraErrorCodes.GuardrailBlocked, denyRes.Error!.ErrorCode);
-        Assert.Contains("Code-first DB migration blocked", denyRes.Error.Message);
+        Assert.Contains("Forbidden command pattern blocked", denyRes.Error.Message);
+
+        // Non-allowlisted dotnet subcommand (e.g. dotnet ef) is blocked statically at Gate 2
+        var efRes = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "dotnet",
+            Arguments: ["ef", "database", "update"]));
+        Assert.True(efRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.GuardrailBlocked, efRes.Error!.ErrorCode);
+        Assert.Equal(2, efRes.Error.Gate);
     }
 
     [Fact]
@@ -224,6 +234,110 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
     [InlineData("node", new[] { "--run", "build" })]
     [InlineData("node", new[] { "--test-reporter=evil.js" })]
     [InlineData("node", new[] { "--inspect-brk", "app.js" })]
+    [InlineData("node", new[] { "--diagnostic-dir", "./d", "script.js" })]
+    [InlineData("node", new[] { "--diagnostic-dir=./d", "script.js" })]
+    [InlineData("node", new[] { "--cpu-prof-dir=./d", "script.js" })]
+    [InlineData("node", new[] { "--heap-prof-dir", "./d", "script.js" })]
+    [InlineData("node", new[] { "--redirect-warnings", "./w", "script.js" })]
+    [InlineData("node", new[] { "--openssl-config", "./o", "script.js" })]
+    [InlineData("node", new[] { "--env_file=.env", "script.js" })]
+    [InlineData("node", new[] { "--env_file", ".env", "script.js" })]
+    [InlineData("node", new[] { "--env_file_if_exists=.env", "script.js" })]
+    [InlineData("node", new[] { "--diagnostic_dir", "./d", "script.js" })]
+    [InlineData("node", new[] { "--cpu_prof_dir=./d", "script.js" })]
+    [InlineData("node", new[] { "--cpu_prof_dir", "./d", "script.js" })]
+    [InlineData("node", new[] { "--heap_prof_dir=./d", "script.js" })]
+    [InlineData("node", new[] { "--redirect_warnings=./w", "script.js" })]
+    [InlineData("node", new[] { "--openssl_config=./o", "script.js" })]
+    [InlineData("node", new[] { "--experimental_loader=./l.mjs", "script.js" })]
+    [InlineData("node", new[] { "--input_type=module", "script.js" })]
+    [InlineData("node", new[] { "--inspect_brk", "script.js" })]
+    [InlineData("node", new[] { "--test_reporter=evil.js", "script.js" })]
+    [InlineData("node", new[] { "--report-directory=./r", "script.js" })]
+    [InlineData("node", new[] { "--report_directory=./r", "script.js" })]
+    [InlineData("node", new[] { "--report-filename=r.json", "script.js" })]
+    [InlineData("node", new[] { "--report_filename=r.json", "script.js" })]
+    [InlineData("npm", new[] { "install" })]
+    [InlineData("npm", new[] { "i" })]
+    [InlineData("npm", new[] { "ci" })]
+    [InlineData("npm", new[] { "rebuild" })]
+    [InlineData("python", new[] { "-X", "pycache_prefix=/outside", "script.py" })]
+    [InlineData("python", new[] { "-Xpycache_prefix=/outside", "script.py" })]
+    [InlineData("python", new[] { "-BX", "pycache_prefix=/outside", "script.py" })]
+    [InlineData("python", new[] { "-BXpycache_prefix=/outside", "script.py" })]
+    [InlineData("git", new[] { "diff" })]
+    [InlineData("git", new[] { "diff", "-O.env" })]
+    [InlineData("git", new[] { "diff", "-O../outside.txt" })]
+    [InlineData("git", new[] { "log", "-p" })]
+    [InlineData("git", new[] { "log", "--raw" })]
+    [InlineData("git", new[] { "log", "HEAD~1..HEAD", "--oneline" })]
+    [InlineData("git", new[] { "show", "HEAD" })]
+    [InlineData("git", new[] { "status", "-O.env" })]
+    [InlineData("git", new[] { "status", "-O", ".env" })]
+    [InlineData("git", new[] { "status", "--orderfile=.env" })]
+    [InlineData("git", new[] { "status", "--orderfile", ".env" })]
+    [InlineData("git", new[] { "status", "--mailmap=.env" })]
+    [InlineData("git", new[] { "status", "--mailmap", ".env" })]
+    [InlineData("git", new[] { "status", "--attr-source=HEAD" })]
+    [InlineData("git", new[] { "status", "--attr-source", "HEAD" })]
+    [InlineData("git", new[] { "rev-parse", "HEAD:.env" })]
+    [InlineData("git", new[] { "status", "--", ".env" })]
+    [InlineData("dotnet", new string[0])]
+    [InlineData("dotnet", new[] { "run" })]
+    [InlineData("dotnet", new[] { "msbuild" })]
+    [InlineData("dotnet", new[] { "new" })]
+    [InlineData("dotnet", new[] { "nuget" })]
+    [InlineData("dotnet", new[] { "ef", "database", "update" })]
+    [InlineData("dotnet", new[] { "--depsfile", "evil.json", "build" })]
+    [InlineData("dotnet", new[] { "--additionalprobingpath", "/tmp", "build" })]
+    [InlineData("dotnet", new[] { "--runtimeconfig", "evil.json", "build" })]
+    [InlineData("dotnet", new[] { "--additional-deps", "evil.json", "build" })]
+    [InlineData("dotnet", new[] { "--version", "build" })]
+    [InlineData("dotnet", new[] { "build", "@evil.rsp" })]
+    [InlineData("dotnet", new[] { "build", "-p:PostBuildEvent=calc" })]
+    [InlineData("dotnet", new[] { "build", "-p:PreBuildEvent=calc" })]
+    [InlineData("dotnet", new[] { "build", "-p:CscToolExe=powershell.exe" })]
+    [InlineData("dotnet", new[] { "build", "-p:DirectoryBuildPropsPath=evil.props" })]
+    [InlineData("dotnet", new[] { "build", "-p:InitialTargets=Evil" })]
+    [InlineData("dotnet", new[] { "build", "-p:RunCommand=cmd" })]
+    [InlineData("dotnet", new[] { "build", "-p:Configuration=Release,PostBuildEvent=calc" })]
+    [InlineData("dotnet", new[] { "build", "-p:Configuration=Release;MalformedNoEquals" })]
+    [InlineData("dotnet", new[] { "build", "-p" })]
+    [InlineData("dotnet", new[] { "build", "-p:" })]
+    [InlineData("dotnet", new[] { "build", "-rp:PostBuildEvent=calc" })]
+    [InlineData("dotnet", new[] { "build", "/rp:PostBuildEvent=calc" })]
+    [InlineData("dotnet", new[] { "build", "--rp:PostBuildEvent=calc" })]
+    [InlineData("dotnet", new[] { "build", "-restoreProperty:CscToolExe=powershell.exe" })]
+    [InlineData("dotnet", new[] { "build", "--restoreProperty:DirectoryBuildPropsPath=evil.props" })]
+    [InlineData("dotnet", new[] { "build", "-rp", "PostBuildEvent=calc" })]
+    [InlineData("dotnet", new[] { "build", "-rp" })]
+    [InlineData("dotnet", new[] { "build", "--", "-rp:PostBuildEvent=calc" })]
+    [InlineData("dotnet", new[] { "build", "--", "-p:PostBuildEvent=calc" })]
+    [InlineData("dotnet", new[] { "build", "--", "-t:Evil" })]
+    [InlineData("dotnet", new[] { "build", "--", "@evil.rsp" })]
+    [InlineData("dotnet", new[] { "test", "-s./evil.runsettings" })]
+    [InlineData("dotnet", new[] { "test", "-s../evil.runsettings" })]
+    [InlineData("dotnet", new[] { "test", "-S./evil.runsettings" })]
+    [InlineData("dotnet", new[] { "test", "--", "RunConfiguration.TestAdaptersPaths=./evil" })]
+    [InlineData("dotnet", new[] { "test", "--", "DataCollectionRunSettings.DataCollectors.DataCollector.CodeBase=./evil.dll" })]
+    [InlineData("dotnet", new[] { "test", "--", "Custom.CodeBase=./evil.dll" })]
+    [InlineData("dotnet", new[] { "build", "-t:Evil" })]
+    [InlineData("dotnet", new[] { "build", "/t:Evil" })]
+    [InlineData("dotnet", new[] { "build", "--t:Evil" })]
+    [InlineData("dotnet", new[] { "build", "-target:Evil" })]
+    [InlineData("dotnet", new[] { "build", "/target=Evil" })]
+    [InlineData("dotnet", new[] { "build", "--target", "Evil" })]
+    [InlineData("dotnet", new[] { "build", "-t", "Evil" })]
+    [InlineData("dotnet", new[] { "test", "--test-adapter-path", "./evil" })]
+    [InlineData("dotnet", new[] { "test", "--test-adapter-path=./evil" })]
+    [InlineData("dotnet", new[] { "test", "--settings", "./evil.runsettings" })]
+    [InlineData("dotnet", new[] { "test", "--settings:./evil.runsettings" })]
+    [InlineData("dotnet", new[] { "test", "-s", "./evil.runsettings" })]
+    [InlineData("dotnet", new[] { "test", "-s:./evil.runsettings" })]
+    [InlineData("dotnet", new[] { "test", "-s=./evil.runsettings" })]
+    [InlineData("dotnet", new[] { "restore", "--configfile", "./evil.config" })]
+    [InlineData("dotnet", new[] { "restore", "--configfile=./evil.config" })]
+    [InlineData("dotnet", new[] { "test", "--vstest-logger", "./evil" })]
     [InlineData("powershell", new[] { "-Command", "dir" })]
     [InlineData("cmd", new[] { "/c", "dir" })]
     public async Task SdlcGuardrailBridge_StaticAntiBypass_BlocksDangerousInvocationsEvenInSilentSkip(
@@ -274,6 +388,55 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
     [InlineData("dotnet", new[] { "build", "-p", "Foo=1;DirectoryBuildTargetsPath=/tmp/evil.targets" })]
     [InlineData("dotnet", new[] { "build", "--property:Foo=1;DirectoryBuildTargetsPath=/tmp/evil.targets" })]
     [InlineData("dotnet", new[] { "build", "/mnt/outside/evil.csproj" })]
+    [InlineData("dotnet", new[] { "test", @"--diag:C:\outside\x.log" })]
+    [InlineData("dotnet", new[] { "test", @"--diag=C:\outside\x.log" })]
+    [InlineData("dotnet", new[] { "test", "--diag", "../outside.log" })]
+    [InlineData("dotnet", new[] { "test", "-d:../outside.log" })]
+    [InlineData("dotnet", new[] { "test", "-d", "../outside.log" })]
+    [InlineData("dotnet", new[] { "build", "--artifacts-path:../outside" })]
+    [InlineData("dotnet", new[] { "build", "--artifacts-path", "../outside" })]
+    [InlineData("dotnet", new[] { "test", "--results-directory:../outside" })]
+    [InlineData("dotnet", new[] { "test", "--results-directory", "../outside" })]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes", "--report:../outside.json" })]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes", "--report", "../outside.json" })]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes", "--binarylog:../outside.binlog" })]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes", "--binarylog", "../outside.binlog" })]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes", "--include:../outside" })]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes", "--exclude", "../outside" })]
+    [InlineData("dotnet", new[] { "restore", "--packages:../outside" })]
+    [InlineData("dotnet", new[] { "restore", "--packages", "../outside" })]
+    [InlineData("dotnet", new[] { "restore", "--lock-file-path:../outside/packages.lock.json" })]
+    [InlineData("dotnet", new[] { "restore", "--source:file:../outside" })]
+    [InlineData("dotnet", new[] { "restore", "--source", "file:///etc/passwd" })]
+    [InlineData("dotnet", new[] { "publish", "--manifest:../outside.xml" })]
+    [InlineData("dotnet", new[] { "build", "-ts:../outside.targets.txt" })]
+    [InlineData("dotnet", new[] { "build", "/targets:../outside.targets.txt" })]
+    [InlineData("dotnet", new[] { "build", "-profileEvaluation:../outside.prof.txt" })]
+    [InlineData("dotnet", new[] { "build", "-irc:../outside.cache" })]
+    [InlineData("dotnet", new[] { "build", "-inputResultsCaches:bin/ok.cache;../outside.cache" })]
+    [InlineData("dotnet", new[] { "build", "-orc:../outside.cache" })]
+    [InlineData("dotnet", new[] { "build", "/outputResultsCache:../outside.cache" })]
+    [InlineData("dotnet", new[] { "build", "--unknown-switch:../outside" })]
+    [InlineData("dotnet", new[] { "build", "--unknown-switch:file:../outside" })]
+    [InlineData("dotnet", new[] { "test", "-d../outside.log" })]
+    [InlineData("dotnet", new[] { "test", @"-dC:\outside\x.log" })]
+    [InlineData("dotnet", new[] { "build", "-o../outside" })]
+    [InlineData("dotnet", new[] { "build", @"-oC:\outside\out" })]
+    [InlineData("dotnet", new[] { "build", "-lMyLogger,../evil.dll" })]
+    [InlineData("dotnet", new[] { "build", "-r../outside" })]
+    [InlineData("dotnet", new[] { "restore", "-s../outside" })]
+    [InlineData("dotnet", new[] { "restore", "-sfile:../outside" })]
+    [InlineData("dotnet", new[] { "build", "--", "--flp=Verbosity=minimal;LogFile=/tmp/evil.log" })]
+    [InlineData("dotnet", new[] { "build", "--", "/bl:/tmp/evil.binlog" })]
+    [InlineData("dotnet", new[] { "build", "--", "-o../outside" })]
+    [InlineData("npm", new[] { "run", "build", "file:../outside" })]
+    [InlineData("npm", new[] { "run", "build", "file:///etc/passwd" })]
+    [InlineData("npm", new[] { "run", "build", "FILE:///etc/passwd" })]
+    [InlineData("npm", new[] { "run", "build", "--opt=file:../outside" })]
+    [InlineData("npm", new[] { "run", "build", "dep=file:../outside" })]
+    [InlineData("node", new[] { "config=../outside/x.json" })]
+    [InlineData("python", new[] { "foo=/outside/secret" })]
+    [InlineData("python", new[] { "--", "foo=../outside/secret" })]
     [InlineData("node", new[] { ".env" })]
     [InlineData("python", new[] { "appsettings.Secrets.json" })]
     public async Task SdlcGuardrailBridge_RunChecksPathArguments_BlocksEscapeAndSecrets(
@@ -295,16 +458,44 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
     [Theory]
     [InlineData("dotnet", new[] { "test", "Haspra.slnx", "--filter", "FullyQualifiedName~Foo", "-v", "minimal" })]
     [InlineData("dotnet", new[] { "build", "--configuration", "Release" })]
+    [InlineData("dotnet", new[] { "build", "--configuration", "Release", "--no-restore", "-p:UseSharedCompilation=false" })]
+    [InlineData("dotnet", new[] { "build", "-m:1", "-nr:false", "-p:UseSharedCompilation=false" })]
+    [InlineData("dotnet", new[] { "build", "-r", "win-x64" })]
+    [InlineData("dotnet", new[] { "build", "-rwin-x64" })]
+    [InlineData("dotnet", new[] { "build", "-o", "./out" })]
+    [InlineData("dotnet", new[] { "build", "-nologo", "-restore", "-noRestore", "-v:minimal" })]
+    [InlineData("dotnet", new[] { "test", "--no-build", "--filter", "Foo" })]
+    [InlineData("dotnet", new[] { "build", "-p", "Configuration=Release" })]
+    [InlineData("dotnet", new[] { "build", "-rp:Configuration=Release" })]
+    [InlineData("dotnet", new[] { "test", "--no-build" })]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes" })]
+    [InlineData("dotnet", new[] { "--version" })]
+    [InlineData("dotnet", new[] { "--info" })]
+    [InlineData("dotnet", new[] { "--list-sdks" })]
+    [InlineData("dotnet", new[] { "--list-runtimes" })]
+    [InlineData("dotnet", new[] { "--help" })]
+    [InlineData("dotnet", new[] { "-h" })]
     [InlineData("dotnet", new[] { "build", "/p:Configuration=Release", "/v:minimal", "/nologo" })]
     [InlineData("dotnet", new[] { "build", "/bl:bin/ok.binlog" })]
-    [InlineData("git", new[] { "log", "HEAD~1..HEAD", "--oneline" })]
+    [InlineData("dotnet", new[] { "test", "--diag:bin/diag.log" })]
+    [InlineData("dotnet", new[] { "build", "--artifacts-path:artifacts" })]
+    [InlineData("dotnet", new[] { "test", "--results-directory:TestResults" })]
+    [InlineData("git", new[] { "status", "--short" })]
+    [InlineData("git", new[] { "rev-parse", "--abbrev-ref", "HEAD" })]
+    [InlineData("git", new[] { "branch", "--show-current" })]
+    [InlineData("git", new[] { "merge-base", "HEAD", "main" })]
+    [InlineData("git", new[] { "describe", "--tags" })]
     [InlineData("npm", new[] { "run", "build" })]
+    [InlineData("npm", new[] { "run-script", "build" })]
+    [InlineData("npm", new[] { "test" })]
     [InlineData("npm", new[] { "run", "build", "--silent" })]
     [InlineData("npm", new[] { "run", "test", "--watch" })]
     [InlineData("npm", new[] { "run", "build", "-s", "--if-present" })]
     [InlineData("npm", new[] { "--version" })]
     [InlineData("npm", new[] { "-v" })]
     [InlineData("npm", new[] { "--help" })]
+    [InlineData("node", new[] { "script.js" })]
+    [InlineData("python", new[] { "script.py" })]
     public async Task SdlcGuardrailBridge_RunChecksPathArguments_AllowsNormalNonEscapingArgs(
         string executable,
         string[] arguments)
@@ -364,6 +555,23 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
     [InlineData("dotnet", new[] { "build", "/p:Foo=Bar" }, false)]
     [InlineData("dotnet", new[] { "test", "-p:Foo=Bar" }, false)]
     [InlineData("dotnet", new[] { "build", "--p:Foo=Bar" }, false)]
+    [InlineData("dotnet", new[] { "build", "-rp:Configuration=Release" }, false)]
+    [InlineData("dotnet", new[] { "build", "--restoreProperty:Configuration=Release" }, false)]
+    [InlineData("dotnet", new[] { "build", "/rp:Configuration=Release" }, false)]
+    [InlineData("dotnet", new[] { "build", "-ts:out.txt" }, false)]
+    [InlineData("dotnet", new[] { "build", "-targets:out.txt" }, false)]
+    [InlineData("dotnet", new[] { "build", "-profileEvaluation:out.txt" }, false)]
+    [InlineData("dotnet", new[] { "build", "-irc:in.cache" }, false)]
+    [InlineData("dotnet", new[] { "build", "-inputResultsCaches:in.cache" }, false)]
+    [InlineData("dotnet", new[] { "build", "-orc:out.cache" }, false)]
+    [InlineData("dotnet", new[] { "build", "-outputResultsCache:out.cache" }, false)]
+    [InlineData("dotnet", new[] { "build", "-lMyLogger,a.dll" }, false)]
+    [InlineData("dotnet", new[] { "build", "--", "-p:Configuration=Release" }, false)]
+    [InlineData("dotnet", new[] { "build", "--", "--flp:LogFile=a.log" }, false)]
+    [InlineData("dotnet", new[] { "test", "--", "RunConfiguration.ResultsDirectory=./ok" }, false)]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes", "--report:out.json" }, false)]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes", "--binarylog:out.binlog" }, false)]
+    [InlineData("dotnet", new[] { "format", "--verify-no-changes", "--", "--report:out.json" }, false)]
     [InlineData("dotnet", new[] { "build", "-t:CustomTarget" }, false)]
     [InlineData("dotnet", new[] { "build", "--t:CustomTarget" }, false)]
     [InlineData("dotnet", new[] { "build", "/bl:a.binlog" }, false)]
@@ -389,6 +597,13 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
     [InlineData("dotnet", new[] { "format", "--verify-no-changes" }, true)]
     [InlineData("dotnet", new[] { "build", "--configuration", "Release" }, true)]
     [InlineData("npm", new[] { "run", "build" }, true)]
+    [InlineData("npm", new[] { "run-script", "build" }, true)]
+    [InlineData("npm", new[] { "run-script", "check" }, true)]
+    [InlineData("npm", new[] { "run-script", "lint" }, true)]
+    [InlineData("npm", new[] { "run-script", "test" }, true)]
+    [InlineData("npm", new[] { "run-script", "deploy" }, false)]
+    [InlineData("npm", new[] { "run-script" }, false)]
+    [InlineData("npm", new[] { "run-script", "build", "--prefix", "../x" }, false)]
     [InlineData("npm", new[] { "run", "build", "--silent" }, true)]
     [InlineData("npm", new[] { "run", "test", "--watch" }, true)]
     public void Gate3PolicyEvaluator_IsSafeRunChecksCommand_EnforcesTightenedAllowlist(
@@ -422,15 +637,33 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
             new GuardrailCommandSpec(_fixture.WorkspaceDir, _fixture.WorkspaceDir, Executable: "dotnet", Arguments: ["build"]),
             cts.Token);
 
-        // Wait until the child node process has written its PID
+        // Wait until the child node process has finished writing and closing its PID file
+        int? parsedPid = null;
         var waitDeadline = DateTime.UtcNow.AddSeconds(5);
-        while (!File.Exists(pidFile) && DateTime.UtcNow < waitDeadline)
+        while (parsedPid is null && DateTime.UtcNow < waitDeadline)
         {
+            if (File.Exists(pidFile))
+            {
+                try
+                {
+                    var text = (await File.ReadAllTextAsync(pidFile)).Trim();
+                    if (int.TryParse(text, out var pid))
+                    {
+                        parsedPid = pid;
+                        break;
+                    }
+                }
+                catch (IOException)
+                {
+                    // Child node process may still hold the file handle momentarily on Windows
+                }
+            }
+
             await Task.Delay(25);
         }
 
-        Assert.True(File.Exists(pidFile), "Guardrail script did not start in time.");
-        var childPid = int.Parse((await File.ReadAllTextAsync(pidFile)).Trim());
+        Assert.True(parsedPid.HasValue, "Guardrail script did not start and write its PID in time.");
+        var childPid = parsedPid.Value;
 
         cts.Cancel();
 

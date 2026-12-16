@@ -12,6 +12,55 @@ public static class Gate3PolicyEvaluator
         "build"
     };
 
+    private static readonly HashSet<string> HighRiskBuildExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".csproj",
+        ".fsproj",
+        ".vbproj",
+        ".props",
+        ".targets"
+    };
+
+    private static readonly HashSet<string> HighRiskManifestFileNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "package.json",
+        "nuget.config",
+        "global.json",
+        "dotnet-tools.json"
+    };
+
+    public static bool IsHighRiskBuildOrManifestFile(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            return false;
+        }
+
+        var normalized = relativePath.Replace('\\', '/').Trim().TrimEnd('/');
+        if (normalized.Length == 0)
+        {
+            return false;
+        }
+
+        var lastSlash = normalized.LastIndexOf('/');
+        var fileName = lastSlash >= 0 ? normalized[(lastSlash + 1)..] : normalized;
+        if (fileName.Length == 0)
+        {
+            return false;
+        }
+
+        if (HighRiskManifestFileNames.Contains(fileName))
+        {
+            return true;
+        }
+
+        var ext = Path.GetExtension(fileName);
+        return !string.IsNullOrEmpty(ext) && HighRiskBuildExtensions.Contains(ext);
+    }
+
+    public static bool ContainsHighRiskBuildOrManifestFile(IReadOnlyList<string>? relativePaths) =>
+        relativePaths is not null && relativePaths.Any(IsHighRiskBuildOrManifestFile);
+
     /// <summary>
     /// Computes effective auto-approve mode respecting Workspace.AutoApproveOverride:
     /// AlwaysAsk -> "off"; Safe -> caps "full" down to "safe"; FollowGlobal -> inherits globalMode.
@@ -61,13 +110,31 @@ public static class Gate3PolicyEvaluator
         {
             if (args.Count == 0) return false;
             var sub = args[0].Trim().ToLowerInvariant();
-            if (sub is "build" or "test")
+            if (sub == "build")
             {
+                return !HasCustomMsBuildOverrides(args);
+            }
+
+            if (sub == "test")
+            {
+                for (var i = 1; i < args.Count; i++)
+                {
+                    if (args[i] == "--")
+                    {
+                        return false;
+                    }
+                }
+
                 return !HasCustomMsBuildOverrides(args);
             }
 
             if (sub == "format")
             {
+                if (HasCustomMsBuildOverrides(args))
+                {
+                    return false;
+                }
+
                 for (var i = 1; i < args.Count; i++)
                 {
                     if (args[i] == "--")
@@ -98,7 +165,7 @@ public static class Gate3PolicyEvaluator
                 return true;
             }
 
-            if (sub == "run" && args.Count >= 2)
+            if (sub is "run" or "run-script" && args.Count >= 2)
             {
                 return SafeNpmRunScripts.Contains(args[1].Trim());
             }
@@ -113,7 +180,8 @@ public static class Gate3PolicyEvaluator
         string workspaceAlias,
         PreparedEditPlan plan)
     {
-        if (plan.Files.Any(f => string.Equals(f.Op, "delete", StringComparison.OrdinalIgnoreCase)))
+        if (plan.Files.Any(f => string.Equals(f.Op, "delete", StringComparison.OrdinalIgnoreCase)) ||
+            plan.Files.Any(f => IsHighRiskBuildOrManifestFile(f.RelativePath)))
         {
             return [];
         }
@@ -158,19 +226,28 @@ public static class Gate3PolicyEvaluator
 
         var args = arguments ?? [];
         string scope;
-        if (exe == "npm" && args.Count >= 2 && string.Equals(args[0], "run", StringComparison.OrdinalIgnoreCase))
+        var firstArg = args.Count >= 1 ? args[0].Trim() : string.Empty;
+        if (exe == "npm" &&
+            args.Count >= 1 &&
+            (string.Equals(firstArg, "run", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(firstArg, "run-script", StringComparison.OrdinalIgnoreCase)))
         {
+            if (args.Count < 2)
+            {
+                return [];
+            }
+
             var scriptName = args[1].Trim();
             if (string.IsNullOrWhiteSpace(scriptName) || scriptName.StartsWith('-'))
             {
                 return [];
             }
 
-            scope = $"cmd:npm run {scriptName}";
+            scope = $"cmd:npm {firstArg.ToLowerInvariant()} {scriptName}";
         }
-        else if (args.Count >= 1 && !args[0].StartsWith('-'))
+        else if (args.Count >= 1 && !string.IsNullOrWhiteSpace(firstArg) && !firstArg.StartsWith('-'))
         {
-            scope = $"cmd:{exe} {args[0].Trim()}";
+            scope = $"cmd:{exe} {firstArg}";
         }
         else
         {
@@ -191,13 +268,7 @@ public static class Gate3PolicyEvaluator
     {
         for (var i = 1; i < args.Count; i++)
         {
-            var arg = args[i];
-            if (arg == "--")
-            {
-                break;
-            }
-
-            if (MatchesMsBuildOverrideSwitch(arg))
+            if (MatchesMsBuildOverrideSwitch(args[i]))
             {
                 return true;
             }
@@ -224,6 +295,12 @@ public static class Gate3PolicyEvaluator
             return false;
         }
 
+        // System.CommandLine parses attached single-dash -l<logger> (e.g. -lMyLogger,a.dll) as --logger
+        if (arg.Length > 2 && arg[0] == '-' && arg[1] != '-' && arg[1] is 'l' or 'L')
+        {
+            return true;
+        }
+
         ReadOnlySpan<char> body;
         if (arg.StartsWith("--", StringComparison.Ordinal))
         {
@@ -245,10 +322,15 @@ public static class Gate3PolicyEvaluator
 
         return name.Equals("p", StringComparison.OrdinalIgnoreCase) ||
                name.Equals("property", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("rp", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("restoreProperty", StringComparison.OrdinalIgnoreCase) ||
                name.Equals("t", StringComparison.OrdinalIgnoreCase) ||
                name.Equals("target", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("ts", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("targets", StringComparison.OrdinalIgnoreCase) ||
                name.Equals("bl", StringComparison.OrdinalIgnoreCase) ||
                name.Equals("binaryLogger", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("binarylog", StringComparison.OrdinalIgnoreCase) ||
                MatchesNumberedSwitchName(name, "fl") ||
                MatchesNumberedSwitchName(name, "flp") ||
                MatchesNumberedSwitchName(name, "fileLogger") ||
@@ -261,6 +343,12 @@ public static class Gate3PolicyEvaluator
                name.Equals("distributedFileLogger", StringComparison.OrdinalIgnoreCase) ||
                name.Equals("pp", StringComparison.OrdinalIgnoreCase) ||
                name.Equals("preprocess", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("profileEvaluation", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("irc", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("inputResultsCaches", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("orc", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("outputResultsCache", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("report", StringComparison.OrdinalIgnoreCase) ||
                name.Equals("getResultOutputFile", StringComparison.OrdinalIgnoreCase);
     }
 

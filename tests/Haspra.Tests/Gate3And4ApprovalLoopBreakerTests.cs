@@ -921,6 +921,165 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
         Assert.True(SessionRuleStore.IsValidPattern("run_checks", "cmd:node scripts/check.mjs"));
     }
 
+    [Theory]
+    [InlineData("src/App/App.csproj", true)]
+    [InlineData("src/App/APP.FSPROJ", true)]
+    [InlineData("Legacy.vbproj", true)]
+    [InlineData("Directory.Build.props", true)]
+    [InlineData("build/Custom.TARGETS", true)]
+    [InlineData("package.json", true)]
+    [InlineData("packages/web/PACKAGE.JSON", true)]
+    [InlineData("NuGet.Config", true)]
+    [InlineData("global.json", true)]
+    [InlineData(".config/dotnet-tools.json", true)]
+    [InlineData("src/App/Program.cs", false)]
+    [InlineData("package-lock.json", false)]
+    [InlineData("appsettings.json", false)]
+    [InlineData("README.md", false)]
+    public void Gate3PolicyEvaluator_IsHighRiskBuildOrManifestFile_MatchesAllBuildAndManifestFiles(
+        string relativePath,
+        bool expectedHighRisk)
+    {
+        Assert.Equal(expectedHighRisk, Gate3PolicyEvaluator.IsHighRiskBuildOrManifestFile(relativePath));
+    }
+
+    [Fact]
+    public async Task HighRiskBuildOrManifestFile_ForcesManualApprovalInSafeMode_NeverMatchesSessionRules_AndAutoInFullMode()
+    {
+        var srcDir = Path.Combine(_fixture.WorkspaceDir, "src");
+        Directory.CreateDirectory(srcDir);
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "Normal.cs"), "var x = 1;\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "package.json"), "{\"name\":\"demo\"}\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "Directory.Build.props"), "<Project></Project>\n", new UTF8Encoding(false));
+
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+
+        // Register broad session rules (workspace:* and dir:src/*)
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "workspace:*", "Allow workspace");
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "dir:src/*", "Allow src");
+
+        // SessionRuleStore MUST NEVER match any high-risk build/manifest file (even with workspace:* or dir:*)
+        string[] manifestPaths =
+        [
+            "App.csproj",
+            "src/Sub.fsproj",
+            "src/Legacy.vbproj",
+            "Directory.Build.props",
+            "src/Custom.targets",
+            "package.json",
+            "nuget.config",
+            "global.json",
+            ".config/dotnet-tools.json"
+        ];
+        foreach (var path in manifestPaths)
+        {
+            Assert.Null(sessionStore.TryMatchApplyEdits("demo", [path], containsDelete: false));
+        }
+        Assert.Null(sessionStore.TryMatchApplyEdits("demo", ["src/Normal.cs", "App.csproj"], containsDelete: false));
+        Assert.NotNull(sessionStore.TryMatchApplyEdits("demo", ["src/Normal.cs"], containsDelete: false));
+
+        // 1. In Safe mode with workspace:* active: editing App.csproj MUST route to Gate 4 manual with HighRisk=true & empty SessionScopeOptions
+        controlState.SetAutoApproveMode("safe");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var editTask = med.SendAsync(new ApplyEditsCommand("demo", false,
+                [new("App.csproj", "edit", Hunks: [new("Microsoft.NET.Sdk", "Microsoft.NET.Sdk.Web")])]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.True(card.HighRisk);
+            Assert.Equal("High Risk (Build/Manifest File) — Manual Only in Safe Mode", card.HighRiskReason);
+            Assert.Empty(card.SessionScopeOptions);
+
+            // Attempt to Approve for Session on manifest file must fail validation
+            var badSession = await approvalGate.ResolveAsync(card.Id, "session", "workspace:*");
+            Assert.True(badSession.IsFailure);
+            Assert.Equal(HaspraErrorCodes.ValidationFailed, badSession.Error!.ErrorCode);
+
+            var okOnce = await approvalGate.ResolveAsync(card.Id, "once");
+            Assert.True(okOnce.IsSuccess);
+
+            var res = await editTask;
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("APPROVED", res.Value!.Decision);
+        }
+
+        // 2. Combined delete + manifest file reports combined HighRiskReason and empty SessionScopeOptions
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var delManifestTask = med.SendAsync(new ApplyEditsCommand("demo", false, [new("package.json", "delete")]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.True(card.HighRisk);
+            Assert.Equal("High Risk (Delete + Build/Manifest File) — Manual Only in Safe Mode", card.HighRiskReason);
+            Assert.Empty(card.SessionScopeOptions);
+
+            var okOnce = await approvalGate.ResolveAsync(card.Id, "once");
+            Assert.True(okOnce.IsSuccess);
+
+            var res = await delManifestTask;
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("APPROVED", res.Value!.Decision);
+        }
+
+        // 3. In Full mode: build/manifest edits are still AUTO (not matched by SessionRule, falls through to Full Auto-Approve)
+        controlState.SetAutoApproveMode("full");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("demo", false,
+                [new("Directory.Build.props", "overwrite", Content: "<Project><PropertyGroup /></Project>\n")]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("AUTO", res.Value!.Decision);
+        }
+    }
+
+    [Fact]
+    public async Task Gate3AndSessionRuleStore_NpmRunScriptParity_EnforcesScriptScopedRules()
+    {
+        Assert.True(Gate3PolicyEvaluator.IsSafeRunChecksCommand(null, "npm", ["run-script", "build"]));
+        Assert.False(Gate3PolicyEvaluator.IsSafeRunChecksCommand(null, "npm", ["run-script", "deploy"]));
+
+        var runScriptScopes = Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "npm", ["run-script", "build"]);
+        Assert.Single(runScriptScopes);
+        Assert.Equal("cmd:npm run-script build", runScriptScopes[0].Scope);
+
+        // Missing or flag script argument must NEVER produce bare 'cmd:npm run' or 'cmd:npm run-script'
+        Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "npm", ["run"]));
+        Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "npm", ["run-script"]));
+        Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "npm", ["run", "--silent"]));
+        Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "npm", ["run-script", "--silent"]));
+
+        // SessionRuleStore.IsValidPattern must reject bare npm run / npm run-script or flag 3rd token
+        Assert.False(SessionRuleStore.IsValidPattern("run_checks", "cmd:npm run"));
+        Assert.False(SessionRuleStore.IsValidPattern("run_checks", "cmd:npm run-script"));
+        Assert.False(SessionRuleStore.IsValidPattern("run_checks", "cmd:npm run --silent"));
+        Assert.False(SessionRuleStore.IsValidPattern("run_checks", "cmd:npm run-script --silent"));
+        Assert.True(SessionRuleStore.IsValidPattern("run_checks", "cmd:npm run build"));
+        Assert.True(SessionRuleStore.IsValidPattern("run_checks", "cmd:npm run-script build"));
+
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            sessionStore.AddRuleAsync("run_checks", "demo", "cmd:npm run-script", "Invalid bare run-script"));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            sessionStore.AddRuleAsync("run_checks", "demo", "cmd:npm run", "Invalid bare run"));
+
+        await sessionStore.AddRuleAsync("run_checks", "demo", "cmd:npm run-script build", "Allow npm run-script build");
+        Assert.NotNull(sessionStore.TryMatchRunChecks("demo", null, "npm", ["run-script", "build"]));
+        Assert.Null(sessionStore.TryMatchRunChecks("demo", null, "npm", ["run-script", "deploy"]));
+    }
+
     [Fact]
     public async Task WorkspaceLifecycle_ClearsStaleSessionRulesOnRootPathChangeAndDelete_AndInvalidatesGitIgnoreCache()
     {
