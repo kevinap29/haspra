@@ -169,6 +169,7 @@ public static class CliCommandHandler
         if (cmd == "check-config")
         {
             var failures = new List<string>();
+            var warnings = new List<string>();
             HaspraOptions opts;
             try
             {
@@ -206,13 +207,26 @@ public static class CliCommandHandler
 
             if (!string.IsNullOrWhiteSpace(opts.SdlcBundlePath))
             {
-                if (!Directory.Exists(opts.SdlcBundlePath))
+                var bundle = SdlcBundleLayoutResolver.ValidateBundle(opts.SdlcBundlePath);
+                if (!bundle.DirectoryExists)
                 {
                     failures.Add($"SdlcBundlePath directory does not exist: '{opts.SdlcBundlePath}'.");
                 }
-                else if (!await IsNodeRuntimeAvailableAsync(ct).ConfigureAwait(false))
+                else
                 {
-                    failures.Add("SdlcBundlePath is configured, but 'node --version' failed or Node.js runtime was not found in PATH.");
+                    if (bundle.GuardrailsScriptPath is null)
+                    {
+                        failures.Add($"SdlcBundlePath is configured ('{opts.SdlcBundlePath}'), but 'hooks/sdlc-guardrails.mjs' was not found in flat, monorepo (plugins/antigravity-sdlc), or installed (config/plugins/antigravity-sdlc) layout.");
+                    }
+                    else if (bundle.VerifyGateScriptPath is null)
+                    {
+                        warnings.Add($"WARNING: 'scripts/verify-gate.mjs' was not found under SdlcBundlePath '{opts.SdlcBundlePath}' — preset 'verify_gate' will be unavailable (regular run_checks remain active).");
+                    }
+
+                    if (!await IsNodeRuntimeAvailableAsync(ct).ConfigureAwait(false))
+                    {
+                        failures.Add("SdlcBundlePath is configured, but 'node --version' failed or Node.js runtime was not found in PATH.");
+                    }
                 }
             }
 
@@ -221,6 +235,11 @@ public static class CliCommandHandler
                 errWriter.WriteLine("Configuration validation failed:");
                 foreach (var failure in failures) errWriter.WriteLine($"  - {failure}");
                 return 1;
+            }
+
+            foreach (var warning in warnings)
+            {
+                outWriter.WriteLine(warning);
             }
 
             outWriter.WriteLine("Configuration is valid.");

@@ -280,6 +280,91 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
     }
 
     [Fact]
+    public async Task LoadSdlcContext_SupportsInstalledGeminiMixedTriLayout_AndBlocksSymlinkEscape()
+    {
+        var geminiDir = Path.Combine(_fixture.TempRoot, "simulated-gemini");
+        // Layout 1: agents at root
+        Directory.CreateDirectory(Path.Combine(geminiDir, "agents"));
+        await File.WriteAllTextAsync(Path.Combine(geminiDir, "agents", "team-lead.md"), "# Team Lead Agent");
+
+        // Layout 3: rules & skills under config/plugins/antigravity-sdlc/
+        Directory.CreateDirectory(Path.Combine(geminiDir, "config", "plugins", "antigravity-sdlc", "rules"));
+        Directory.CreateDirectory(Path.Combine(geminiDir, "config", "plugins", "antigravity-sdlc", "skills", "dotnet-cqrs-patterns"));
+        await File.WriteAllTextAsync(
+            Path.Combine(geminiDir, "config", "plugins", "antigravity-sdlc", "rules", "RATIO_PROFILES.md"),
+            "# Ratio Profiles");
+        await File.WriteAllTextAsync(
+            Path.Combine(geminiDir, "config", "plugins", "antigravity-sdlc", "skills", "dotnet-cqrs-patterns", "SKILL.md"),
+            "# Dotnet CQRS Patterns Skill");
+
+        // Symlink/junction escape trap inside skills/ pointing outside geminiDir
+        var outsideDir = Path.Combine(_fixture.TempRoot, "outside-sdlc-escape");
+        Directory.CreateDirectory(outsideDir);
+        await File.WriteAllTextAsync(Path.Combine(outsideDir, "SKILL.md"), "# Escaped Secret");
+        var skillsRoot = Path.Combine(geminiDir, "skills");
+        Directory.CreateDirectory(skillsRoot);
+        CreateDirectoryLinkOrJunction(Path.Combine(skillsRoot, "escape-skill"), outsideDir);
+
+        using var sp = _fixture.BuildServices(o => o.SdlcBundlePath = geminiDir);
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var agentRes = await mediator.SendAsync(new LoadSdlcContextQuery("agent", "team-lead"));
+        Assert.True(agentRes.IsSuccess, agentRes.Error?.Message);
+        Assert.Equal("loaded", agentRes.Value!.Status);
+        Assert.Equal("agents/team-lead.md", agentRes.Value.ResolvedRelativePath);
+        Assert.Contains("Team Lead Agent", agentRes.Value.Content);
+
+        var ruleRes = await mediator.SendAsync(new LoadSdlcContextQuery("rule", "RATIO_PROFILES"));
+        Assert.True(ruleRes.IsSuccess, ruleRes.Error?.Message);
+        Assert.Equal("loaded", ruleRes.Value!.Status);
+        Assert.Equal("config/plugins/antigravity-sdlc/rules/RATIO_PROFILES.md", ruleRes.Value.ResolvedRelativePath);
+        Assert.Contains("Ratio Profiles", ruleRes.Value.Content);
+
+        var skillRes = await mediator.SendAsync(new LoadSdlcContextQuery("skill", "dotnet-cqrs-patterns"));
+        Assert.True(skillRes.IsSuccess, skillRes.Error?.Message);
+        Assert.Equal("loaded", skillRes.Value!.Status);
+        Assert.Equal("config/plugins/antigravity-sdlc/skills/dotnet-cqrs-patterns/SKILL.md", skillRes.Value.ResolvedRelativePath);
+        Assert.Contains("Dotnet CQRS Patterns Skill", skillRes.Value.Content);
+
+        // Symlink/junction escape must be rejected fail-closed with PATH_ESCAPE (Gate 2)
+        var escapeRes = await mediator.SendAsync(new LoadSdlcContextQuery("skill", "escape-skill"));
+        Assert.True(escapeRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.PathEscape, escapeRes.Error!.ErrorCode);
+        Assert.Equal(2, escapeRes.Error.Gate);
+    }
+
+    private static void CreateDirectoryLinkOrJunction(string linkPath, string targetDir)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, targetDir);
+        }
+        catch when (OperatingSystem.IsWindows())
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add("mklink");
+            psi.ArgumentList.Add("/J");
+            psi.ArgumentList.Add(linkPath);
+            psi.ArgumentList.Add(targetDir);
+
+            using var proc = Process.Start(psi)!;
+            proc.WaitForExit(5000);
+            Assert.Equal(0, proc.ExitCode);
+        }
+    }
+
+    [Fact]
     public async Task ReadSlices_AndQuickOutline_RejectBinaryAndInvalidUtf8Files_AndTraversalIds()
     {
         await File.WriteAllBytesAsync(Path.Combine(_fixture.WorkspaceDir, "blob.bin"), [0x48, 0x65, 0x00, 0xFF, 0x10]);

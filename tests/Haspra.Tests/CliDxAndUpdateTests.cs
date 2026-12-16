@@ -329,6 +329,216 @@ public sealed class CliDxAndUpdateTests : IDisposable
     }
 
     [Fact]
+    public async Task SetupWizard_SdlcBundle_AutoDetectsGeminiPortablePath_SupportsNonInteractiveFlags_AndRejectsInvalid()
+    {
+        var svc = CreateAuthService();
+        var guard = new WorkspacePathGuard(_paths);
+
+        var fakeHome = Path.Combine(_tempRoot, "fake-home");
+        var layout3Hooks = Path.Combine(fakeHome, ".gemini", "config", "plugins", "antigravity-sdlc", "hooks");
+        Directory.CreateDirectory(layout3Hooks);
+        await File.WriteAllTextAsync(
+            Path.Combine(layout3Hooks, "sdlc-guardrails.mjs"),
+            "console.log(JSON.stringify({ decision: 'allow' }));",
+            new UTF8Encoding(false));
+
+        // 1. Interactive auto-detect of ~/.gemini (Enter accepts portable "~/.gemini"; warns on missing verify-gate.mjs)
+        var interactiveInput = string.Join(
+            Environment.NewLine,
+            "sdlc.haspra.example.com",
+            "3",
+            "",
+            "") + Environment.NewLine;
+
+        using (var stdin = new StringReader(interactiveInput))
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exit = await SetupWizardCommand.ExecuteAsync(
+                ["setup"],
+                _paths,
+                svc,
+                guard,
+                stdin: stdin,
+                stdout: stdout,
+                stderr: stderr,
+                cloudflaredDirOverride: _cloudflaredDir,
+                ct: CancellationToken.None,
+                homeDirOverride: fakeHome);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+            var outText = stdout.ToString();
+            Assert.Contains("Detected Antigravity SDLC bundle in ~/.gemini", outText, StringComparison.Ordinal);
+            Assert.Contains("WARNING:", outText, StringComparison.Ordinal);
+            Assert.Contains("verify-gate.mjs", outText, StringComparison.Ordinal);
+        }
+
+        var saved1 = JsonSerializer.Deserialize<HaspraOptions>(
+            await File.ReadAllTextAsync(_paths.ConfigFilePath),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(saved1);
+        Assert.Equal("~/.gemini", saved1.SdlcBundlePath);
+
+        // 2. Non-interactive --sdlc-bundle none clears SdlcBundlePath to null
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exit = await SetupWizardCommand.ExecuteAsync(
+                ["setup", "--non-interactive", "--proxy", "caddy", "--sdlc-bundle", "none"],
+                _paths,
+                svc,
+                guard,
+                stdin: TextReader.Null,
+                stdout: stdout,
+                stderr: stderr,
+                cloudflaredDirOverride: _cloudflaredDir,
+                ct: CancellationToken.None,
+                homeDirOverride: fakeHome);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+        }
+
+        var saved2 = JsonSerializer.Deserialize<HaspraOptions>(
+            await File.ReadAllTextAsync(_paths.ConfigFilePath),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(saved2);
+        Assert.Null(saved2.SdlcBundlePath);
+
+        // 3. Complete Layout 3 + non-interactive --sdlc-bundle ~/.gemini -> exit 0, zero warnings, stores "~/.gemini"
+        var layout3Scripts = Path.Combine(fakeHome, ".gemini", "config", "plugins", "antigravity-sdlc", "scripts");
+        Directory.CreateDirectory(layout3Scripts);
+        await File.WriteAllTextAsync(
+            Path.Combine(layout3Scripts, "verify-gate.mjs"),
+            "console.log('PASS');",
+            new UTF8Encoding(false));
+
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exit = await SetupWizardCommand.ExecuteAsync(
+                ["setup", "--non-interactive", "--proxy", "caddy", "--sdlc-bundle", "~/.gemini"],
+                _paths,
+                svc,
+                guard,
+                stdin: TextReader.Null,
+                stdout: stdout,
+                stderr: stderr,
+                cloudflaredDirOverride: _cloudflaredDir,
+                ct: CancellationToken.None,
+                homeDirOverride: fakeHome);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+            Assert.DoesNotContain("WARNING:", stdout.ToString(), StringComparison.Ordinal);
+        }
+
+        var saved3 = JsonSerializer.Deserialize<HaspraOptions>(
+            await File.ReadAllTextAsync(_paths.ConfigFilePath),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(saved3);
+        Assert.Equal("~/.gemini", saved3.SdlcBundlePath);
+
+        // 4. Invalid --sdlc-bundle (missing dir and dir missing sdlc-guardrails.mjs) -> exit 1 without clobbering config
+        var missingDir = Path.Combine(_tempRoot, "no-such-sdlc");
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exit = await SetupWizardCommand.ExecuteAsync(
+                ["setup", "--non-interactive", "--proxy", "caddy", "--sdlc-bundle", missingDir],
+                _paths,
+                svc,
+                guard,
+                stdin: TextReader.Null,
+                stdout: stdout,
+                stderr: stderr,
+                cloudflaredDirOverride: _cloudflaredDir,
+                ct: CancellationToken.None,
+                homeDirOverride: fakeHome);
+
+            Assert.Equal(1, exit);
+            Assert.Contains("does not exist", stderr.ToString(), StringComparison.Ordinal);
+        }
+
+        var incompleteDir = Path.Combine(_tempRoot, "incomplete-sdlc");
+        Directory.CreateDirectory(incompleteDir);
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exit = await SetupWizardCommand.ExecuteAsync(
+                ["setup", "--non-interactive", "--proxy", "caddy", "--sdlc-bundle", incompleteDir],
+                _paths,
+                svc,
+                guard,
+                stdin: TextReader.Null,
+                stdout: stdout,
+                stderr: stderr,
+                cloudflaredDirOverride: _cloudflaredDir,
+                ct: CancellationToken.None,
+                homeDirOverride: fakeHome);
+
+            Assert.Equal(1, exit);
+            Assert.Contains("hooks/sdlc-guardrails.mjs", stderr.ToString(), StringComparison.Ordinal);
+        }
+
+        // Previous valid config.json remained intact after rejected runs
+        var savedAfterRejected = JsonSerializer.Deserialize<HaspraOptions>(
+            await File.ReadAllTextAsync(_paths.ConfigFilePath),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(savedAfterRejected);
+        Assert.Equal("~/.gemini", savedAfterRejected.SdlcBundlePath);
+
+        // 5. CWD-relative non-tilde --sdlc-bundle stores canonical absolute path (not "./...") while "~/.gemini" stays portable
+        var relDirName = "haspra-rel-sdlc-" + Guid.NewGuid().ToString("N")[..8];
+        var absRelBundleDir = Path.Combine(Environment.CurrentDirectory, relDirName);
+        try
+        {
+            var relHooksDir = Path.Combine(absRelBundleDir, "hooks");
+            var relScriptsDir = Path.Combine(absRelBundleDir, "scripts");
+            Directory.CreateDirectory(relHooksDir);
+            Directory.CreateDirectory(relScriptsDir);
+            await File.WriteAllTextAsync(
+                Path.Combine(relHooksDir, "sdlc-guardrails.mjs"),
+                "console.log(JSON.stringify({ decision: 'allow' }));",
+                new UTF8Encoding(false));
+            await File.WriteAllTextAsync(
+                Path.Combine(relScriptsDir, "verify-gate.mjs"),
+                "console.log('PASS');",
+                new UTF8Encoding(false));
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SetupWizardCommand.ExecuteAsync(
+                ["setup", "--non-interactive", "--proxy", "caddy", "--sdlc-bundle", $"./{relDirName}"],
+                _paths,
+                svc,
+                guard,
+                stdin: TextReader.Null,
+                stdout: stdout,
+                stderr: stderr,
+                cloudflaredDirOverride: _cloudflaredDir,
+                ct: CancellationToken.None,
+                homeDirOverride: fakeHome);
+
+            Assert.Equal(0, exit);
+            Assert.Equal(string.Empty, stderr.ToString());
+
+            var savedRel = JsonSerializer.Deserialize<HaspraOptions>(
+                await File.ReadAllTextAsync(_paths.ConfigFilePath),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            Assert.NotNull(savedRel);
+            Assert.NotNull(savedRel.SdlcBundlePath);
+            Assert.True(Path.IsPathRooted(savedRel.SdlcBundlePath));
+            Assert.Equal(Path.GetFullPath(absRelBundleDir), savedRel.SdlcBundlePath);
+        }
+        finally
+        {
+            try { if (Directory.Exists(absRelBundleDir)) Directory.Delete(absRelBundleDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public async Task ServiceManager_DryRun_GeneratesValidWindowsTaskXml_LinuxSystemd_AndMacOsPlist()
     {
         // 1. Direct generator validation: Windows Task XML (UTF-8 declaration matching UTF-8 bytes + UserId in LogonTrigger & Principal)

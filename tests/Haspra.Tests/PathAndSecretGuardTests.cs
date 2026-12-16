@@ -55,6 +55,10 @@ public sealed class PathAndSecretGuardTests : IDisposable
     [InlineData("Appsettings.Secrets.Json")]
     [InlineData("secrets.dat")]
     [InlineData("credentials.json")]
+    [InlineData("oauth_creds.json")]
+    [InlineData(".gemini/OAUTH_CREDS.JSON")]
+    [InlineData("google_accounts.json")]
+    [InlineData("sub/Google_Accounts.json")]
     [InlineData("rclone.conf")]
     [InlineData(".npmrc")]
     [InlineData(".pypirc")]
@@ -63,6 +67,14 @@ public sealed class PathAndSecretGuardTests : IDisposable
         var result = _guard.ResolveAndValidatePath(_fixture.WorkspaceDir, secretPath, allowNonExistentTarget: true);
         Assert.False(result.IsAllowed);
         Assert.Equal(HaspraErrorCodes.SecretDenied, result.Error!.ErrorCode);
+        Assert.Equal(2, result.Error.Gate);
+    }
+
+    [Fact]
+    public void HardSecretDenylistPatterns_IncludesGeminiOAuthCredentialFiles()
+    {
+        Assert.Contains("oauth_creds.json", _guard.HardSecretDenylistPatterns);
+        Assert.Contains("google_accounts.json", _guard.HardSecretDenylistPatterns);
     }
 
     [Fact]

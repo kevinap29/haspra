@@ -180,8 +180,21 @@ public sealed class SdlcGuardrailBridge(
     [EditorBrowsable(EditorBrowsableState.Never)]
     public string NodeExecutable { get; set; } = "node";
 
-    public string GuardrailStatus =>
-        string.IsNullOrWhiteSpace(options.Value.SdlcBundlePath) ? "SilentSkip" : "Linked";
+    public string GuardrailStatus
+    {
+        get
+        {
+            var bundlePath = options.Value.SdlcBundlePath;
+            if (string.IsNullOrWhiteSpace(bundlePath))
+            {
+                return "SilentSkip";
+            }
+
+            return ResolveDualLayoutScriptPath(bundlePath, "hooks", "sdlc-guardrails.mjs") is not null
+                ? "Linked"
+                : "MissingScript";
+        }
+    }
 
     public async Task<Result<GuardrailEvaluationResult>> EvaluateAndResolveAsync(
         GuardrailCommandSpec spec,
@@ -248,7 +261,7 @@ public sealed class SdlcGuardrailBridge(
             return Result<GuardrailEvaluationResult>.Failure(
                 HaspraErrorCodes.GuardrailUnavailable,
                 2,
-                $"Fail-closed: SdlcBundlePath is configured ('{bundlePath}') but hooks/sdlc-guardrails.mjs could not be found in installed or monorepo layout.");
+                $"Fail-closed: SdlcBundlePath is configured ('{bundlePath}') but hooks/sdlc-guardrails.mjs could not be found in flat, monorepo (plugins/antigravity-sdlc), or installed (config/plugins/antigravity-sdlc) layout.");
         }
 
         var scriptRes = await InvokeSdlcGuardrailsScriptAsync(
@@ -271,31 +284,8 @@ public sealed class SdlcGuardrailBridge(
             UsedSdlcScript: true));
     }
 
-    public static string? ResolveDualLayoutScriptPath(string bundleRoot, string subdir, string fileName)
-    {
-        if (string.IsNullOrWhiteSpace(bundleRoot))
-        {
-            return null;
-        }
-
-        var fullRoot = Path.GetFullPath(bundleRoot);
-
-        // Layout 1: Installed plugin layout (<root>/hooks/sdlc-guardrails.mjs or <root>/scripts/verify-gate.mjs)
-        var installedCandidate = Path.Combine(fullRoot, subdir, fileName);
-        if (File.Exists(installedCandidate))
-        {
-            return installedCandidate;
-        }
-
-        // Layout 2: Monorepo source layout (<root>/plugins/antigravity-sdlc/hooks/sdlc-guardrails.mjs)
-        var monorepoCandidate = Path.Combine(fullRoot, "plugins", "antigravity-sdlc", subdir, fileName);
-        if (File.Exists(monorepoCandidate))
-        {
-            return monorepoCandidate;
-        }
-
-        return null;
-    }
+    public static string? ResolveDualLayoutScriptPath(string bundleRoot, string subdir, string fileName) =>
+        SdlcBundleLayoutResolver.ResolveScriptPath(bundleRoot, subdir, fileName);
 
     private Result<(string Executable, List<string> Arguments)> ResolvePresetCommand(
         GuardrailCommandSpec spec,

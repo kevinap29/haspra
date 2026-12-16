@@ -176,8 +176,8 @@ Tab ini disusun dalam **2 bagian utama** yang bersih dan langsung bisa dimodifik
   * Field: `Alias` (validasi regex `^[a-z0-9][a-z0-9-]{1,31}$`, unik saat tambah, read-only saat edit), `Root Path` (validasi format path lokal, menolak UNC `\\...`, extended prefix `\\?\`, drive root mentah `C:\` atau `/`, dan NTFS ADS `:`), `Policy`, `AutoApproveOverride`, `Protected Branches` (comma-separated), dan toggle `Enabled`.
 * **Panel Informasi Read-Only: Gate 2 Hard Security Boundaries**
   * Kartu statis di bawah daftar workspace yang merangkum proteksi mutlak yang tidak bisa dimatikan oleh `Auto-Approve`:
-    * `Hard Secret Denylist`: `.git/**`, `.env*`, `*.key`, `*.pem`, `*.pfx`, `*.p12`, `*.jks`, `*.kdbx`, `id_rsa*`, `id_ed25519*`, `.npmrc`, `.pypirc`, `rclone.conf`, `appsettings.Secrets.json`, `secrets.dat`, `credentials.json`.
-    * `SdlcBundlePath`: Status `Linked` / `SilentSkip`, `sdlc-guardrails.mjs` (*fail-closed*), `verify-gate.mjs`.
+    * `Hard Secret Denylist`: `.git/**`, `.env*`, `*.key`, `*.pem`, `*.pfx`, `*.p12`, `*.jks`, `*.kdbx`, `id_rsa*`, `id_ed25519*`, `.npmrc`, `.pypirc`, `rclone.conf`, `appsettings.Secrets.json`, `secrets.dat`, `credentials.json`, `oauth_creds.json`, `google_accounts.json`.
+    * `SdlcBundlePath`: Status `Linked` / `MissingScript` / `SilentSkip`, `sdlc-guardrails.mjs` (*fail-closed*), `verify-gate.mjs`.
     * `AllowedHosts (:5100)` & `Admin Protection (:5101)`: Host allowlist publik + `Localhost-Only · Host Guard · Anti-CSRF · Strict CSP`.
 
 ### B. Gemini Web OAuth 2.1 & Static Bearer Token Panel

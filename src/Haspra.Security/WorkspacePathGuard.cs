@@ -12,7 +12,8 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
     [
         ".git", ".env*", "*.key", "*.pem", "*.pfx", "*.p12", "*.jks", "*.kdbx",
         "id_rsa*", "id_ed25519*", ".npmrc", ".pypirc", "rclone.conf",
-        "appsettings.Secrets.json", "secrets.dat", "credentials.json"
+        "appsettings.Secrets.json", "secrets.dat", "credentials.json",
+        "oauth_creds.json", "google_accounts.json"
     ];
 
     private static readonly HashSet<string> WindowsReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
@@ -144,7 +145,9 @@ public sealed class WorkspacePathGuard(IHaspraPathProvider pathProvider) : IWork
             fileName.Equals("rclone.conf", StringComparison.OrdinalIgnoreCase) ||
             fileName.Equals("appsettings.Secrets.json", StringComparison.OrdinalIgnoreCase) ||
             fileName.Equals("secrets.dat", StringComparison.OrdinalIgnoreCase) ||
-            fileName.Equals("credentials.json", StringComparison.OrdinalIgnoreCase))
+            fileName.Equals("credentials.json", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals("oauth_creds.json", StringComparison.OrdinalIgnoreCase) ||
+            fileName.Equals("google_accounts.json", StringComparison.OrdinalIgnoreCase))
             return true;
 
         var ext = Path.GetExtension(fileName);

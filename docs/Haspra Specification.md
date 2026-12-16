@@ -620,7 +620,7 @@ interface HostInfoDto {
   allowedHosts: string[];           // ["127.0.0.1", "localhost", "haspra-laptop.domainlu.com"]
   processGuardKind: "WindowsJobObject" | "LinuxProcessTree" | "MacOsProcessTree";
   tokenStorageKind: "Windows DPAPI (CurrentUser)" | "Linux File Mode 0600" | "macOS File Mode 0600";
-  sdlcGuardrailStatus: "Linked" | "SilentSkip";
+  sdlcGuardrailStatus: "Linked" | "MissingScript" | "SilentSkip";
   sdlcBundlePath: string | null;
 }
 

@@ -332,6 +332,74 @@ public sealed class AuthAndCliTests : IDisposable
         Assert.Contains("SdlcBundlePath directory does not exist", errText);
     }
 
+    [Fact]
+    public async Task CliCheckConfig_ValidatesSdlcBundleScripts_ErrorsMissingGuardrails_WarnsMissingVerifyGate_PassesCompleteLayout3()
+    {
+        var svc = CreateAuthService();
+        var guard = new WorkspacePathGuard(_paths);
+        var bundleDir = Path.Combine(_tempRoot, "sdlc-tri-layout");
+        Directory.CreateDirectory(bundleDir);
+
+        var opts = new HaspraOptions
+        {
+            SdlcBundlePath = bundleDir,
+            Workspaces = [new WorkspaceSeedOptions { Alias = "demo", RootPath = _workspaceDir }]
+        };
+
+        // (a) Existing dir missing hooks/sdlc-guardrails.mjs -> exit 1
+        using (var out1 = new StringWriter())
+        using (var err1 = new StringWriter())
+        {
+            var exit1 = await CliCommandHandler.TryHandleAsync(
+                ["check-config"], _paths, svc, guard, Options.Create(opts), CancellationToken.None, out1, err1);
+            Assert.Equal(1, exit1);
+            var errText = err1.ToString();
+            Assert.Contains("hooks/sdlc-guardrails.mjs", errText, StringComparison.Ordinal);
+            Assert.Contains("config/plugins/antigravity-sdlc", errText, StringComparison.Ordinal);
+        }
+
+        // (b) Dir with hooks/sdlc-guardrails.mjs ONLY (no scripts/verify-gate.mjs) -> exit 0 + WARNING
+        var layout3Hooks = Path.Combine(bundleDir, "config", "plugins", "antigravity-sdlc", "hooks");
+        Directory.CreateDirectory(layout3Hooks);
+        await File.WriteAllTextAsync(
+            Path.Combine(layout3Hooks, "sdlc-guardrails.mjs"),
+            "console.log(JSON.stringify({ decision: 'allow' }));",
+            new UTF8Encoding(false));
+
+        using (var out2 = new StringWriter())
+        using (var err2 = new StringWriter())
+        {
+            var exit2 = await CliCommandHandler.TryHandleAsync(
+                ["check-config"], _paths, svc, guard, Options.Create(opts), CancellationToken.None, out2, err2);
+            Assert.Equal(0, exit2);
+            Assert.Equal(string.Empty, err2.ToString());
+            var outText = out2.ToString();
+            Assert.Contains("WARNING:", outText, StringComparison.Ordinal);
+            Assert.Contains("verify-gate.mjs", outText, StringComparison.Ordinal);
+            Assert.Contains("Configuration is valid.", outText, StringComparison.Ordinal);
+        }
+
+        // (c) Layout 3 complete (sdlc-guardrails.mjs + verify-gate.mjs) -> exit 0 + zero warnings
+        var layout3Scripts = Path.Combine(bundleDir, "config", "plugins", "antigravity-sdlc", "scripts");
+        Directory.CreateDirectory(layout3Scripts);
+        await File.WriteAllTextAsync(
+            Path.Combine(layout3Scripts, "verify-gate.mjs"),
+            "console.log('PASS');",
+            new UTF8Encoding(false));
+
+        using (var out3 = new StringWriter())
+        using (var err3 = new StringWriter())
+        {
+            var exit3 = await CliCommandHandler.TryHandleAsync(
+                ["check-config"], _paths, svc, guard, Options.Create(opts), CancellationToken.None, out3, err3);
+            Assert.Equal(0, exit3);
+            Assert.Equal(string.Empty, err3.ToString());
+            var outText = out3.ToString();
+            Assert.DoesNotContain("WARNING:", outText, StringComparison.Ordinal);
+            Assert.Contains("Configuration is valid.", outText, StringComparison.Ordinal);
+        }
+    }
+
     public void Dispose()
     {
         try { if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, recursive: true); } catch { }

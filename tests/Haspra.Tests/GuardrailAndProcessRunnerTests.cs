@@ -158,6 +158,230 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
         Assert.Equal(HaspraErrorCodes.GuardrailBlocked, badFlag.Error!.ErrorCode);
     }
 
+    [Fact]
+    public void SdlcBundleLayoutResolver_CrossOsTildeExpansion_TriLayout_AndDetectDefaultGemini()
+    {
+        var fakeHome = Path.Combine(_fixture.TempRoot, "fake-home");
+        var geminiRoot = Path.Combine(fakeHome, ".gemini");
+        Directory.CreateDirectory(geminiRoot);
+
+        // Cross-OS ~ expansion (both forward slash and backslash)
+        Assert.Equal(Path.GetFullPath(fakeHome), SdlcBundleLayoutResolver.NormalizeBundleRoot("~", fakeHome));
+        Assert.Equal(Path.GetFullPath(geminiRoot), SdlcBundleLayoutResolver.NormalizeBundleRoot("~/.gemini", fakeHome));
+        Assert.Equal(Path.GetFullPath(geminiRoot), SdlcBundleLayoutResolver.NormalizeBundleRoot(@"~\.gemini", fakeHome));
+        Assert.Equal(
+            Path.GetFullPath(Path.Combine(geminiRoot, "config", "plugins")),
+            SdlcBundleLayoutResolver.NormalizeBundleRoot(@"~/.gemini/config\plugins", fakeHome));
+
+        // Never expand ~otheruser/...
+        var otherUserNormalized = SdlcBundleLayoutResolver.NormalizeBundleRoot("~otheruser/.gemini", fakeHome);
+        Assert.NotNull(otherUserNormalized);
+        Assert.Contains("~otheruser", otherUserNormalized, StringComparison.Ordinal);
+        Assert.DoesNotContain(Path.GetFullPath(fakeHome), otherUserNormalized, StringComparison.OrdinalIgnoreCase);
+
+        // Empty / control chars / tilde traversal / Windows drive reset return null
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot(null, fakeHome));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot("   ", fakeHome));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot("~/.gemini\n", fakeHome));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot("~/.gemini\0", fakeHome));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot("~/.gemini\t", fakeHome));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot("~/.gemini\u001b", fakeHome));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot("~/../etc", fakeHome));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot(@"~\..\Windows", fakeHome));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot("~/D:/evil", fakeHome));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot("~/sub/C:evil", fakeHome));
+
+        // Before scripts exist: not detected as valid bundle
+        Assert.Null(SdlcBundleLayoutResolver.DetectDefaultGeminiBundlePath(fakeHome));
+        var beforeValidation = SdlcBundleLayoutResolver.ValidateBundle("~/.gemini", fakeHome);
+        Assert.True(beforeValidation.IsConfigured);
+        Assert.True(beforeValidation.DirectoryExists);
+        Assert.Null(beforeValidation.GuardrailsScriptPath);
+        Assert.Null(beforeValidation.VerifyGateScriptPath);
+
+        // Create Layout 3 hooks/sdlc-guardrails.mjs -> detected as portable "~/.gemini"
+        var layout3Hooks = Path.Combine(geminiRoot, "config", "plugins", "antigravity-sdlc", "hooks");
+        Directory.CreateDirectory(layout3Hooks);
+        var guardrailFile = Path.Combine(layout3Hooks, "sdlc-guardrails.mjs");
+        File.WriteAllText(guardrailFile, "console.log(JSON.stringify({ decision: 'allow' }));", new UTF8Encoding(false));
+
+        Assert.Equal("~/.gemini", SdlcBundleLayoutResolver.DetectDefaultGeminiBundlePath(fakeHome));
+        var partialValidation = SdlcBundleLayoutResolver.ValidateBundle("~/.gemini", fakeHome);
+        Assert.Equal(Path.GetFullPath(guardrailFile), partialValidation.GuardrailsScriptPath);
+        Assert.Null(partialValidation.VerifyGateScriptPath);
+
+        // Add Layout 3 scripts/verify-gate.mjs -> both scripts resolved
+        var layout3Scripts = Path.Combine(geminiRoot, "config", "plugins", "antigravity-sdlc", "scripts");
+        Directory.CreateDirectory(layout3Scripts);
+        var verifyFile = Path.Combine(layout3Scripts, "verify-gate.mjs");
+        File.WriteAllText(verifyFile, "console.log('PASS');", new UTF8Encoding(false));
+
+        var fullValidation = SdlcBundleLayoutResolver.ValidateBundle("~/.gemini", fakeHome);
+        Assert.Equal(Path.GetFullPath(guardrailFile), fullValidation.GuardrailsScriptPath);
+        Assert.Equal(Path.GetFullPath(verifyFile), fullValidation.VerifyGateScriptPath);
+    }
+
+    [Fact]
+    public async Task SdlcGuardrailBridge_InstalledGeminiTriLayout_AndTruthfulGuardrailStatus()
+    {
+        // 1. Unconfigured -> SilentSkip
+        var silentBridge = CreateBridge(null);
+        Assert.Equal("SilentSkip", silentBridge.GuardrailStatus);
+
+        // 2. Configured directory missing sdlc-guardrails.mjs -> MissingScript + fail-closed message mentions all 3 layouts
+        var emptyBundleDir = Path.Combine(_fixture.TempRoot, "empty-gemini");
+        Directory.CreateDirectory(emptyBundleDir);
+        var missingBridge = CreateBridge(emptyBundleDir);
+        Assert.Equal("MissingScript", missingBridge.GuardrailStatus);
+
+        var missingRes = await missingBridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "dotnet",
+            Arguments: ["build"]));
+        Assert.True(missingRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.GuardrailUnavailable, missingRes.Error!.ErrorCode);
+        Assert.Contains("plugins/antigravity-sdlc", missingRes.Error.Message, StringComparison.Ordinal);
+        Assert.Contains("config/plugins/antigravity-sdlc", missingRes.Error.Message, StringComparison.Ordinal);
+
+        // 3. Simulated ~/.gemini installed Layout 3 -> Linked + executes guardrails + resolves verify_gate preset
+        var installedHooks = Path.Combine(emptyBundleDir, "config", "plugins", "antigravity-sdlc", "hooks");
+        var installedScripts = Path.Combine(emptyBundleDir, "config", "plugins", "antigravity-sdlc", "scripts");
+        Directory.CreateDirectory(installedHooks);
+        Directory.CreateDirectory(installedScripts);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(installedHooks, "sdlc-guardrails.mjs"),
+            "console.log(JSON.stringify({ decision: 'allow' }));",
+            new UTF8Encoding(false));
+        var verifyScript = Path.Combine(installedScripts, "verify-gate.mjs");
+        await File.WriteAllTextAsync(verifyScript, "console.log('PASS');", new UTF8Encoding(false));
+
+        Assert.Equal("Linked", missingBridge.GuardrailStatus);
+
+        var execRes = await missingBridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "dotnet",
+            Arguments: ["test", "Haspra.slnx"]));
+        Assert.True(execRes.IsSuccess, execRes.Error?.Message);
+        Assert.True(execRes.Value!.UsedSdlcScript);
+        Assert.Contains("sdlc-guardrails.mjs", execRes.Value.RulesChecked);
+
+        var presetRes = await missingBridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Preset: "verify_gate",
+            PresetFlags: ["--strict"]));
+        Assert.True(presetRes.IsSuccess, presetRes.Error?.Message);
+        Assert.Equal("node", presetRes.Value!.ResolvedExecutable);
+        Assert.Equal(Path.GetFullPath(verifyScript), presetRes.Value.ResolvedArguments[0]);
+    }
+
+    [Fact]
+    public async Task SdlcBundleLayoutResolver_AndBridge_FailClosedOnEscapingSymlinkOrJunction_ForGuardrailsAndVerifyGate()
+    {
+        var outsideDir = Path.Combine(_fixture.TempRoot, "outside-sdlc-scripts");
+        Directory.CreateDirectory(outsideDir);
+        var outsideGuardrails = Path.Combine(outsideDir, "sdlc-guardrails.mjs");
+        var outsideVerifyGate = Path.Combine(outsideDir, "verify-gate.mjs");
+        await File.WriteAllTextAsync(outsideGuardrails, "console.log(JSON.stringify({ decision: 'allow' }));", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(outsideVerifyGate, "console.log('PASS');", new UTF8Encoding(false));
+
+        // 1. Intermediate directory symlink/junction escape on hooks/ -> fail-closed (null, MissingScript, GUARDRAIL_UNAVAILABLE)
+        var escapedHooksBundle = Path.Combine(_fixture.TempRoot, "escaped-hooks-bundle");
+        Directory.CreateDirectory(escapedHooksBundle);
+        CreateDirectoryLinkOrJunction(Path.Combine(escapedHooksBundle, "hooks"), outsideDir);
+
+        Assert.Null(SdlcBundleLayoutResolver.ResolveScriptPath(escapedHooksBundle, "hooks", "sdlc-guardrails.mjs"));
+        var hooksValidation = SdlcBundleLayoutResolver.ValidateBundle(escapedHooksBundle);
+        Assert.Null(hooksValidation.GuardrailsScriptPath);
+
+        var escapedHooksBridge = CreateBridge(escapedHooksBundle);
+        Assert.Equal("MissingScript", escapedHooksBridge.GuardrailStatus);
+        var hooksEval = await escapedHooksBridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "dotnet",
+            Arguments: ["build"]));
+        Assert.True(hooksEval.IsFailure);
+        Assert.Equal(HaspraErrorCodes.GuardrailUnavailable, hooksEval.Error!.ErrorCode);
+
+        // 2. Valid hooks/ inside bundle, but intermediate directory symlink/junction escape on scripts/ -> verify_gate GUARDRAIL_UNAVAILABLE
+        var escapedVerifyBundle = Path.Combine(_fixture.TempRoot, "escaped-verify-bundle");
+        var safeHooksDir = Path.Combine(escapedVerifyBundle, "hooks");
+        Directory.CreateDirectory(safeHooksDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(safeHooksDir, "sdlc-guardrails.mjs"),
+            "console.log(JSON.stringify({ decision: 'allow' }));",
+            new UTF8Encoding(false));
+        CreateDirectoryLinkOrJunction(Path.Combine(escapedVerifyBundle, "scripts"), outsideDir);
+
+        Assert.Null(SdlcBundleLayoutResolver.ResolveScriptPath(escapedVerifyBundle, "scripts", "verify-gate.mjs"));
+        var escapedVerifyBridge = CreateBridge(escapedVerifyBundle);
+        Assert.Equal("Linked", escapedVerifyBridge.GuardrailStatus);
+        var verifyEval = await escapedVerifyBridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Preset: "verify_gate"));
+        Assert.True(verifyEval.IsFailure);
+        Assert.Equal(HaspraErrorCodes.GuardrailUnavailable, verifyEval.Error!.ErrorCode);
+
+        // 3. Direct file symlink escaping bundle root (best-effort on unprivileged Windows)
+        var escapedFileBundle = Path.Combine(_fixture.TempRoot, "escaped-file-bundle");
+        var escapedFileHooks = Path.Combine(escapedFileBundle, "hooks");
+        Directory.CreateDirectory(escapedFileHooks);
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(escapedFileHooks, "sdlc-guardrails.mjs"), outsideGuardrails);
+            Assert.Null(SdlcBundleLayoutResolver.ResolveScriptPath(escapedFileBundle, "hooks", "sdlc-guardrails.mjs"));
+        }
+        catch when (OperatingSystem.IsWindows())
+        {
+            // Unprivileged Windows runner may disallow file symlinks; directory junction checks above still execute.
+        }
+
+        // 4. Internal directory link staying strictly inside bundle root -> allowed
+        var internalLinkBundle = Path.Combine(_fixture.TempRoot, "internal-link-bundle");
+        var realInternalHooks = Path.Combine(internalLinkBundle, "internal-real-hooks");
+        Directory.CreateDirectory(realInternalHooks);
+        var realInternalScript = Path.Combine(realInternalHooks, "sdlc-guardrails.mjs");
+        await File.WriteAllTextAsync(realInternalScript, "console.log(JSON.stringify({ decision: 'allow' }));", new UTF8Encoding(false));
+        CreateDirectoryLinkOrJunction(Path.Combine(internalLinkBundle, "hooks"), realInternalHooks);
+
+        var resolvedInternal = SdlcBundleLayoutResolver.ResolveScriptPath(internalLinkBundle, "hooks", "sdlc-guardrails.mjs");
+        Assert.NotNull(resolvedInternal);
+        Assert.True(File.Exists(resolvedInternal));
+    }
+
+    private static void CreateDirectoryLinkOrJunction(string linkPath, string targetDir)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(linkPath, targetDir);
+        }
+        catch when (OperatingSystem.IsWindows())
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add("mklink");
+            psi.ArgumentList.Add("/J");
+            psi.ArgumentList.Add(linkPath);
+            psi.ArgumentList.Add(targetDir);
+
+            using var proc = Process.Start(psi)!;
+            proc.WaitForExit(5000);
+            Assert.Equal(0, proc.ExitCode);
+        }
+    }
+
     [Theory]
     [InlineData("git", new[] { "-c", "core.fsmonitor=evil", "status" })]
     [InlineData("git", new[] { "--config-env=foo=BAR", "status" })]

@@ -58,8 +58,8 @@ public sealed class LoadSdlcContextHandler(
 {
     public async Task<Result<LoadSdlcContextOutput>> HandleAsync(LoadSdlcContextQuery request, CancellationToken ct = default)
     {
-        var bundlePath = options.Value.SdlcBundlePath;
-        if (string.IsNullOrWhiteSpace(bundlePath) || !Directory.Exists(bundlePath))
+        var resolvedBundleRoot = SdlcBundleLayoutResolver.NormalizeBundleRoot(options.Value.SdlcBundlePath);
+        if (string.IsNullOrWhiteSpace(resolvedBundleRoot) || !Directory.Exists(resolvedBundleRoot))
         {
             return Result<LoadSdlcContextOutput>.Success(new LoadSdlcContextOutput(Status: "silent_skip"));
         }
@@ -69,32 +69,14 @@ public sealed class LoadSdlcContextHandler(
             ? request.Name[..^3]
             : request.Name;
 
-        var candidates = category switch
-        {
-            "agent" => new[]
-            {
-                $"agents/{cleanName}.md",
-                $"plugins/antigravity-sdlc/agents/{cleanName}.md"
-            },
-            "rule" => new[]
-            {
-                $"rules/{cleanName}.md",
-                $"plugins/antigravity-sdlc/rules/{cleanName}.md"
-            },
-            "skill" => new[]
-            {
-                $"skills/{cleanName}/SKILL.md",
-                $"plugins/antigravity-sdlc/skills/{cleanName}/SKILL.md"
-            },
-            _ => Array.Empty<string>()
-        };
+        var candidates = SdlcBundleLayoutResolver.BuildContextCandidates(category, cleanName);
 
         string? resolvedFull = null;
         string? resolvedRel = null;
 
         foreach (var candidate in candidates)
         {
-            var guard = pathGuard.ResolveAndValidatePath(bundlePath, candidate, allowNonExistentTarget: false);
+            var guard = pathGuard.ResolveAndValidatePath(resolvedBundleRoot, candidate, allowNonExistentTarget: false);
             if (!guard.IsAllowed)
             {
                 return Result<LoadSdlcContextOutput>.Failure(guard.Error!);

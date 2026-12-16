@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/insta
 ```bash
 haspra setup
 ```
-Configures your public HTTPS domain (`PublicMcpUrl`, `AllowedHosts`), proxy/tunnel mode (auto-detects `~/.cloudflared/<uuid>.json` and generates `~/.cloudflared/config.yml`), optional initial workspace, and prints your one-time `OAuth Client ID`, `OAuth Client Secret`, and `Static Bearer PAT`.
+Configures your public HTTPS domain (`PublicMcpUrl`, `AllowedHosts`), proxy/tunnel mode (auto-detects `~/.cloudflared/<uuid>.json` and generates `~/.cloudflared/config.yml`), optional initial workspace, optional local Antigravity SDLC bundle (auto-detects portable `"~/.gemini"` cross-OS or accepts a custom clone path via `--sdlc-bundle`), and prints your one-time `OAuth Client ID`, `OAuth Client Secret`, and `Static Bearer PAT`.
 
 ### 3. Start as Background Service
 

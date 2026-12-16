@@ -10,6 +10,7 @@ namespace Haspra.Host.Cli;
 public static partial class SetupWizardCommand
 {
     private const int MaxWorkspacePromptAttempts = 20;
+    private const int MaxSdlcPromptAttempts = 10;
 
     private static readonly JsonSerializerOptions ReadJsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -41,6 +42,7 @@ public static partial class SetupWizardCommand
         public bool? WriteCloudflaredConfig { get; set; }
         public string? WorkspaceAlias { get; set; }
         public string? WorkspacePath { get; set; }
+        public string? SdlcBundle { get; set; }
     }
 
     public static async Task<int> ExecuteAsync(
@@ -54,7 +56,8 @@ public static partial class SetupWizardCommand
         string? cloudflaredDirOverride = null,
         IDbContextFactory<HaspraDbContext>? dbContextFactory = null,
         DbFirstSchemaInitializer? dbInitializer = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? homeDirOverride = null)
     {
         var inReader = stdin ?? Console.In;
         var outWriter = stdout ?? Console.Out;
@@ -239,6 +242,43 @@ public static partial class SetupWizardCommand
         else
         {
             addedWorkspace = PromptOptionalWorkspace(inReader, outWriter, errWriter, pathGuard, config);
+        }
+
+        // Step 4b: Optional Antigravity SDLC bundle
+        if (parsed.NonInteractive || parsed.SdlcBundle is not null)
+        {
+            if (parsed.SdlcBundle is not null)
+            {
+                if (!TryValidateSdlcBundleInput(
+                    parsed.SdlcBundle,
+                    homeDirOverride,
+                    out var validatedBundle,
+                    out var bundleWarning,
+                    out var bundleError))
+                {
+                    errWriter.WriteLine(bundleError);
+                    return 1;
+                }
+
+                config.SdlcBundlePath = validatedBundle;
+                if (!string.IsNullOrWhiteSpace(bundleWarning))
+                {
+                    outWriter.WriteLine(bundleWarning);
+                }
+
+                outWriter.WriteLine(validatedBundle is not null
+                    ? $"Configured SDLC bundle: {validatedBundle}"
+                    : "SDLC bundle disabled (SilentSkip).");
+            }
+        }
+        else
+        {
+            config.SdlcBundlePath = PromptOptionalSdlcBundle(
+                inReader,
+                outWriter,
+                errWriter,
+                config.SdlcBundlePath,
+                homeDirOverride);
         }
 
         // Step 5: Validate and atomically persist config.json (UTF-8 no BOM, 0600 on Unix)
@@ -654,6 +694,149 @@ public static partial class SetupWizardCommand
         return null;
     }
 
+    private static string? PromptOptionalSdlcBundle(
+        TextReader stdin,
+        TextWriter stdout,
+        TextWriter stderr,
+        string? existingBundlePath,
+        string? homeDirOverride)
+    {
+        var existing = string.IsNullOrWhiteSpace(existingBundlePath) ? null : existingBundlePath.Trim();
+        var detectedGemini = SdlcBundleLayoutResolver.DetectDefaultGeminiBundlePath(homeDirOverride);
+        var suggestedDefault = existing ?? detectedGemini;
+
+        if (existing is null && detectedGemini is not null)
+        {
+            stdout.WriteLine($"Detected Antigravity SDLC bundle in {detectedGemini}.");
+        }
+
+        for (var attempt = 0; attempt < MaxSdlcPromptAttempts; attempt++)
+        {
+            if (suggestedDefault is not null)
+            {
+                stdout.Write($"Antigravity SDLC bundle path (Enter to use {suggestedDefault}, 'none' to skip) [{suggestedDefault}]: ");
+            }
+            else
+            {
+                stdout.Write("Antigravity SDLC bundle path (optional, e.g. ~/.gemini; Enter to skip): ");
+            }
+
+            var line = stdin.ReadLine();
+            if (line is null)
+            {
+                // EOF on truncated/non-interactive stdin: preserve existing setting without failing
+                return existing;
+            }
+
+            var trimmed = StripSurroundingQuotes(line.Trim());
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                if (suggestedDefault is null)
+                {
+                    return null;
+                }
+
+                if (!TryValidateSdlcBundleInput(
+                    suggestedDefault,
+                    homeDirOverride,
+                    out var defaultValidated,
+                    out var defaultWarning,
+                    out var defaultError))
+                {
+                    stderr.WriteLine(defaultError);
+                    suggestedDefault = null;
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(defaultWarning))
+                {
+                    stdout.WriteLine(defaultWarning);
+                }
+
+                stdout.WriteLine($"Configured SDLC bundle: {defaultValidated}");
+                return defaultValidated;
+            }
+
+            if (string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                stdout.WriteLine("SDLC bundle skipped (SilentSkip).");
+                return null;
+            }
+
+            if (!TryValidateSdlcBundleInput(
+                trimmed,
+                homeDirOverride,
+                out var validated,
+                out var warning,
+                out var error))
+            {
+                stderr.WriteLine(error);
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(warning))
+            {
+                stdout.WriteLine(warning);
+            }
+
+            stdout.WriteLine($"Configured SDLC bundle: {validated}");
+            return validated;
+        }
+
+        return existing;
+    }
+
+    private static bool TryValidateSdlcBundleInput(
+        string rawPath,
+        string? homeDirOverride,
+        out string? normalizedStoredPath,
+        out string? warning,
+        out string error)
+    {
+        normalizedStoredPath = null;
+        warning = null;
+        error = string.Empty;
+
+        var cleaned = StripSurroundingQuotes(rawPath.Trim());
+        if (string.IsNullOrEmpty(cleaned) || string.Equals(cleaned, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (ContainsControlChars(cleaned))
+        {
+            error = "SDLC bundle path cannot contain control characters.";
+            return false;
+        }
+
+        var validation = SdlcBundleLayoutResolver.ValidateBundle(cleaned, homeDirOverride);
+        if (!validation.DirectoryExists)
+        {
+            error = $"SDLC bundle directory does not exist: '{cleaned}'.";
+            return false;
+        }
+
+        if (validation.GuardrailsScriptPath is null)
+        {
+            error = $"SDLC bundle directory '{cleaned}' is missing 'hooks/sdlc-guardrails.mjs' in flat, monorepo (plugins/antigravity-sdlc), or installed (config/plugins/antigravity-sdlc) layout.";
+            return false;
+        }
+
+        if (validation.VerifyGateScriptPath is null)
+        {
+            warning = $"WARNING: 'scripts/verify-gate.mjs' was not found under SdlcBundlePath '{cleaned}' — preset 'verify_gate' will be unavailable (regular run_checks remain active).";
+        }
+
+        var isPortableTildePath = cleaned == "~" ||
+                                  cleaned.StartsWith("~/", StringComparison.Ordinal) ||
+                                  cleaned.StartsWith("~\\", StringComparison.Ordinal);
+
+        normalizedStoredPath = isPortableTildePath
+            ? cleaned
+            : validation.ResolvedRootPath!;
+        return true;
+    }
+
     private static bool TryValidateWorkspaceInput(
         string rawAlias,
         string rawPath,
@@ -876,6 +1059,12 @@ public static partial class SetupWizardCommand
                 continue;
             }
 
+            if (TryReadOptionValue(args, ref i, "--sdlc-bundle", out var sdlcBundleVal))
+            {
+                parsed.SdlcBundle = sdlcBundleVal;
+                continue;
+            }
+
             error = $"Unknown or incomplete option for 'setup': '{arg}'.";
             return false;
         }
@@ -921,5 +1110,6 @@ public static partial class SetupWizardCommand
         writer.WriteLine("  --skip-cloudflared-config        Do not write ~/.cloudflared/config.yml");
         writer.WriteLine("  --workspace-alias <alias>        Initial workspace alias");
         writer.WriteLine("  --workspace-path <path>          Initial workspace root directory");
+        writer.WriteLine("  --sdlc-bundle <path|none>        Optional Antigravity SDLC bundle path (e.g. ~/.gemini) or 'none'");
     }
 }
