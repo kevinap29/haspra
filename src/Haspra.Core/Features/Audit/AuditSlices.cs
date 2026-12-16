@@ -57,11 +57,42 @@ internal static class AuditEntryMapper
     }
 }
 
+internal static class HostInfoBuilder
+{
+    public static HostInfoDto Build(
+        HaspraOptions opts,
+        IProcessGuardFactory processGuardFactory,
+        ISecretProtector secretProtector,
+        ISdlcGuardrailBridge guardrailBridge,
+        ISdlcBundleConfigStore bundleConfigStore)
+    {
+        var osRid = OperatingSystem.IsWindows()
+            ? "win-x64"
+            : OperatingSystem.IsMacOS()
+                ? (RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "osx-arm64" : "osx-x64")
+                : "linux-x64";
+
+        var currentBundlePath = bundleConfigStore.CurrentPath;
+        return new HostInfoDto(
+            Version: HaspraVersion.DisplayVersion,
+            OsRid: osRid,
+            McpPort: opts.McpPort,
+            AdminPort: opts.AdminPort,
+            McpPublicUrl: opts.PublicMcpUrl,
+            AllowedHosts: opts.AllowedHosts,
+            ProcessGuardKind: processGuardFactory.GuardKind,
+            TokenStorageKind: secretProtector.StorageKind,
+            SdlcGuardrailStatus: guardrailBridge.GuardrailStatus,
+            SdlcBundlePath: string.IsNullOrWhiteSpace(currentBundlePath) ? null : currentBundlePath);
+    }
+}
+
 public sealed class GetBootstrapStateHandler(
     IOptions<HaspraOptions> options,
     IProcessGuardFactory processGuardFactory,
     ISecretProtector secretProtector,
     ISdlcGuardrailBridge guardrailBridge,
+    ISdlcBundleConfigStore bundleConfigStore,
     ILoopBreaker loopBreaker,
     IApprovalGateService approvalGateService,
     IActiveProcessRegistry processRegistry,
@@ -81,23 +112,12 @@ public sealed class GetBootstrapStateHandler(
         CancellationToken ct = default)
     {
         var opts = options.Value;
-        var osRid = OperatingSystem.IsWindows()
-            ? "win-x64"
-            : OperatingSystem.IsMacOS()
-                ? (RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "osx-arm64" : "osx-x64")
-                : "linux-x64";
-
-        var hostInfo = new HostInfoDto(
-            Version: HaspraVersion.DisplayVersion,
-            OsRid: osRid,
-            McpPort: opts.McpPort,
-            AdminPort: opts.AdminPort,
-            McpPublicUrl: opts.PublicMcpUrl,
-            AllowedHosts: opts.AllowedHosts,
-            ProcessGuardKind: processGuardFactory.GuardKind,
-            TokenStorageKind: secretProtector.StorageKind,
-            SdlcGuardrailStatus: guardrailBridge.GuardrailStatus,
-            SdlcBundlePath: string.IsNullOrWhiteSpace(opts.SdlcBundlePath) ? null : opts.SdlcBundlePath);
+        var hostInfo = HostInfoBuilder.Build(
+            opts,
+            processGuardFactory,
+            secretProtector,
+            guardrailBridge,
+            bundleConfigStore);
 
         var workspaces = await WorkspaceTelemetryMapper
             .LoadAllAsync(dbContextFactory, gitContextService, gitIgnoreMatcher, ct)

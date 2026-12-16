@@ -6,6 +6,7 @@ using Haspra.Core.Features.Audit;
 using Haspra.Core.Features.McpTools;
 using Haspra.Core.Features.Processes;
 using Haspra.Core.Features.Security;
+using Haspra.Core.Features.Settings;
 using Haspra.Core.Features.Workspaces;
 using Haspra.Core.Mediator;
 using Haspra.Core.Mediator.Behaviors;
@@ -20,6 +21,7 @@ public static class CoreServiceCollectionExtensions
     public static IServiceCollection AddHaspraCore(this IServiceCollection services)
     {
         services.AddSingleton<IValidateOptions<HaspraOptions>, HaspraOptionsValidator>();
+        services.AddSingleton<ISdlcBundleConfigStore, SdlcBundleConfigStore>();
         services.AddSingleton<ISystemControlState, SystemControlState>();
         services.AddSingleton<ISessionRuleStore, SessionRuleStore>();
         services.AddSingleton<ILoopBreaker, LoopBreaker>();
@@ -77,6 +79,8 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<IRequestHandler<GetBootstrapStateQuery, Result<BootstrapStateDto>>, GetBootstrapStateHandler>();
         services.AddScoped<IRequestHandler<GetAuditLogsQuery, Result<IReadOnlyList<AuditEntryDto>>>, GetAuditLogsHandler>();
         services.AddScoped<IRequestHandler<ExportAuditJsonlCommand, Result<int>>, ExportAuditJsonlHandler>();
+        services.AddScoped<IRequestHandler<ValidateSdlcBundleQuery, Result<SdlcBundleStatusDto>>, ValidateSdlcBundleHandler>();
+        services.AddScoped<IRequestHandler<UpdateSdlcBundleCommand, Result<SdlcBundleStatusDto>>, UpdateSdlcBundleHandler>();
 
         return services;
     }

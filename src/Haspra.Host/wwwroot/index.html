@@ -953,6 +953,9 @@
     }
     html[data-theme="light"] .grace-box { color: #92400e; }
 
+    .sdlc-warning { color: var(--amber-400); }
+    html[data-theme="light"] .sdlc-warning { color: #92400e; }
+
     /* Skeleton Loader */
     .skeleton-box {
       background: var(--bg-surface);
@@ -1331,7 +1334,7 @@
           <!-- Gate 2 Hard Security Boundaries -->
           <div class="card" style="padding:14px;">
             <div class="section-hdr" style="margin-bottom:10px;">
-              <h3 class="section-title">Gate 2 Hard Security Boundaries (Read-Only)</h3>
+              <h3 class="section-title">Gate 2 Hard Security Boundaries</h3>
               <span class="badge badge-emerald">Non-Overridable</span>
             </div>
             <div style="display:flex;flex-direction:column;gap:10px;font-size:12px;">
@@ -1342,7 +1345,10 @@
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
                 <div class="kv-row">
                   <span style="color:var(--text-secondary);">SDLC Guardrail Bundle</span>
-                  <span id="guardrail-sdlc-status" class="mono">Loading...</span>
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                    <span id="guardrail-sdlc-status" class="mono truncate">Loading...</span>
+                    <button id="btn-configure-sdlc" type="button" class="btn btn-xs">Configure</button>
+                  </div>
                 </div>
                 <div class="kv-row">
                   <span style="color:var(--text-secondary);">Admin Port (:5101)</span>
@@ -1515,6 +1521,34 @@
       <div class="dlg-ftr">
         <button id="btn-ws-cancel" type="button" class="btn">Cancel</button>
         <button id="btn-ws-save" type="submit" class="btn btn-teal">Save Workspace</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: Configure SDLC Guardrail Bundle -->
+  <dialog id="dlg-sdlc-bundle" aria-labelledby="sdlc-dlg-title">
+    <form id="sdlc-form" method="dialog" novalidate>
+      <div class="dlg-hdr">
+        <span id="sdlc-dlg-title">Configure SDLC Guardrail Bundle</span>
+        <button id="btn-sdlc-close-x" type="button" class="btn btn-xs btn-icon" aria-label="Close SDLC bundle modal">&times;</button>
+      </div>
+      <div class="dlg-body">
+        <div class="hint-text">Point Haspra to a local <code class="mono">antigravity-custom-agents</code> repo clone, <code class="mono">~/.gemini</code>, or leave blank for <code class="mono">SilentSkip</code>. Changes apply live and persist to <code class="mono">config.json</code>.</div>
+        <div id="sdlc-form-error" class="form-error" hidden></div>
+        <div>
+          <label class="field-label" for="sdlc-bundle-path">SDLC Bundle Directory Path</label>
+          <input id="sdlc-bundle-path" type="text" class="input mono" style="width:100%;" placeholder="e.g. C:\dev\antigravity-custom-agents or ~/.gemini" />
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          <button id="btn-sdlc-use-gemini" type="button" class="btn btn-xs">Use ~/.gemini</button>
+          <button id="btn-sdlc-clear" type="button" class="btn btn-xs">Clear (SilentSkip)</button>
+          <button id="btn-sdlc-test" type="button" class="btn btn-xs btn-teal">Test Path</button>
+        </div>
+        <div id="sdlc-preview-box" class="kv-row" style="flex-direction:column;align-items:stretch;gap:6px;" hidden></div>
+      </div>
+      <div class="dlg-ftr">
+        <button id="btn-sdlc-cancel" type="button" class="btn">Cancel</button>
+        <button id="btn-sdlc-save" type="submit" class="btn btn-teal">Save &amp; Apply</button>
       </div>
     </form>
   </dialog>
@@ -1861,7 +1895,7 @@
           const events = [
             'snapshot', 'pending_approval', 'approval_heartbeat', 'approval_resolved',
             'process_state', 'audit_entry', 'mode_changed', 'session_rules_updated',
-            'workspaces_updated', 'token_status_changed'
+            'workspaces_updated', 'token_status_changed', 'host_updated'
           ];
           for (const type of events) {
             es.addEventListener(type, (ev) => {
@@ -1894,6 +1928,8 @@
         revokeOAuthSessions() { return this._req('POST', '/admin/api/security/oauth/revoke-sessions', {}); }
         rotateToken(mode) { return this._req('POST', '/admin/api/security/token/rotate', { mode }); }
         revokePreviousToken() { return this._req('POST', '/admin/api/security/token/revoke-previous', {}); }
+        validateSdlcBundle(path) { return this._req('POST', '/admin/api/settings/sdlc-bundle/validate', { path }); }
+        updateSdlcBundle(path) { return this._req('PUT', '/admin/api/settings/sdlc-bundle', { path }); }
         exportAuditJsonl() {
           if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             window.location.assign('/admin/api/audit/export');
@@ -1979,6 +2015,7 @@
           workspacesSkeleton: document.getElementById('workspaces-skeleton'),
           guardrailDenylist: document.getElementById('guardrail-denylist-chips'),
           guardrailSdlcStatus: document.getElementById('guardrail-sdlc-status'),
+          btnConfigureSdlc: document.getElementById('btn-configure-sdlc'),
           guardrailAllowedHosts: document.getElementById('guardrail-allowed-hosts'),
           oauthMcpUrl: document.getElementById('oauth-mcp-url'),
           oauthClientId: document.getElementById('oauth-client-id'),
@@ -2008,6 +2045,13 @@
           wsBranches: document.getElementById('ws-branches'),
           wsEnabled: document.getElementById('ws-enabled'),
           wsFormError: document.getElementById('ws-form-error'),
+          dlgSdlcBundle: document.getElementById('dlg-sdlc-bundle'),
+          sdlcForm: document.getElementById('sdlc-form'),
+          sdlcBundlePath: document.getElementById('sdlc-bundle-path'),
+          sdlcFormError: document.getElementById('sdlc-form-error'),
+          sdlcPreviewBox: document.getElementById('sdlc-preview-box'),
+          btnSdlcTest: document.getElementById('btn-sdlc-test'),
+          btnSdlcSave: document.getElementById('btn-sdlc-save'),
           dlgRevokeConfirm: document.getElementById('dlg-revoke-confirm'),
           revokeDlgTitle: document.getElementById('revoke-dlg-title'),
           revokeDlgDesc: document.getElementById('revoke-dlg-desc'),
@@ -2878,7 +2922,13 @@
             ...(st.hardGuardrails || []).map((pat) => el('span', { className: 'badge badge-rose mono', textContent: pat }))
           );
           const sdlcStatus = (st.host && st.host.sdlcGuardrailStatus) || 'Unknown';
-          dom.guardrailSdlcStatus.textContent = sdlcStatus + ' · sdlc-guardrails.mjs (Fail-Closed)';
+          const sdlcPath = (st.host && st.host.sdlcBundlePath) || '';
+          dom.guardrailSdlcStatus.textContent = sdlcPath
+            ? sdlcStatus + ' · ' + sdlcPath
+            : sdlcStatus + ' · Not configured';
+          dom.guardrailSdlcStatus.title = sdlcPath
+            ? sdlcStatus + ' · ' + sdlcPath + ' (sdlc-guardrails.mjs Fail-Closed)'
+            : sdlcStatus + ' · No SDLC bundle configured';
           dom.guardrailAllowedHosts.replaceChildren(
             ...((st.host && st.host.allowedHosts) || []).map((h) => el('span', { className: 'badge badge-neutral mono', textContent: h }))
           );
@@ -3117,6 +3167,109 @@
           }
         });
 
+        function renderSdlcPreview(dto) {
+          if (!dto) {
+            dom.sdlcPreviewBox.hidden = true;
+            dom.sdlcPreviewBox.replaceChildren();
+            return;
+          }
+          const statusClass = dto.status === 'Linked'
+            ? 'badge badge-emerald'
+            : dto.status === 'SilentSkip'
+              ? 'badge badge-neutral'
+              : 'badge badge-rose';
+          const headerRow = el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;' }, [
+            el('span', { style: 'color:var(--text-secondary);', textContent: 'Validation Result' }),
+            el('span', { className: statusClass, textContent: dto.status || 'Unknown' })
+          ]);
+          const nodeBadgeClass = !dto.directoryExists
+            ? 'badge badge-neutral'
+            : dto.nodeAvailable
+              ? 'badge badge-emerald'
+              : 'badge badge-rose';
+          const nodeBadgeText = !dto.directoryExists
+            ? 'node: -'
+            : 'node: ' + (dto.nodeAvailable ? 'OK' : 'No');
+          const chips = el('div', { className: 'chips-wrap' }, [
+            el('span', { className: dto.hasGuardrailsScript ? 'badge badge-emerald' : 'badge badge-neutral', textContent: 'guardrails: ' + (dto.hasGuardrailsScript ? 'OK' : 'No') }),
+            el('span', { className: dto.hasVerifyGateScript ? 'badge badge-emerald' : 'badge badge-neutral', textContent: 'verify-gate: ' + (dto.hasVerifyGateScript ? 'OK' : 'No') }),
+            el('span', { className: nodeBadgeClass, textContent: nodeBadgeText }),
+            el('span', { className: dto.hasAgentsDir ? 'badge badge-teal' : 'badge badge-neutral', textContent: 'agents: ' + (dto.hasAgentsDir ? 'OK' : 'No') }),
+            el('span', { className: dto.hasRulesDir ? 'badge badge-teal' : 'badge badge-neutral', textContent: 'rules: ' + (dto.hasRulesDir ? 'OK' : 'No') }),
+            el('span', { className: dto.hasSkillsDir ? 'badge badge-teal' : 'badge badge-neutral', textContent: 'skills: ' + (dto.hasSkillsDir ? 'OK' : 'No') })
+          ]);
+          const nodes = [headerRow, chips];
+          if (dto.resolvedRootPath) {
+            nodes.push(el('div', { className: 'hint-text mono truncate', textContent: 'Resolved: ' + dto.resolvedRootPath, title: dto.resolvedRootPath }));
+          }
+          if (dto.warning) {
+            nodes.push(el('div', { className: 'hint-text sdlc-warning', textContent: dto.warning }));
+          }
+          dom.sdlcPreviewBox.replaceChildren(...nodes);
+          dom.sdlcPreviewBox.hidden = false;
+        }
+
+        function openSdlcBundleModal() {
+          const currentPath = (ui.state && ui.state.host && ui.state.host.sdlcBundlePath) || '';
+          dom.sdlcBundlePath.value = currentPath;
+          dom.sdlcFormError.hidden = true;
+          dom.sdlcPreviewBox.hidden = true;
+          dom.sdlcPreviewBox.replaceChildren();
+          dom.btnSdlcTest.disabled = false;
+          dom.btnSdlcSave.disabled = false;
+          dom.dlgSdlcBundle.showModal();
+          dom.sdlcBundlePath.focus();
+        }
+
+        async function runSdlcPathTest() {
+          dom.sdlcFormError.hidden = true;
+          dom.btnSdlcTest.disabled = true;
+          try {
+            const res = await client.validateSdlcBundle(dom.sdlcBundlePath.value.trim());
+            renderSdlcPreview(res);
+            if (!res.isValid && res.error) {
+              dom.sdlcFormError.textContent = res.error;
+              dom.sdlcFormError.hidden = false;
+            }
+          } catch (err) {
+            dom.sdlcFormError.textContent = (err && err.message) || 'Failed to validate path';
+            dom.sdlcFormError.hidden = false;
+          } finally {
+            dom.btnSdlcTest.disabled = false;
+          }
+        }
+
+        dom.sdlcForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          dom.sdlcFormError.hidden = true;
+          dom.btnSdlcSave.disabled = true;
+          try {
+            const res = await client.updateSdlcBundle(dom.sdlcBundlePath.value.trim());
+            if (ui.state && ui.state.host) {
+              ui.state.host.sdlcBundlePath = res.normalizedStoredPath || null;
+              ui.state.host.sdlcGuardrailStatus = res.status || 'Unknown';
+              renderHeaderAndBanners();
+              renderWorkspaces();
+            }
+            dom.dlgSdlcBundle.close();
+            if (res.warning) {
+              toast(res.warning, 'warn');
+            } else {
+              toast(
+                res.normalizedStoredPath
+                  ? 'SDLC bundle updated & applied live (' + res.status + ')'
+                  : 'SDLC bundle cleared (SilentSkip)',
+                'ok'
+              );
+            }
+          } catch (err) {
+            dom.sdlcFormError.textContent = (err && err.message) || 'Failed to save SDLC bundle path';
+            dom.sdlcFormError.hidden = false;
+          } finally {
+            dom.btnSdlcSave.disabled = false;
+          }
+        });
+
         function showOAuthReveal(res) {
           dom.revealOAuthUrl.value = (res && res.mcpEndpointUrl) || '';
           dom.revealOAuthClientId.value = (res && res.clientId) || '';
@@ -3241,6 +3394,23 @@
         dom.btnAddWorkspace.addEventListener('click', () => openWorkspaceModal(null));
         document.getElementById('btn-ws-close-x').addEventListener('click', () => dom.dlgWorkspace.close());
         document.getElementById('btn-ws-cancel').addEventListener('click', () => dom.dlgWorkspace.close());
+        dom.btnConfigureSdlc.addEventListener('click', () => openSdlcBundleModal());
+        document.getElementById('btn-sdlc-close-x').addEventListener('click', () => dom.dlgSdlcBundle.close());
+        document.getElementById('btn-sdlc-cancel').addEventListener('click', () => dom.dlgSdlcBundle.close());
+        document.getElementById('btn-sdlc-use-gemini').addEventListener('click', () => {
+          dom.sdlcBundlePath.value = '~/.gemini';
+          runSdlcPathTest();
+        });
+        document.getElementById('btn-sdlc-clear').addEventListener('click', () => {
+          dom.sdlcBundlePath.value = '';
+          runSdlcPathTest();
+        });
+        dom.btnSdlcTest.addEventListener('click', () => runSdlcPathTest());
+        dom.sdlcBundlePath.addEventListener('input', () => {
+          dom.sdlcFormError.hidden = true;
+          dom.sdlcPreviewBox.hidden = true;
+          dom.sdlcPreviewBox.replaceChildren();
+        });
 
         document.getElementById('btn-copy-mcp-url').addEventListener('click', () => {
           const val = dom.oauthMcpUrl.textContent;
@@ -3502,6 +3672,11 @@
             renderWorkspaces();
           } else if (eventType === 'token_status_changed') {
             ui.state.tokenStatus = payload;
+            renderCredentials();
+          } else if (eventType === 'host_updated') {
+            ui.state.host = payload;
+            renderHeaderAndBanners();
+            renderWorkspaces();
             renderCredentials();
           }
         });

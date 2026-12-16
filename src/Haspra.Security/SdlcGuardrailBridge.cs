@@ -11,8 +11,12 @@ namespace Haspra.Security;
 public sealed class SdlcGuardrailBridge(
     IOptions<HaspraOptions> options,
     IWorkspacePathGuard pathGuard,
-    ILogger<SdlcGuardrailBridge> logger) : ISdlcGuardrailBridge
+    ILogger<SdlcGuardrailBridge> logger,
+    ISdlcBundleConfigStore? bundleConfigStore = null) : ISdlcGuardrailBridge
 {
+    private string? CurrentBundlePath => bundleConfigStore is not null
+        ? bundleConfigStore.CurrentPath
+        : options.Value.SdlcBundlePath;
     private static readonly HashSet<string> AllowedExecutables = new(StringComparer.OrdinalIgnoreCase)
     {
         "dotnet",
@@ -184,7 +188,7 @@ public sealed class SdlcGuardrailBridge(
     {
         get
         {
-            var bundlePath = options.Value.SdlcBundlePath;
+            var bundlePath = CurrentBundlePath;
             if (string.IsNullOrWhiteSpace(bundlePath))
             {
                 return "SilentSkip";
@@ -243,7 +247,7 @@ public sealed class SdlcGuardrailBridge(
         }
 
         var commandLine = FormatCommandLine(resolvedExe, resolvedArgs);
-        var bundlePath = options.Value.SdlcBundlePath;
+        var bundlePath = CurrentBundlePath;
 
         if (string.IsNullOrWhiteSpace(bundlePath))
         {
@@ -300,7 +304,7 @@ public sealed class SdlcGuardrailBridge(
                 $"Unsupported preset '{preset}'. Only 'verify_gate' is supported.");
         }
 
-        var bundlePath = options.Value.SdlcBundlePath;
+        var bundlePath = CurrentBundlePath;
         if (string.IsNullOrWhiteSpace(bundlePath))
         {
             return Result<(string, List<string>)>.Failure(

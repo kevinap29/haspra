@@ -12,34 +12,12 @@ public static class CliCommandHandler
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    internal static async Task WriteFileAtomicAsync(
+    internal static Task WriteFileAtomicAsync(
         string filePath,
         string content,
         bool restrictUnixPermissions,
-        CancellationToken ct = default)
-    {
-        var directory = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        var tempPath = $"{filePath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await File.WriteAllTextAsync(tempPath, content, new UTF8Encoding(false), ct).ConfigureAwait(false);
-            if (restrictUnixPermissions && !OperatingSystem.IsWindows())
-            {
-                try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
-            }
-            File.Move(tempPath, filePath, overwrite: true);
-        }
-        catch
-        {
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-            throw;
-        }
-    }
+        CancellationToken ct = default) =>
+        AtomicFileWriter.WriteTextAtomicAsync(filePath, content, restrictUnixPermissions, ct);
 
     public static async Task<bool> EnsureDefaultConfigFileAsync(
         IHaspraPathProvider pathProvider,
@@ -322,34 +300,6 @@ public static class CliCommandHandler
         outWriter.WriteLine("============================================================");
     }
 
-    private static async Task<bool> IsNodeRuntimeAvailableAsync(CancellationToken ct)
-    {
-        try
-        {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "node",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                RedirectStandardInput = true,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add("--version");
-
-            using var proc = Process.Start(psi);
-            if (proc is null) return false;
-            proc.StandardInput.Close();
-
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
-
-            await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            return proc.ExitCode == 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    private static Task<bool> IsNodeRuntimeAvailableAsync(CancellationToken ct) =>
+        NodeRuntimeProbe.IsNodeAvailableAsync(ct, timeoutSeconds: 5);
 }

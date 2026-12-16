@@ -5,6 +5,8 @@ using System.Text.Json;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Core.Data.Entities;
+using Haspra.Core.Features.McpTools;
+using Haspra.Core.Mediator;
 using Haspra.Host.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -597,6 +599,227 @@ public sealed class AdminApiAndSseTests : IDisposable
         Assert.Empty(registry.GetActiveProcesses());
 
         Assert.Empty(Directory.GetFiles(paths.SpillsDirectory, "sp_*.txt"));
+    }
+
+    [Fact]
+    public async Task AdminApi_SdlcBundleSettings_Validate_LiveApply_PersistConfig_AndPortIsolation()
+    {
+        var client = _factory.CreateClient();
+
+        // Prepare a valid monorepo-style SDLC bundle on disk
+        var bundleDir = Path.Combine(_tempRoot, "custom-antigravity-agents");
+        Directory.CreateDirectory(Path.Combine(bundleDir, "agents"));
+        Directory.CreateDirectory(Path.Combine(bundleDir, "plugins", "antigravity-sdlc", "hooks"));
+        Directory.CreateDirectory(Path.Combine(bundleDir, "plugins", "antigravity-sdlc", "scripts"));
+        Directory.CreateDirectory(Path.Combine(bundleDir, "plugins", "antigravity-sdlc", "rules"));
+        Directory.CreateDirectory(Path.Combine(bundleDir, "plugins", "antigravity-sdlc", "skills", "demo-skill"));
+        await File.WriteAllTextAsync(Path.Combine(bundleDir, "agents", "team-lead.md"), "# Custom Team Lead");
+        await File.WriteAllTextAsync(
+            Path.Combine(bundleDir, "plugins", "antigravity-sdlc", "hooks", "sdlc-guardrails.mjs"),
+            "console.log(JSON.stringify({ decision: 'allow' }));\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(bundleDir, "plugins", "antigravity-sdlc", "scripts", "verify-gate.mjs"),
+            "console.log('ok');\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(bundleDir, "plugins", "antigravity-sdlc", "rules", "ENGINEERING_RULES.md"),
+            "# Rules");
+        await File.WriteAllTextAsync(
+            Path.Combine(bundleDir, "plugins", "antigravity-sdlc", "skills", "demo-skill", "SKILL.md"),
+            "# Skill");
+
+        // 1. Port :5100 MUST reject settings routes with 404
+        using (var mcpBlockedReq = new HttpRequestMessage(HttpMethod.Put, "http://127.0.0.1:5100/admin/api/settings/sdlc-bundle")
+        {
+            Content = new StringContent("""{"path":""}""", Encoding.UTF8, "application/json")
+        })
+        using (var mcpBlockedRes = await client.SendAsync(mcpBlockedReq))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, mcpBlockedRes.StatusCode);
+        }
+
+        // 2. Port :5101 without CSRF MUST reject with 403
+        using (var noCsrfReq = new HttpRequestMessage(HttpMethod.Put, "http://127.0.0.1:5101/admin/api/settings/sdlc-bundle")
+        {
+            Content = new StringContent("""{"path":""}""", Encoding.UTF8, "application/json")
+        })
+        using (var noCsrfRes = await client.SendAsync(noCsrfReq))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, noCsrfRes.StatusCode);
+        }
+
+        // 3. Dry-run validate invalid directory -> 200 OK with isValid = false
+        var missingPath = Path.Combine(_tempRoot, "does-not-exist");
+        using (var valBadReq = CreateAdminRequest(HttpMethod.Post, "/admin/api/settings/sdlc-bundle/validate", new { path = missingPath }))
+        using (var valBadRes = await client.SendAsync(valBadReq))
+        {
+            Assert.Equal(HttpStatusCode.OK, valBadRes.StatusCode);
+            using var doc = JsonDocument.Parse(await valBadRes.Content.ReadAsStringAsync());
+            Assert.False(doc.RootElement.GetProperty("isValid").GetBoolean());
+            Assert.Equal("MissingDirectory", doc.RootElement.GetProperty("status").GetString());
+        }
+
+        // 4. Dry-run validate valid bundle -> 200 OK with Linked + agents/rules/skills detected
+        using (var valOkReq = CreateAdminRequest(HttpMethod.Post, "/admin/api/settings/sdlc-bundle/validate", new { path = bundleDir }))
+        using (var valOkRes = await client.SendAsync(valOkReq))
+        {
+            Assert.Equal(HttpStatusCode.OK, valOkRes.StatusCode);
+            using var doc = JsonDocument.Parse(await valOkRes.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            Assert.True(root.GetProperty("isValid").GetBoolean());
+            Assert.Equal("Linked", root.GetProperty("status").GetString());
+            Assert.True(root.GetProperty("hasGuardrailsScript").GetBoolean());
+            Assert.True(root.GetProperty("hasVerifyGateScript").GetBoolean());
+            Assert.True(root.GetProperty("hasAgentsDir").GetBoolean());
+            Assert.True(root.GetProperty("hasRulesDir").GetBoolean());
+            Assert.True(root.GetProperty("hasSkillsDir").GetBoolean());
+        }
+
+        // 5. PUT invalid path, UNC/mixed-slash UNC path, device path, and relative path -> 400 BadRequest
+        string[] rejectedPaths =
+        [
+            missingPath,
+            @"\\server\share\antigravity-custom-agents",
+            @"\/server\share\antigravity-custom-agents",
+            @"/\server/share/antigravity-custom-agents",
+            @"\\?\C:\antigravity-custom-agents",
+            "./relative-bundle"
+        ];
+        foreach (var badPath in rejectedPaths)
+        {
+            using var valBad = CreateAdminRequest(HttpMethod.Post, "/admin/api/settings/sdlc-bundle/validate", new { path = badPath });
+            using var valRes = await client.SendAsync(valBad);
+            Assert.Equal(HttpStatusCode.OK, valRes.StatusCode);
+            using var valDoc = JsonDocument.Parse(await valRes.Content.ReadAsStringAsync());
+            Assert.False(valDoc.RootElement.GetProperty("isValid").GetBoolean());
+
+            using var putBad = CreateAdminRequest(HttpMethod.Put, "/admin/api/settings/sdlc-bundle", new { path = badPath });
+            using var putRes = await client.SendAsync(putBad);
+            Assert.Equal(HttpStatusCode.BadRequest, putRes.StatusCode);
+        }
+
+        // Write comments, trailing commas, and a nested "Haspra" section into config.json to verify lenient parse + sync
+        var configPath = Path.Combine(_dataDir, "config.json");
+        await File.WriteAllTextAsync(configPath, """
+        {
+          // User comment should not break save from Dashboard
+          "mcpPort": 5100,
+          "adminPort": 5101,
+          "sdlcBundlePath": null,
+          "Haspra": {
+            "SdlcBundlePath": "stale-nested-path",
+          },
+        }
+        """, new UTF8Encoding(false));
+
+        // Open SSE stream to assert live 'host_updated' broadcast
+        using var sseCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var sseReq = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:5101/admin/api/stream");
+        using var sseRes = await client.SendAsync(sseReq, HttpCompletionOption.ResponseHeadersRead, sseCts.Token);
+        Assert.Equal(HttpStatusCode.OK, sseRes.StatusCode);
+        using var sseReader = new StreamReader(await sseRes.Content.ReadAsStreamAsync(sseCts.Token), Encoding.UTF8);
+
+        // Drain initial snapshot frame
+        string? line;
+        while ((line = await sseReader.ReadLineAsync(sseCts.Token)) is not null)
+        {
+            if (line == "event: snapshot")
+            {
+                await sseReader.ReadLineAsync(sseCts.Token); // data:
+                await sseReader.ReadLineAsync(sseCts.Token); // blank
+                break;
+            }
+        }
+
+        // 6. PUT valid bundle -> live apply to GuardrailStatus, load_sdlc_context, /admin/api/state, SSE host_updated, AuditEntries, and config.json
+        using (var putOkReq = CreateAdminRequest(HttpMethod.Put, "/admin/api/settings/sdlc-bundle", new { path = bundleDir }))
+        using (var putOkRes = await client.SendAsync(putOkReq))
+        {
+            Assert.Equal(HttpStatusCode.OK, putOkRes.StatusCode);
+            using var doc = JsonDocument.Parse(await putOkRes.Content.ReadAsStringAsync());
+            Assert.Equal("Linked", doc.RootElement.GetProperty("status").GetString());
+        }
+
+        var receivedHostUpdated = false;
+        while ((line = await sseReader.ReadLineAsync(sseCts.Token)) is not null)
+        {
+            if (line == "event: host_updated")
+            {
+                var dataLine = await sseReader.ReadLineAsync(sseCts.Token);
+                Assert.NotNull(dataLine);
+                Assert.StartsWith("data: ", dataLine, StringComparison.Ordinal);
+                using var hostDoc = JsonDocument.Parse(dataLine["data: ".Length..]);
+                Assert.Equal("Linked", hostDoc.RootElement.GetProperty("sdlcGuardrailStatus").GetString());
+                Assert.Equal(Path.GetFullPath(bundleDir), hostDoc.RootElement.GetProperty("sdlcBundlePath").GetString());
+                receivedHostUpdated = true;
+                break;
+            }
+        }
+        Assert.True(receivedHostUpdated, "Expected SSE event: host_updated after PUT /admin/api/settings/sdlc-bundle.");
+
+        var bridge = _factory.Services.GetRequiredService<ISdlcGuardrailBridge>();
+        Assert.Equal("Linked", bridge.GuardrailStatus);
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var agentRes = await med.SendAsync(new LoadSdlcContextQuery("agent", "team-lead"));
+            Assert.True(agentRes.IsSuccess, agentRes.Error?.Message);
+            Assert.Equal("loaded", agentRes.Value!.Status);
+            Assert.Contains("Custom Team Lead", agentRes.Value.Content);
+        }
+
+        using (var stateRes = await client.GetAsync("http://127.0.0.1:5101/admin/api/state"))
+        {
+            Assert.Equal(HttpStatusCode.OK, stateRes.StatusCode);
+            using var doc = JsonDocument.Parse(await stateRes.Content.ReadAsStringAsync());
+            var host = doc.RootElement.GetProperty("host");
+            Assert.Equal("Linked", host.GetProperty("sdlcGuardrailStatus").GetString());
+            Assert.Equal(Path.GetFullPath(bundleDir), host.GetProperty("sdlcBundlePath").GetString());
+        }
+
+        // Verify AuditEntries recorded tool == "admin_settings"
+        var dbFactory = _factory.Services.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var settingsAudit = await db.AuditEntries
+                .AsNoTracking()
+                .Where(a => a.Tool == "admin_settings")
+                .OrderByDescending(a => a.TimestampUtc)
+                .FirstOrDefaultAsync();
+            Assert.NotNull(settingsAudit);
+            Assert.Equal("ALLOWED", settingsAudit.Decision);
+            Assert.Contains("SDLC bundle updated", settingsAudit.Summary);
+        }
+
+        var persistedConfig = JsonDocument.Parse(await File.ReadAllTextAsync(configPath));
+        Assert.Equal(Path.GetFullPath(bundleDir), persistedConfig.RootElement.GetProperty("sdlcBundlePath").GetString());
+        Assert.Equal(
+            Path.GetFullPath(bundleDir),
+            persistedConfig.RootElement.GetProperty("Haspra").GetProperty("SdlcBundlePath").GetString());
+
+        // 7. PUT empty string -> clears back to SilentSkip live and on disk
+        using (var clearReq = CreateAdminRequest(HttpMethod.Put, "/admin/api/settings/sdlc-bundle", new { path = "" }))
+        using (var clearRes = await client.SendAsync(clearReq))
+        {
+            Assert.Equal(HttpStatusCode.OK, clearRes.StatusCode);
+            using var doc = JsonDocument.Parse(await clearRes.Content.ReadAsStringAsync());
+            Assert.Equal("SilentSkip", doc.RootElement.GetProperty("status").GetString());
+        }
+
+        Assert.Equal("SilentSkip", bridge.GuardrailStatus);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var skipRes = await med.SendAsync(new LoadSdlcContextQuery("agent", "team-lead"));
+            Assert.True(skipRes.IsSuccess);
+            Assert.Equal("silent_skip", skipRes.Value!.Status);
+        }
+
+        var clearedConfig = JsonDocument.Parse(await File.ReadAllTextAsync(configPath));
+        Assert.Equal(JsonValueKind.Null, clearedConfig.RootElement.GetProperty("sdlcBundlePath").ValueKind);
+        Assert.Equal(
+            JsonValueKind.Null,
+            clearedConfig.RootElement.GetProperty("Haspra").GetProperty("SdlcBundlePath").ValueKind);
     }
 
     private static void RunGit(string cwd, params string[] args)

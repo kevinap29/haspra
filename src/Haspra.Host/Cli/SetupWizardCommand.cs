@@ -793,48 +793,15 @@ public static partial class SetupWizardCommand
         out string? warning,
         out string error)
     {
-        normalizedStoredPath = null;
-        warning = null;
-        error = string.Empty;
+        var result = SdlcBundleLayoutResolver.ValidateBundleInput(
+            rawPath,
+            allowRelativePaths: true,
+            homeDirectoryOverride: homeDirOverride);
 
-        var cleaned = StripSurroundingQuotes(rawPath.Trim());
-        if (string.IsNullOrEmpty(cleaned) || string.Equals(cleaned, "none", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (ContainsControlChars(cleaned))
-        {
-            error = "SDLC bundle path cannot contain control characters.";
-            return false;
-        }
-
-        var validation = SdlcBundleLayoutResolver.ValidateBundle(cleaned, homeDirOverride);
-        if (!validation.DirectoryExists)
-        {
-            error = $"SDLC bundle directory does not exist: '{cleaned}'.";
-            return false;
-        }
-
-        if (validation.GuardrailsScriptPath is null)
-        {
-            error = $"SDLC bundle directory '{cleaned}' is missing 'hooks/sdlc-guardrails.mjs' in flat, monorepo (plugins/antigravity-sdlc), or installed (config/plugins/antigravity-sdlc) layout.";
-            return false;
-        }
-
-        if (validation.VerifyGateScriptPath is null)
-        {
-            warning = $"WARNING: 'scripts/verify-gate.mjs' was not found under SdlcBundlePath '{cleaned}' — preset 'verify_gate' will be unavailable (regular run_checks remain active).";
-        }
-
-        var isPortableTildePath = cleaned == "~" ||
-                                  cleaned.StartsWith("~/", StringComparison.Ordinal) ||
-                                  cleaned.StartsWith("~\\", StringComparison.Ordinal);
-
-        normalizedStoredPath = isPortableTildePath
-            ? cleaned
-            : validation.ResolvedRootPath!;
-        return true;
+        normalizedStoredPath = result.NormalizedStoredPath;
+        warning = result.Warning;
+        error = result.Error ?? string.Empty;
+        return result.IsValid;
     }
 
     private static bool TryValidateWorkspaceInput(

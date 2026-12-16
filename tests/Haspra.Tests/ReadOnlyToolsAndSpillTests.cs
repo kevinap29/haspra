@@ -336,6 +336,71 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
         Assert.Equal(2, escapeRes.Error.Gate);
     }
 
+    [Fact]
+    public async Task LoadSdlcContext_SupportsInstalledGeminiConfigAgentsAndAntigravityAgentsLayouts()
+    {
+        var geminiDir = Path.Combine(_fixture.TempRoot, "simulated-gemini-installed-agents");
+        Directory.CreateDirectory(Path.Combine(geminiDir, "config", "agents"));
+        Directory.CreateDirectory(Path.Combine(geminiDir, "antigravity", "agents"));
+        await File.WriteAllTextAsync(Path.Combine(geminiDir, "config", "agents", "team-lead.md"), "# Config Team Lead");
+        await File.WriteAllTextAsync(Path.Combine(geminiDir, "antigravity", "agents", "code-explorer.md"), "# Antigravity Explorer");
+
+        using var sp = _fixture.BuildServices(o => o.SdlcBundlePath = geminiDir);
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var configAgent = await mediator.SendAsync(new LoadSdlcContextQuery("agent", "team-lead"));
+        Assert.True(configAgent.IsSuccess, configAgent.Error?.Message);
+        Assert.Equal("loaded", configAgent.Value!.Status);
+        Assert.Equal("config/agents/team-lead.md", configAgent.Value.ResolvedRelativePath);
+        Assert.Contains("Config Team Lead", configAgent.Value.Content);
+
+        var agyAgent = await mediator.SendAsync(new LoadSdlcContextQuery("agent", "code-explorer"));
+        Assert.True(agyAgent.IsSuccess, agyAgent.Error?.Message);
+        Assert.Equal("loaded", agyAgent.Value!.Status);
+        Assert.Equal("antigravity/agents/code-explorer.md", agyAgent.Value.ResolvedRelativePath);
+        Assert.Contains("Antigravity Explorer", agyAgent.Value.Content);
+
+        var dirs = SdlcBundleLayoutResolver.InspectContextDirectories(geminiDir);
+        Assert.True(dirs.HasAgentsDir);
+        Assert.False(dirs.HasRulesDir);
+        Assert.False(dirs.HasSkillsDir);
+
+        // UNC and device-prefixed paths (including Windows mixed-slash UNC) must be rejected fail-closed
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot(@"\\server\share\bundle"));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot(@"\\?\C:\bundle"));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot(@"\\.\pipe\bundle"));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot("//server/share/bundle"));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot(@"\/server\share\bundle"));
+        Assert.Null(SdlcBundleLayoutResolver.NormalizeBundleRoot(@"/\server/share/bundle"));
+
+        // Portable ~ path preservation via shared ValidateBundleInput
+        var fakeHome = Path.Combine(_fixture.TempRoot, "tilde-home");
+        var fakeBundle = Path.Combine(fakeHome, ".gemini", "config", "plugins", "antigravity-sdlc", "hooks");
+        Directory.CreateDirectory(fakeBundle);
+        await File.WriteAllTextAsync(Path.Combine(fakeBundle, "sdlc-guardrails.mjs"), "console.log(JSON.stringify({decision:'allow'}));");
+
+        var tildeRes = SdlcBundleLayoutResolver.ValidateBundleInput("~/.gemini", allowRelativePaths: false, homeDirectoryOverride: fakeHome);
+        Assert.True(tildeRes.IsValid, tildeRes.Error);
+        Assert.Equal("~/.gemini", tildeRes.NormalizedStoredPath);
+        Assert.Equal(Path.GetFullPath(Path.Combine(fakeHome, ".gemini")), tildeRes.ResolvedRootPath);
+
+        var relDenied = SdlcBundleLayoutResolver.ValidateBundleInput("./relative-bundle", allowRelativePaths: false, homeDirectoryOverride: fakeHome);
+        Assert.False(relDenied.IsValid);
+        Assert.Equal("InvalidPath", relDenied.Status);
+
+        // Escaping symlink in a candidate agents dir must fail-closed in InspectContextDirectories
+        var escapingDir = Path.Combine(_fixture.TempRoot, "outside-agents-dir");
+        Directory.CreateDirectory(escapingDir);
+        var trapBundle = Path.Combine(_fixture.TempRoot, "trap-agents-bundle");
+        Directory.CreateDirectory(Path.Combine(trapBundle, "config", "agents"));
+        CreateDirectoryLinkOrJunction(Path.Combine(trapBundle, "agents"), escapingDir);
+        var trapDirs = SdlcBundleLayoutResolver.InspectContextDirectories(trapBundle);
+        Assert.False(trapDirs.HasAgentsDir);
+    }
+
     private static void CreateDirectoryLinkOrJunction(string linkPath, string targetDir)
     {
         try

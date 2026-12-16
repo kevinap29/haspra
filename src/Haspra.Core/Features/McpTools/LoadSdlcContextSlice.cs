@@ -53,12 +53,16 @@ public sealed class LoadSdlcContextHandler(
     IOptions<HaspraOptions> options,
     IWorkspacePathGuard pathGuard,
     ISpillCacheStore spillCacheStore,
-    IOutputRedactor outputRedactor)
+    IOutputRedactor outputRedactor,
+    ISdlcBundleConfigStore? bundleConfigStore = null)
     : IRequestHandler<LoadSdlcContextQuery, Result<LoadSdlcContextOutput>>
 {
     public async Task<Result<LoadSdlcContextOutput>> HandleAsync(LoadSdlcContextQuery request, CancellationToken ct = default)
     {
-        var resolvedBundleRoot = SdlcBundleLayoutResolver.NormalizeBundleRoot(options.Value.SdlcBundlePath);
+        var configuredBundlePath = bundleConfigStore is not null
+            ? bundleConfigStore.CurrentPath
+            : options.Value.SdlcBundlePath;
+        var resolvedBundleRoot = SdlcBundleLayoutResolver.NormalizeBundleRoot(configuredBundlePath);
         if (string.IsNullOrWhiteSpace(resolvedBundleRoot) || !Directory.Exists(resolvedBundleRoot))
         {
             return Result<LoadSdlcContextOutput>.Success(new LoadSdlcContextOutput(Status: "silent_skip"));

@@ -7,11 +7,49 @@ public sealed record SdlcBundleValidationResult(
     string? GuardrailsScriptPath,
     string? VerifyGateScriptPath);
 
+public sealed record SdlcContextDirectoriesResult(
+    bool HasAgentsDir,
+    bool HasRulesDir,
+    bool HasSkillsDir);
+
+public sealed record SdlcBundleInputValidation(
+    bool IsValid,
+    string Status,
+    string? CleanedInput,
+    string? NormalizedStoredPath,
+    string? ResolvedRootPath,
+    bool DirectoryExists,
+    bool HasGuardrailsScript,
+    bool HasVerifyGateScript,
+    string? Warning = null,
+    string? Error = null);
+
 public static class SdlcBundleLayoutResolver
 {
     private const int MaxSymlinkHops = 32;
     private const string MonorepoPrefix = "plugins/antigravity-sdlc";
     private const string InstalledAntigravityPrefix = "config/plugins/antigravity-sdlc";
+
+    public static bool IsUncOrDevicePrefix(string path) =>
+        path.Length >= 2 &&
+        (path[0] is '\\' or '/') &&
+        (path[1] is '\\' or '/');
+
+    public static bool IsPortableTildePath(string path) =>
+        path == "~" ||
+        path.StartsWith("~/", StringComparison.Ordinal) ||
+        path.StartsWith("~\\", StringComparison.Ordinal);
+
+    public static string StripSurroundingQuotes(string value)
+    {
+        if (value.Length >= 2 &&
+            ((value[0] == '"' && value[^1] == '"') || (value[0] == '\'' && value[^1] == '\'')))
+        {
+            return value[1..^1].Trim();
+        }
+
+        return value;
+    }
 
     public static string? NormalizeBundleRoot(string? rawPath, string? homeDirectoryOverride = null)
     {
@@ -21,6 +59,10 @@ public static class SdlcBundleLayoutResolver
         }
 
         var trimmed = rawPath.Trim();
+        if (IsUncOrDevicePrefix(trimmed))
+        {
+            return null;
+        }
 
         if (trimmed == "~")
         {
@@ -92,7 +134,12 @@ public static class SdlcBundleLayoutResolver
     public static IReadOnlyList<string> BuildContextCandidates(string category, string cleanName) =>
         category.Trim().ToLowerInvariant() switch
         {
-            "agent" => BuildRelativeCandidates("agents", $"{cleanName}.md"),
+            "agent" =>
+            [
+                .. BuildRelativeCandidates("agents", $"{cleanName}.md"),
+                $"config/agents/{cleanName}.md",
+                $"antigravity/agents/{cleanName}.md"
+            ],
             "rule" => BuildRelativeCandidates("rules", $"{cleanName}.md"),
             "skill" => BuildRelativeCandidates("skills", $"{cleanName}/SKILL.md"),
             _ => []
@@ -130,17 +177,17 @@ public static class SdlcBundleLayoutResolver
                 logicalFullPath = Path.Combine(logicalFullPath, segment);
             }
 
-            var containment = ResolveContainedFileUnderRoot(canonicalRoot, segments);
-            if (containment.Outcome == ContainedFileOutcome.SecurityViolation)
+            var containment = ResolveContainedEntryUnderRoot(canonicalRoot, segments, expectDirectory: false);
+            if (containment.Outcome == ContainedEntryOutcome.SecurityViolation)
             {
                 // Fail-closed on any broken/dangling/cyclic symlink or symlink escaping bundle root.
                 return null;
             }
 
-            if (containment.Outcome == ContainedFileOutcome.Found)
+            if (containment.Outcome == ContainedEntryOutcome.Found)
             {
                 return containment.HadInternalLink
-                    ? containment.CanonicalFilePath
+                    ? containment.CanonicalPath
                     : logicalFullPath;
             }
         }
@@ -184,22 +231,204 @@ public static class SdlcBundleLayoutResolver
             VerifyGateScriptPath: verifyGatePath);
     }
 
+    public static SdlcBundleInputValidation ValidateBundleInput(
+        string? rawPath,
+        bool allowRelativePaths,
+        string? homeDirectoryOverride = null)
+    {
+        var cleaned = StripSurroundingQuotes((rawPath ?? string.Empty).Trim());
+        if (string.IsNullOrEmpty(cleaned) || string.Equals(cleaned, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            return new SdlcBundleInputValidation(
+                IsValid: true,
+                Status: "SilentSkip",
+                CleanedInput: null,
+                NormalizedStoredPath: null,
+                ResolvedRootPath: null,
+                DirectoryExists: false,
+                HasGuardrailsScript: false,
+                HasVerifyGateScript: false);
+        }
+
+        if (cleaned.Any(char.IsControl))
+        {
+            return new SdlcBundleInputValidation(
+                IsValid: false,
+                Status: "InvalidPath",
+                CleanedInput: cleaned,
+                NormalizedStoredPath: null,
+                ResolvedRootPath: null,
+                DirectoryExists: false,
+                HasGuardrailsScript: false,
+                HasVerifyGateScript: false,
+                Error: "SDLC bundle path cannot contain control characters.");
+        }
+
+        if (IsUncOrDevicePrefix(cleaned))
+        {
+            return new SdlcBundleInputValidation(
+                IsValid: false,
+                Status: "InvalidPath",
+                CleanedInput: cleaned,
+                NormalizedStoredPath: null,
+                ResolvedRootPath: null,
+                DirectoryExists: false,
+                HasGuardrailsScript: false,
+                HasVerifyGateScript: false,
+                Error: "UNC and extended device paths are forbidden for SDLC bundle path.");
+        }
+
+        var isPortableTilde = IsPortableTildePath(cleaned);
+        if (!allowRelativePaths && !isPortableTilde && !Path.IsPathFullyQualified(cleaned))
+        {
+            return new SdlcBundleInputValidation(
+                IsValid: false,
+                Status: "InvalidPath",
+                CleanedInput: cleaned,
+                NormalizedStoredPath: null,
+                ResolvedRootPath: null,
+                DirectoryExists: false,
+                HasGuardrailsScript: false,
+                HasVerifyGateScript: false,
+                Error: "SDLC bundle path must be an absolute path or start with '~/' (relative paths are not allowed).");
+        }
+
+        var validation = ValidateBundle(cleaned, homeDirectoryOverride);
+        if (!validation.DirectoryExists)
+        {
+            return new SdlcBundleInputValidation(
+                IsValid: false,
+                Status: "MissingDirectory",
+                CleanedInput: cleaned,
+                NormalizedStoredPath: null,
+                ResolvedRootPath: validation.ResolvedRootPath,
+                DirectoryExists: false,
+                HasGuardrailsScript: false,
+                HasVerifyGateScript: false,
+                Error: $"SDLC bundle directory does not exist: '{cleaned}'.");
+        }
+
+        var hasGuardrails = validation.GuardrailsScriptPath is not null;
+        var hasVerifyGate = validation.VerifyGateScriptPath is not null;
+
+        if (!hasGuardrails)
+        {
+            return new SdlcBundleInputValidation(
+                IsValid: false,
+                Status: "MissingScript",
+                CleanedInput: cleaned,
+                NormalizedStoredPath: null,
+                ResolvedRootPath: validation.ResolvedRootPath,
+                DirectoryExists: true,
+                HasGuardrailsScript: false,
+                HasVerifyGateScript: hasVerifyGate,
+                Error: $"SDLC bundle directory '{cleaned}' is missing 'hooks/sdlc-guardrails.mjs' in flat, monorepo (plugins/antigravity-sdlc), or installed (config/plugins/antigravity-sdlc) layout.");
+        }
+
+        var warning = hasVerifyGate
+            ? null
+            : $"WARNING: 'scripts/verify-gate.mjs' was not found under SdlcBundlePath '{cleaned}' — preset 'verify_gate' will be unavailable (regular run_checks remain active).";
+
+        var storedPath = isPortableTilde ? cleaned : validation.ResolvedRootPath!;
+
+        return new SdlcBundleInputValidation(
+            IsValid: true,
+            Status: "Linked",
+            CleanedInput: cleaned,
+            NormalizedStoredPath: storedPath,
+            ResolvedRootPath: validation.ResolvedRootPath,
+            DirectoryExists: true,
+            HasGuardrailsScript: true,
+            HasVerifyGateScript: hasVerifyGate,
+            Warning: warning);
+    }
+
+    public static SdlcContextDirectoriesResult InspectContextDirectories(
+        string? bundleRoot,
+        string? homeDirectoryOverride = null)
+    {
+        var normalizedRoot = NormalizeBundleRoot(bundleRoot, homeDirectoryOverride);
+        if (string.IsNullOrWhiteSpace(normalizedRoot) || !Directory.Exists(normalizedRoot))
+        {
+            return new SdlcContextDirectoriesResult(false, false, false);
+        }
+
+        var canonicalRoot = ResolveCanonicalPath(normalizedRoot);
+        if (canonicalRoot is null || !Directory.Exists(canonicalRoot))
+        {
+            return new SdlcContextDirectoriesResult(false, false, false);
+        }
+
+        string[] agentDirs =
+        [
+            "agents",
+            $"{MonorepoPrefix}/agents",
+            $"{InstalledAntigravityPrefix}/agents",
+            "config/agents",
+            "antigravity/agents"
+        ];
+        string[] ruleDirs =
+        [
+            "rules",
+            $"{MonorepoPrefix}/rules",
+            $"{InstalledAntigravityPrefix}/rules"
+        ];
+        string[] skillDirs =
+        [
+            "skills",
+            $"{MonorepoPrefix}/skills",
+            $"{InstalledAntigravityPrefix}/skills"
+        ];
+
+        return new SdlcContextDirectoriesResult(
+            HasAgentsDir: HasContainedDirectoryFailClosed(canonicalRoot, agentDirs),
+            HasRulesDir: HasContainedDirectoryFailClosed(canonicalRoot, ruleDirs),
+            HasSkillsDir: HasContainedDirectoryFailClosed(canonicalRoot, skillDirs));
+    }
+
+    private static bool HasContainedDirectoryFailClosed(string canonicalRoot, IReadOnlyList<string> candidateDirs)
+    {
+        var found = false;
+        foreach (var relativeDir in candidateDirs)
+        {
+            var segments = relativeDir.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0 || segments.Any(IsUnsafeRelativeSegment))
+            {
+                return false;
+            }
+
+            var containment = ResolveContainedEntryUnderRoot(canonicalRoot, segments, expectDirectory: true);
+            if (containment.Outcome == ContainedEntryOutcome.SecurityViolation)
+            {
+                // Fail-closed if any candidate directory is a broken/cyclic/escaping symlink or junction.
+                return false;
+            }
+
+            if (containment.Outcome == ContainedEntryOutcome.Found)
+            {
+                found = true;
+            }
+        }
+
+        return found;
+    }
+
     public static string? DetectDefaultGeminiBundlePath(string? homeDirectoryOverride = null)
     {
         var validation = ValidateBundle("~/.gemini", homeDirectoryOverride);
         return validation.GuardrailsScriptPath is not null ? "~/.gemini" : null;
     }
 
-    private enum ContainedFileOutcome
+    private enum ContainedEntryOutcome
     {
         NotFound,
         Found,
         SecurityViolation
     }
 
-    private readonly record struct ContainedFileResult(
-        ContainedFileOutcome Outcome,
-        string? CanonicalFilePath,
+    private readonly record struct ContainedEntryResult(
+        ContainedEntryOutcome Outcome,
+        string? CanonicalPath,
         bool HadInternalLink);
 
     private readonly record struct SegmentLinkInfo(
@@ -208,7 +437,10 @@ public static class SdlcBundleLayoutResolver
         bool IsBrokenLink,
         string? ResolvedTarget);
 
-    private static ContainedFileResult ResolveContainedFileUnderRoot(string canonicalRoot, string[] relativeSegments)
+    private static ContainedEntryResult ResolveContainedEntryUnderRoot(
+        string canonicalRoot,
+        string[] relativeSegments,
+        bool expectDirectory)
     {
         var currentBase = canonicalRoot;
         var remaining = relativeSegments;
@@ -227,7 +459,7 @@ public static class SdlcBundleLayoutResolver
 
                 if (linkInfo.IsBrokenLink)
                 {
-                    return new ContainedFileResult(ContainedFileOutcome.SecurityViolation, null, hadInternalLink);
+                    return new ContainedEntryResult(ContainedEntryOutcome.SecurityViolation, null, hadInternalLink);
                 }
 
                 if (linkInfo.WasLink)
@@ -235,26 +467,29 @@ public static class SdlcBundleLayoutResolver
                     hadInternalLink = true;
                     if (!linkInfo.Exists || string.IsNullOrWhiteSpace(linkInfo.ResolvedTarget))
                     {
-                        return new ContainedFileResult(ContainedFileOutcome.SecurityViolation, null, true);
+                        return new ContainedEntryResult(ContainedEntryOutcome.SecurityViolation, null, true);
                     }
 
                     hops++;
                     if (hops > MaxSymlinkHops)
                     {
-                        return new ContainedFileResult(ContainedFileOutcome.SecurityViolation, null, true);
+                        return new ContainedEntryResult(ContainedEntryOutcome.SecurityViolation, null, true);
                     }
 
                     var resolvedTarget = ResolveCanonicalPath(linkInfo.ResolvedTarget);
                     if (resolvedTarget is null || !IsPathWithinOrEqual(canonicalRoot, resolvedTarget))
                     {
-                        return new ContainedFileResult(ContainedFileOutcome.SecurityViolation, null, true);
+                        return new ContainedEntryResult(ContainedEntryOutcome.SecurityViolation, null, true);
                     }
 
                     if (i == remaining.Length - 1)
                     {
-                        return File.Exists(resolvedTarget)
-                            ? new ContainedFileResult(ContainedFileOutcome.Found, resolvedTarget, true)
-                            : new ContainedFileResult(ContainedFileOutcome.SecurityViolation, null, true);
+                        var targetMatches = expectDirectory
+                            ? Directory.Exists(resolvedTarget)
+                            : File.Exists(resolvedTarget);
+                        return targetMatches
+                            ? new ContainedEntryResult(ContainedEntryOutcome.Found, resolvedTarget, true)
+                            : new ContainedEntryResult(ContainedEntryOutcome.SecurityViolation, null, true);
                     }
 
                     currentBase = resolvedTarget;
@@ -265,7 +500,7 @@ public static class SdlcBundleLayoutResolver
 
                 if (!linkInfo.Exists)
                 {
-                    return new ContainedFileResult(ContainedFileOutcome.NotFound, null, hadInternalLink);
+                    return new ContainedEntryResult(ContainedEntryOutcome.NotFound, null, hadInternalLink);
                 }
 
                 walked = step;
@@ -276,16 +511,19 @@ public static class SdlcBundleLayoutResolver
                 var finalCanonical = CanonicalizeMacOsSystemPrefix(Path.GetFullPath(walked));
                 if (!IsPathWithinOrEqual(canonicalRoot, finalCanonical))
                 {
-                    return new ContainedFileResult(ContainedFileOutcome.SecurityViolation, null, hadInternalLink);
+                    return new ContainedEntryResult(ContainedEntryOutcome.SecurityViolation, null, hadInternalLink);
                 }
 
-                return File.Exists(finalCanonical)
-                    ? new ContainedFileResult(ContainedFileOutcome.Found, finalCanonical, hadInternalLink)
-                    : new ContainedFileResult(ContainedFileOutcome.NotFound, null, hadInternalLink);
+                var finalMatches = expectDirectory
+                    ? Directory.Exists(finalCanonical)
+                    : File.Exists(finalCanonical);
+                return finalMatches
+                    ? new ContainedEntryResult(ContainedEntryOutcome.Found, finalCanonical, hadInternalLink)
+                    : new ContainedEntryResult(ContainedEntryOutcome.NotFound, null, hadInternalLink);
             }
         }
 
-        return new ContainedFileResult(ContainedFileOutcome.SecurityViolation, null, hadInternalLink);
+        return new ContainedEntryResult(ContainedEntryOutcome.SecurityViolation, null, hadInternalLink);
     }
 
     private static string? ResolveCanonicalPath(string fullPath)
