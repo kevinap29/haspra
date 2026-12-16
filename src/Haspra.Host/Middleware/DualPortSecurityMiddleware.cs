@@ -14,16 +14,24 @@ public sealed class DualPortSecurityMiddleware(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    internal static bool IsAdminPortRequest(HttpContext context, HaspraOptions opts)
+    {
+        var localPort = context.Connection.LocalPort;
+        var path = context.Request.Path.Value ?? "/";
+
+        return localPort == opts.AdminPort ||
+               (localPort == 0 && (context.Request.Host.Port == opts.AdminPort ||
+                                   (path.StartsWith("/admin", StringComparison.OrdinalIgnoreCase) &&
+                                    context.Request.Host.Port != opts.McpPort)));
+    }
+
     public async Task InvokeAsync(HttpContext context)
     {
         var opts = options.Value;
         var localPort = context.Connection.LocalPort;
         var path = context.Request.Path.Value ?? "/";
 
-        var isAdminPort = localPort == opts.AdminPort ||
-                          (localPort == 0 && (context.Request.Host.Port == opts.AdminPort ||
-                                              (path.StartsWith("/admin", StringComparison.OrdinalIgnoreCase) && context.Request.Host.Port != opts.McpPort)));
-
+        var isAdminPort = IsAdminPortRequest(context, opts);
         var isMcpPort = localPort == opts.McpPort || (localPort == 0 && !isAdminPort);
 
         if (isMcpPort && !isAdminPort)
@@ -45,7 +53,14 @@ public sealed class DualPortSecurityMiddleware(
 
     private static async Task<bool> EnforceMcpPortRulesAsync(HttpContext context, HaspraOptions opts, string path)
     {
-        if (path.StartsWith("/admin", StringComparison.OrdinalIgnoreCase))
+        var isAllowedMcpRoute =
+            path.Equals("/mcp", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/mcp/", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/healthz", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/.well-known/oauth-", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/oauth/", StringComparison.OrdinalIgnoreCase);
+
+        if (!isAllowedMcpRoute)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return false;

@@ -7,16 +7,41 @@ using Haspra.Core.Features.Processes;
 using Haspra.Core.Features.Security;
 using Haspra.Core.Features.Workspaces;
 using Haspra.Core.Mediator;
+using Haspra.Host.Middleware;
 using Haspra.Host.Services;
+using Microsoft.Extensions.Options;
 
 namespace Haspra.Host.Endpoints;
 
 public static class AdminApiEndpoints
 {
+    private const string EmbeddedUiResourceName = "Haspra.Host.wwwroot.index.html";
+    private const string EmbeddedUiResourceSuffix = "wwwroot.index.html";
+    private const string ModePlaceholder = """<meta name="haspra-mode" content="mock" />""";
+    private const string ModeLiveReplacement = """<meta name="haspra-mode" content="live" />""";
+    private const string CsrfPlaceholder = """<meta name="haspra-csrf" content="proto-csrf-nonce-20261215" />""";
+    private const string ScriptPlaceholder = "<script>";
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly Lazy<string> EmbeddedAdminHtmlTemplate = new(LoadEmbeddedAdminHtmlTemplate);
 
     public static IEndpointRouteBuilder MapHaspraAdminEndpoints(this IEndpointRouteBuilder app)
     {
+        // 0. Embedded Admin UI (GET / — Admin Port :5101 ONLY)
+        app.MapGet("/", (
+            HttpContext context,
+            IOptions<HaspraOptions> options,
+            AdminNonceProvider nonceProvider) =>
+        {
+            if (!DualPortSecurityMiddleware.IsAdminPortRequest(context, options.Value))
+            {
+                return Results.NotFound();
+            }
+
+            var renderedHtml = RenderEmbeddedAdminHtml(EmbeddedAdminHtmlTemplate.Value, nonceProvider);
+            return Results.Content(renderedHtml, "text/html; charset=utf-8");
+        }).AllowAnonymous();
+
         var api = app.MapGroup("/admin/api").AllowAnonymous();
 
         // 1. Bootstrap Snapshot (GET /admin/api/state)
@@ -302,6 +327,64 @@ public static class AdminApiEndpoints
         });
 
         return app;
+    }
+
+    private static string LoadEmbeddedAdminHtmlTemplate()
+    {
+        var assembly = typeof(AdminApiEndpoints).Assembly;
+        var resourceName = assembly.GetManifestResourceInfo(EmbeddedUiResourceName) is not null
+            ? EmbeddedUiResourceName
+            : assembly.GetManifestResourceNames()
+                .SingleOrDefault(name => name.EndsWith(EmbeddedUiResourceSuffix, StringComparison.OrdinalIgnoreCase));
+
+        if (string.IsNullOrEmpty(resourceName))
+        {
+            throw new InvalidOperationException(
+                $"Embedded Admin UI resource '{EmbeddedUiResourceName}' was not found in assembly '{assembly.GetName().Name}'.");
+        }
+
+        using var stream = assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException($"Failed to open embedded Admin UI resource '{resourceName}'.");
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
+    internal static string RenderEmbeddedAdminHtml(string template, AdminNonceProvider nonceProvider)
+    {
+        var html = ReplaceExactlyOnce(template, ModePlaceholder, ModeLiveReplacement, "haspra-mode");
+        html = ReplaceExactlyOnce(
+            html,
+            CsrfPlaceholder,
+            $"""<meta name="haspra-csrf" content="{nonceProvider.CsrfNonce}" />""",
+            "haspra-csrf");
+        html = ReplaceExactlyOnce(
+            html,
+            ScriptPlaceholder,
+            $"""<script nonce="{nonceProvider.CspScriptNonce}">""",
+            "script");
+        return html;
+    }
+
+    private static string ReplaceExactlyOnce(string source, string placeholder, string replacement, string label)
+    {
+        var firstIdx = source.IndexOf(placeholder, StringComparison.Ordinal);
+        if (firstIdx < 0)
+        {
+            throw new InvalidOperationException(
+                $"Embedded Admin UI template is missing required placeholder '{label}'.");
+        }
+
+        var secondIdx = source.IndexOf(placeholder, firstIdx + placeholder.Length, StringComparison.Ordinal);
+        if (secondIdx >= 0)
+        {
+            throw new InvalidOperationException(
+                $"Embedded Admin UI template contains duplicate placeholder '{label}'.");
+        }
+
+        return string.Concat(
+            source.AsSpan(0, firstIdx),
+            replacement,
+            source.AsSpan(firstIdx + placeholder.Length));
     }
 
     private static IResult ToResult<T>(Result<T> result) =>
