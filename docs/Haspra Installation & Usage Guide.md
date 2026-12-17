@@ -24,13 +24,13 @@ flowchart LR
 
 ### Langkah 1 — Install Binary (1-Liner, SHA-256 Verified)
 
-Binary Haspra bersifat **self-contained single-file** (tidak butuh `.NET Runtime`, tidak butuh folder `wwwroot/`, sudah membawa SQLite `e_sqlite3`). Script installer otomatis mengunduh rilis terbaru dari GitHub Releases, memverifikasi `SHA256SUMS.txt`, dan memasangnya ke `PATH`.
+Rilis Haspra bersifat **self-contained** (tidak butuh `.NET Runtime`, tidak butuh folder `wwwroot/`, sudah membawa SQLite `e_sqlite3`): **Windows (`win-x64`)** memakai paket direktori unpacked `haspra-win-x64-bundle.zip` (`haspra.exe` CLI + `haspraw.exe` daemon native WinExe + runtime DLL tanpa ekstraksi ke `%TEMP%`), sedangkan **Linux & macOS** memakai binary single-file `.tar.gz`. Script installer otomatis mengunduh rilis terbaru dari GitHub Releases, memverifikasi `SHA256SUMS.txt`, dan memasangnya ke `PATH`.
 
 #### Windows (PowerShell)
 ```powershell
 irm https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.ps1 | iex
 ```
-*(Terpasang ke `%LOCALAPPDATA%\Haspra\bin\haspra.exe` dan otomatis ditambahkan ke User `PATH`.)*
+*(Terpasang ke `%LOCALAPPDATA%\Haspra\bin\` — berisi `haspra.exe`, `haspraw.exe`, `e_sqlite3.dll`, dan runtime DLL — lalu otomatis ditambahkan ke User `PATH`.)*
 
 #### Linux / macOS
 ```bash
@@ -101,12 +101,12 @@ haspra check-config
 
 Tidak perlu lagi membuka 2 jendela terminal setiap kali ingin memakai Haspra!
 
-#### Windows Laptop *(tanpa perlu Administrator / UAC, jalan benar-benar hidden lewat `%SystemRoot%\System32\conhost.exe --headless` tanpa jendela terminal)*
+#### Windows Laptop *(tanpa perlu Administrator / UAC — berjalan native tanpa jendela console lewat `haspraw.exe` WinExe, tanpa `conhost.exe --headless` dan `<Hidden>false</Hidden>`)*
 ```powershell
-# Jalankan Haspra daemon saja di background:
+# Jalankan Haspra daemon di background:
 haspra service install
 
-# Atau sekalian jalankan Cloudflare Named Tunnel di background:
+# Opsional: daftarkan task Cloudflare Named Tunnel (untuk tunnel tanpa jendela console di Windows, disarankan pakai 'cloudflared service install' resmi Cloudflare):
 haspra service install --with-tunnel <nama-atau-uuid-tunnel>
 
 # Restart / cek status / hapus service:
@@ -156,7 +156,7 @@ haspra update --no-restart
 haspra update --restart
 ```
 
-- **Verifikasi restart & pembersihan orphan Windows:** `haspra service restart`, `haspra update`, dan `scripts/install.ps1` secara otomatis membersihkan proses orphan `haspra.exe` (`*.old`) di direktori instalasi Windows sebelum menyalakan ulang `HaspraDaemon`, lalu memverifikasi versi live melalui endpoint loopback `:5101/admin/api/health` (fallback `/admin/api/state`). Exit code mengembalikan `1` bila `--restart` eksplisit gagal atau service terpasang gagal diverifikasi.
+- **Graceful shutdown, verifikasi versi, & manifest-tracked swap (Windows):** `haspra service restart`, `haspra update`, dan `scripts/install.ps1` menghentikan daemon Windows secara kooperatif lewat `EventWaitHandle` (`Local\Haspra.Daemon.Shutdown.<hash>`, tanpa `OpenProcess`/`Stop-Process`), menukar bundle multi-file secara atomik berbasis `.haspra-bundle-manifest.json` (menjaga file lain di folder yang sama & anti-junction `ReparsePoint`), lalu memverifikasi versi live melalui `:5101/admin/api/health` (fallback `/admin/api/state`). Exit code mengembalikan `1` bila `--restart` eksplisit gagal atau service terpasang gagal diverifikasi. *(Catatan migrasi: untuk upgrade 1x dari `<= v0.4.8` single-file ke `v0.4.9+` bundle di Windows, jalankan ulang one-liner `install.ps1` — installer otomatis memigrasikan task `HaspraDaemon` lama dari `conhost.exe` ke `haspraw.exe`.)*
 - **Keamanan berlapis:** Hanya mengunduh lewat HTTPS dari host GitHub resmi (termasuk validasi setiap redirect), verifikasi SHA-256 constant-time (`FixedTimeEquals`) terhadap `SHA256SUMS.txt`, proteksi Zip-Slip, dan rollback otomatis jika gagal swap di Windows.
 - **Alternatif:** Menjalankan ulang one-liner `install.ps1` / `install.sh` juga bersifat idempoten dan otomatis mengganti binary dengan versi terbaru.
 - **Cek versi terpasang:** `haspra --version`.

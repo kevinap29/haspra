@@ -16,8 +16,12 @@ public static partial class SelfUpdateCommand
 {
     public const string DefaultRepository = "kevinap29/haspra";
     public const long MaxArchiveBytes = 200L * 1024 * 1024;
+    public const long MaxExtractedBundleBytes = 500L * 1024 * 1024;
+    public const int MaxBundleEntries = 1000;
     public const long MaxChecksumsBytes = 1L * 1024 * 1024;
     public const long MaxReleaseMetadataBytes = 2L * 1024 * 1024;
+    public const string BundleManifestFileName = ".haspra-bundle-manifest.json";
+    public const string WindowsDaemonBinaryName = "haspraw.exe";
     private const int MaxRedirects = 5;
     private const string GitHubApiHost = "api.github.com";
     private const string GitHubApiVersion = "2022-11-28";
@@ -34,6 +38,11 @@ public static partial class SelfUpdateCommand
         "GITHUB_TOKEN",
         "GH_TOKEN"
     ];
+
+    private static readonly JsonSerializerOptions BundleManifestJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true
+    };
 
     private static readonly HashSet<string> TrustedHosts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -58,7 +67,12 @@ public static partial class SelfUpdateCommand
         public bool NoRestart { get; set; }
     }
 
-    public static void CleanupStaleBackupBinary(string? exePathOverride = null)
+    public static void CleanupStaleBackupBinary(string? exePathOverride = null) =>
+        CleanupStaleBackupBinary(exePathOverride, IsUnsafeBundleTargetDirectory);
+
+    internal static void CleanupStaleBackupBinary(
+        string? exePathOverride,
+        Func<string?, bool> isUnsafeBundleTargetDirectory)
     {
         try
         {
@@ -79,12 +93,25 @@ public static partial class SelfUpdateCommand
             var directory = Path.GetDirectoryName(exePath);
             var fileName = Path.GetFileName(exePath);
             if (!string.IsNullOrWhiteSpace(directory) &&
-                !string.IsNullOrWhiteSpace(fileName) &&
                 Directory.Exists(directory))
             {
-                foreach (var staleBackup in Directory.EnumerateFiles(directory, $"{fileName}.*.old"))
+                if (!string.IsNullOrWhiteSpace(fileName))
                 {
-                    try { File.Delete(staleBackup); } catch { }
+                    foreach (var staleBackup in Directory.EnumerateFiles(directory, $"{fileName}.*.old"))
+                    {
+                        try { File.Delete(staleBackup); } catch { }
+                    }
+                }
+
+                if (!isUnsafeBundleTargetDirectory(directory))
+                {
+                    foreach (var dirPattern in new[] { ".old-*", ".staging-*" })
+                    {
+                        foreach (var staleDir in Directory.EnumerateDirectories(directory, dirPattern))
+                        {
+                            DeleteDirectoryNoFollow(staleDir);
+                        }
+                    }
                 }
             }
         }
@@ -145,34 +172,47 @@ public static partial class SelfUpdateCommand
         string rid,
         out string assetName,
         out string binaryName,
-        out bool isZip)
+        out bool isZip) =>
+        TryGetAssetInfo(rid, out assetName, out binaryName, out isZip, out _);
+
+    public static bool TryGetAssetInfo(
+        string rid,
+        out string assetName,
+        out string binaryName,
+        out bool isZip,
+        out bool isDirectoryBundle)
     {
         switch (rid.Trim().ToLowerInvariant())
         {
             case "win-x64":
-                assetName = "haspra-win-x64.zip";
+                assetName = "haspra-win-x64-bundle.zip";
                 binaryName = "haspra.exe";
                 isZip = true;
+                isDirectoryBundle = true;
                 return true;
             case "linux-x64":
                 assetName = "haspra-linux-x64.tar.gz";
                 binaryName = "haspra";
                 isZip = false;
+                isDirectoryBundle = false;
                 return true;
             case "osx-arm64":
                 assetName = "haspra-osx-arm64.tar.gz";
                 binaryName = "haspra";
                 isZip = false;
+                isDirectoryBundle = false;
                 return true;
             case "osx-x64":
                 assetName = "haspra-osx-x64.tar.gz";
                 binaryName = "haspra";
                 isZip = false;
+                isDirectoryBundle = false;
                 return true;
             default:
                 assetName = string.Empty;
                 binaryName = string.Empty;
                 isZip = false;
+                isDirectoryBundle = false;
                 return false;
         }
     }
@@ -337,7 +377,7 @@ public static partial class SelfUpdateCommand
         }
 
         var rid = string.IsNullOrWhiteSpace(targetRidOverride) ? GetCurrentRid() : targetRidOverride.Trim();
-        if (!TryGetAssetInfo(rid, out var assetName, out var binaryName, out var isZip))
+        if (!TryGetAssetInfo(rid, out var assetName, out var binaryName, out var isZip, out var isDirectoryBundle))
         {
             errWriter.WriteLine($"Unsupported platform RID '{rid}'. Supported: win-x64, linux-x64, osx-arm64, osx-x64.");
             return 1;
@@ -583,28 +623,52 @@ public static partial class SelfUpdateCommand
 
             outWriter.WriteLine($"SHA-256 verified: {Convert.ToHexStringLower(actualHash)}");
 
-            // Step 6: Safe Extraction (Zip-Slip Guard + exact binary match)
-            var extractionResult = isZip
-                ? await ExtractExactBinaryFromZipAsync(archivePath, binaryName, stagedBinaryPath, ct).ConfigureAwait(false)
-                : await ExtractExactBinaryFromTarGzAsync(archivePath, binaryName, stagedBinaryPath, ct).ConfigureAwait(false);
-
-            if (!extractionResult.Success)
+            // Step 6 & 7: Safe Extraction + Atomic Swap
+            if (isDirectoryBundle)
             {
-                errWriter.WriteLine(extractionResult.Error);
-                return 1;
+                var stagedBundleDir = Path.Combine(tempDir, "bundle");
+                var extractionResult = await ExtractBundleFromZipAsync(archivePath, stagedBundleDir, ct).ConfigureAwait(false);
+                if (!extractionResult.Success)
+                {
+                    errWriter.WriteLine(extractionResult.Error);
+                    return 1;
+                }
+
+                var targetInstallDir = Path.GetDirectoryName(targetExePath);
+                var swapResult = await AtomicSwapDirectoryBundleAsync(
+                    stagedBundleDir,
+                    targetInstallDir ?? string.Empty,
+                    ct).ConfigureAwait(false);
+
+                if (!swapResult.Success)
+                {
+                    errWriter.WriteLine(swapResult.Error);
+                    return 1;
+                }
             }
-
-            // Step 7: Atomic binary swap
-            var swapResult = await AtomicSwapBinaryAsync(
-                stagedBinaryPath,
-                targetExePath,
-                allowMacOsCodesign: targetExecutablePathOverride is null,
-                ct).ConfigureAwait(false);
-
-            if (!swapResult.Success)
+            else
             {
-                errWriter.WriteLine(swapResult.Error);
-                return 1;
+                var extractionResult = isZip
+                    ? await ExtractExactBinaryFromZipAsync(archivePath, binaryName, stagedBinaryPath, ct).ConfigureAwait(false)
+                    : await ExtractExactBinaryFromTarGzAsync(archivePath, binaryName, stagedBinaryPath, ct).ConfigureAwait(false);
+
+                if (!extractionResult.Success)
+                {
+                    errWriter.WriteLine(extractionResult.Error);
+                    return 1;
+                }
+
+                var swapResult = await AtomicSwapBinaryAsync(
+                    stagedBinaryPath,
+                    targetExePath,
+                    allowMacOsCodesign: targetExecutablePathOverride is null,
+                    ct).ConfigureAwait(false);
+
+                if (!swapResult.Success)
+                {
+                    errWriter.WriteLine(swapResult.Error);
+                    return 1;
+                }
             }
 
             outWriter.WriteLine($"Updated Haspra to v{latestSemVer} at: {targetExePath}");
@@ -647,7 +711,7 @@ public static partial class SelfUpdateCommand
         }
         finally
         {
-            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+            DeleteDirectoryNoFollow(tempDir);
         }
     }
 
@@ -842,7 +906,10 @@ public static partial class SelfUpdateCommand
             or HttpStatusCode.TemporaryRedirect
             or HttpStatusCode.PermanentRedirect;
 
-    private static async Task CopyWithLimitAsync(Stream source, Stream destination, long maxBytes, CancellationToken ct)
+    private static async Task CopyWithLimitAsync(Stream source, Stream destination, long maxBytes, CancellationToken ct) =>
+        _ = await CopyWithLimitAndCountAsync(source, destination, maxBytes, ct).ConfigureAwait(false);
+
+    private static async Task<long> CopyWithLimitAndCountAsync(Stream source, Stream destination, long maxBytes, CancellationToken ct)
     {
         var buffer = new byte[81920];
         long totalRead = 0;
@@ -863,9 +930,713 @@ public static partial class SelfUpdateCommand
 
             await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
         }
+
+        return totalRead;
     }
 
-    private sealed record OperationOutcome(bool Success, string? Error = null);
+    internal sealed record OperationOutcome(bool Success, string? Error = null);
+
+    private sealed record BundleManifest(int SchemaVersion, IReadOnlyList<string> Files);
+
+    public static bool IsUnsafeBundleTargetDirectory(string? targetInstallDir)
+    {
+        if (string.IsNullOrWhiteSpace(targetInstallDir))
+        {
+            return true;
+        }
+
+        var raw = targetInstallDir.Trim();
+        var slashNormalized = raw.Replace('/', '\\').TrimEnd('\\');
+        if (string.IsNullOrEmpty(slashNormalized))
+        {
+            return true;
+        }
+
+        // Reject Windows drive roots (e.g. C:\ or C:) and Windows system directories even when checked cross-platform
+        if (slashNormalized.Length == 2 && char.IsAsciiLetter(slashNormalized[0]) && slashNormalized[1] == ':')
+        {
+            return true;
+        }
+
+        if (slashNormalized.Length >= 3 && char.IsAsciiLetter(slashNormalized[0]) && slashNormalized[1] == ':' && slashNormalized[2] == '\\')
+        {
+            var afterDrive = slashNormalized[3..];
+            if (string.Equals(afterDrive, "Windows", StringComparison.OrdinalIgnoreCase) ||
+                afterDrive.StartsWith("Windows\\", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(afterDrive, "Program Files", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(afterDrive, "Program Files (x86)", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(afterDrive, "ProgramData", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(afterDrive, "Users", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        string fullDir;
+        try
+        {
+            fullDir = Path.GetFullPath(raw);
+        }
+        catch
+        {
+            return true;
+        }
+
+        var trimmedFull = fullDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var root = Path.GetPathRoot(fullDir)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrEmpty(trimmedFull) ||
+            (!string.IsNullOrEmpty(root) && string.Equals(trimmedFull, root, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        static string? NormalizeSpecialFolder(Environment.SpecialFolder folder)
+        {
+            try
+            {
+                var p = Environment.GetFolderPath(folder);
+                return string.IsNullOrWhiteSpace(p)
+                    ? null
+                    : Path.GetFullPath(p).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        // Reject Windows directory and any subdirectory inside it (e.g., C:\Windows, C:\Windows\System32)
+        var windowsDir = NormalizeSpecialFolder(Environment.SpecialFolder.Windows);
+        if (!string.IsNullOrEmpty(windowsDir) &&
+            (string.Equals(trimmedFull, windowsDir, cmp) ||
+             trimmedFull.StartsWith(windowsDir + Path.DirectorySeparatorChar, cmp)))
+        {
+            return true;
+        }
+
+        Environment.SpecialFolder[] protectedExactFolders =
+        [
+            Environment.SpecialFolder.System,
+            Environment.SpecialFolder.SystemX86,
+            Environment.SpecialFolder.ProgramFiles,
+            Environment.SpecialFolder.ProgramFilesX86,
+            Environment.SpecialFolder.CommonApplicationData,
+            Environment.SpecialFolder.UserProfile,
+            Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolder.ApplicationData,
+            Environment.SpecialFolder.Desktop,
+            Environment.SpecialFolder.DesktopDirectory,
+            Environment.SpecialFolder.MyDocuments
+        ];
+
+        foreach (var folder in protectedExactFolders)
+        {
+            var protectedPath = NormalizeSpecialFolder(folder);
+            if (!string.IsNullOrEmpty(protectedPath) && string.Equals(trimmedFull, protectedPath, cmp))
+            {
+                return true;
+            }
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            string[] protectedUnixExact =
+            [
+                "/bin", "/sbin", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin",
+                "/etc", "/var", "/home", "/root", "/tmp", "/opt"
+            ];
+            foreach (var p in protectedUnixExact)
+            {
+                if (string.Equals(trimmedFull, p, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    internal static async Task<OperationOutcome> ExtractBundleFromZipAsync(
+        string zipPath,
+        string stagedBundleDir,
+        CancellationToken ct)
+    {
+        await using var fs = File.OpenRead(zipPath);
+        using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
+
+        if (archive.Entries.Count == 0)
+        {
+            return new OperationOutcome(false, "Bundle archive is empty.");
+        }
+
+        if (archive.Entries.Count > MaxBundleEntries)
+        {
+            return new OperationOutcome(
+                false,
+                $"Archive rejected: entry count ({archive.Entries.Count}) exceeds maximum allowed ({MaxBundleEntries}).");
+        }
+
+        var seenNormalizedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var fileEntries = new List<(ZipArchiveEntry Entry, string NormalizedPath)>(archive.Entries.Count);
+        var hasCliExe = false;
+        var hasDaemonExe = false;
+        long declaredTotalBytes = 0;
+
+        // First pass: validate EVERY entry before writing anything (Zip-Slip, symlink, size/count caps, duplicate paths)
+        foreach (var entry in archive.Entries)
+        {
+            if (IsUnsafeArchiveEntryName(entry.FullName))
+            {
+                return new OperationOutcome(false, $"Archive rejected by Zip-Slip guard: unsafe entry '{entry.FullName}'.");
+            }
+
+            // Reject Unix symlinks inside ZIP archives
+            var unixMode = (entry.ExternalAttributes >> 16) & 0xF000;
+            if (unixMode == 0xA000)
+            {
+                return new OperationOutcome(false, $"Archive rejected: symbolic link entry '{entry.FullName}' is not permitted.");
+            }
+
+            var isDirEntry = entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\');
+            var normalized = NormalizeArchiveEntryName(entry.FullName).TrimEnd('/');
+            if (string.IsNullOrWhiteSpace(normalized))
+            {
+                if (isDirEntry)
+                {
+                    continue;
+                }
+
+                return new OperationOutcome(false, $"Archive rejected by Zip-Slip guard: invalid empty entry '{entry.FullName}'.");
+            }
+
+            if (HasUnsafeNormalizedSegments(normalized) || IsReservedBundlePath(normalized))
+            {
+                return new OperationOutcome(false, $"Archive rejected: unsafe or reserved bundle entry '{entry.FullName}'.");
+            }
+
+            if (isDirEntry)
+            {
+                if (string.Equals(normalized, "haspra.exe", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(normalized, WindowsDaemonBinaryName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return new OperationOutcome(false, $"Archive entry '{entry.FullName}' is a directory, expected executable file.");
+                }
+
+                continue;
+            }
+
+            if (!seenNormalizedPaths.Add(normalized))
+            {
+                return new OperationOutcome(false, $"Archive contains duplicate bundle entry '{normalized}'.");
+            }
+
+            if (entry.Length < 0 || declaredTotalBytes > MaxExtractedBundleBytes - entry.Length)
+            {
+                return new OperationOutcome(
+                    false,
+                    $"Archive rejected: uncompressed bundle size exceeds maximum allowed ({MaxExtractedBundleBytes} bytes).");
+            }
+
+            declaredTotalBytes += entry.Length;
+
+            if (string.Equals(normalized, "haspra.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                hasCliExe = true;
+            }
+            else if (string.Equals(normalized, WindowsDaemonBinaryName, StringComparison.OrdinalIgnoreCase))
+            {
+                hasDaemonExe = true;
+            }
+
+            fileEntries.Add((entry, normalized));
+        }
+
+        if (!hasCliExe)
+        {
+            return new OperationOutcome(false, "Bundle archive is missing required executable 'haspra.exe'.");
+        }
+
+        if (!hasDaemonExe)
+        {
+            return new OperationOutcome(false, $"Bundle archive is missing required executable '{WindowsDaemonBinaryName}'.");
+        }
+
+        Directory.CreateDirectory(stagedBundleDir);
+        var fullStagedRoot = Path.GetFullPath(stagedBundleDir);
+        var fullStagedRootWithSep = fullStagedRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? fullStagedRoot
+            : fullStagedRoot + Path.DirectorySeparatorChar;
+
+        long totalExtractedBytes = 0;
+        var manifestFiles = new List<string>(fileEntries.Count);
+
+        foreach (var (entry, normalized) in fileEntries)
+        {
+            var relOsPath = normalized.Replace('/', Path.DirectorySeparatorChar);
+            var destPath = Path.GetFullPath(Path.Combine(fullStagedRoot, relOsPath));
+            if (!destPath.StartsWith(fullStagedRootWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                return new OperationOutcome(false, $"Archive rejected by Zip-Slip guard: resolved path escapes staging directory for '{entry.FullName}'.");
+            }
+
+            var parentDir = Path.GetDirectoryName(destPath);
+            if (!string.IsNullOrWhiteSpace(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            var remainingBudget = MaxExtractedBundleBytes - totalExtractedBytes;
+            if (remainingBudget < 0)
+            {
+                return new OperationOutcome(
+                    false,
+                    $"Archive rejected: extracted bundle size exceeds maximum allowed ({MaxExtractedBundleBytes} bytes).");
+            }
+
+            try
+            {
+                await using var entryStream = entry.Open();
+                await using var outStream = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+                var written = await CopyWithLimitAndCountAsync(entryStream, outStream, remainingBudget, ct).ConfigureAwait(false);
+                totalExtractedBytes += written;
+            }
+            catch (InvalidOperationException ex)
+            {
+                return new OperationOutcome(false, $"Archive rejected: {ex.Message}");
+            }
+
+            manifestFiles.Add(normalized);
+        }
+
+        manifestFiles.Sort(StringComparer.OrdinalIgnoreCase);
+        var manifestJson = JsonSerializer.Serialize(new BundleManifest(1, manifestFiles), BundleManifestJsonOptions);
+        await File.WriteAllTextAsync(
+            Path.Combine(fullStagedRoot, BundleManifestFileName),
+            manifestJson,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            ct).ConfigureAwait(false);
+
+        return new OperationOutcome(true);
+    }
+
+    internal static async Task<OperationOutcome> AtomicSwapDirectoryBundleAsync(
+        string stagedBundleDir,
+        string targetInstallDir,
+        CancellationToken ct,
+        Action<string>? beforeMoveStagedFile = null)
+    {
+        if (IsUnsafeBundleTargetDirectory(targetInstallDir))
+        {
+            return new OperationOutcome(false, $"Refusing to swap bundle into unsafe system/root directory '{targetInstallDir}'.");
+        }
+
+        var fullTargetDir = Path.GetFullPath(targetInstallDir);
+        var fullTargetDirWithSep = fullTargetDir.EndsWith(Path.DirectorySeparatorChar)
+            ? fullTargetDir
+            : fullTargetDir + Path.DirectorySeparatorChar;
+        var fullStagedDir = Path.GetFullPath(stagedBundleDir);
+
+        var newManifestFiles = await ReadBundleManifestFilesAsync(Path.Combine(fullStagedDir, BundleManifestFileName), ct).ConfigureAwait(false);
+        if (newManifestFiles is null || newManifestFiles.Count == 0)
+        {
+            return new OperationOutcome(false, $"Staged bundle is missing valid '{BundleManifestFileName}'.");
+        }
+
+        Directory.CreateDirectory(fullTargetDir);
+
+        var swapId = Guid.NewGuid().ToString("N")[..12];
+        var localStagingDir = Path.Combine(fullTargetDir, $".staging-{swapId}");
+        var backupDir = Path.Combine(fullTargetDir, $".old-{swapId}");
+        Directory.CreateDirectory(localStagingDir);
+        Directory.CreateDirectory(backupDir);
+
+        var movedToBackup = new List<string>();
+        var movedToTarget = new List<string>();
+        var swapped = false;
+
+        try
+        {
+            // Stage all bundle files + manifest onto the SAME volume as targetInstallDir so File.Move is an atomic rename
+            var stagedEntries = new List<string>(newManifestFiles.Count + 1);
+            stagedEntries.AddRange(newManifestFiles);
+            stagedEntries.Add(BundleManifestFileName);
+
+            foreach (var rel in stagedEntries)
+            {
+                ct.ThrowIfCancellationRequested();
+                var relOs = rel.Replace('/', Path.DirectorySeparatorChar);
+                var src = Path.GetFullPath(Path.Combine(fullStagedDir, relOs));
+                var dst = Path.GetFullPath(Path.Combine(localStagingDir, relOs));
+                var dstParent = Path.GetDirectoryName(dst);
+                if (!string.IsNullOrWhiteSpace(dstParent))
+                {
+                    Directory.CreateDirectory(dstParent);
+                }
+
+                File.Copy(src, dst, overwrite: true);
+            }
+
+            // Determine ONLY files owned by Haspra (previous manifest + colliding new bundle files + known legacy root files)
+            var ownedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "haspra.exe",
+                WindowsDaemonBinaryName,
+                BundleManifestFileName
+            };
+
+            var previousManifestFiles = await ReadBundleManifestFilesAsync(
+                Path.Combine(fullTargetDir, BundleManifestFileName),
+                ct).ConfigureAwait(false);
+            if (previousManifestFiles is not null)
+            {
+                foreach (var rel in previousManifestFiles)
+                {
+                    ownedPaths.Add(rel);
+                }
+            }
+
+            foreach (var rel in newManifestFiles)
+            {
+                ownedPaths.Add(rel);
+            }
+
+            // Phase 1: Move existing Haspra-owned files into sibling .old-<guid> backup dir (never touching unrelated user files)
+            foreach (var rel in ownedPaths)
+            {
+                ct.ThrowIfCancellationRequested();
+                var relOs = rel.Replace('/', Path.DirectorySeparatorChar);
+                var targetFile = Path.GetFullPath(Path.Combine(fullTargetDir, relOs));
+                if (!targetFile.StartsWith(fullTargetDirWithSep, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (!File.Exists(targetFile))
+                {
+                    continue;
+                }
+
+                var backupFile = Path.GetFullPath(Path.Combine(backupDir, relOs));
+                var backupParent = Path.GetDirectoryName(backupFile);
+                if (!string.IsNullOrWhiteSpace(backupParent))
+                {
+                    Directory.CreateDirectory(backupParent);
+                }
+
+                File.Move(targetFile, backupFile, overwrite: true);
+                movedToBackup.Add(rel);
+            }
+
+            // Phase 2: Move staged new bundle files + new manifest into targetInstallDir
+            foreach (var rel in stagedEntries)
+            {
+                ct.ThrowIfCancellationRequested();
+                beforeMoveStagedFile?.Invoke(rel);
+
+                var relOs = rel.Replace('/', Path.DirectorySeparatorChar);
+                var stagedFile = Path.GetFullPath(Path.Combine(localStagingDir, relOs));
+                var targetFile = Path.GetFullPath(Path.Combine(fullTargetDir, relOs));
+                var targetParent = Path.GetDirectoryName(targetFile);
+                if (!string.IsNullOrWhiteSpace(targetParent))
+                {
+                    Directory.CreateDirectory(targetParent);
+                }
+
+                File.Move(stagedFile, targetFile, overwrite: true);
+                movedToTarget.Add(rel);
+            }
+
+            // Clean up any now-empty subdirectories left behind by removed previous-manifest files
+            CleanupEmptyParentDirectories(fullTargetDir, movedToBackup);
+
+            swapped = true;
+            return new OperationOutcome(true);
+        }
+        catch (Exception ex)
+        {
+            // Full rollback: undo any newly moved files, then restore all backed-up files
+            for (var i = movedToTarget.Count - 1; i >= 0; i--)
+            {
+                var relOs = movedToTarget[i].Replace('/', Path.DirectorySeparatorChar);
+                var targetFile = Path.GetFullPath(Path.Combine(fullTargetDir, relOs));
+                var stagedFile = Path.GetFullPath(Path.Combine(localStagingDir, relOs));
+                try
+                {
+                    if (File.Exists(targetFile))
+                    {
+                        var stagedParent = Path.GetDirectoryName(stagedFile);
+                        if (!string.IsNullOrWhiteSpace(stagedParent))
+                        {
+                            Directory.CreateDirectory(stagedParent);
+                        }
+
+                        File.Move(targetFile, stagedFile, overwrite: true);
+                    }
+                }
+                catch
+                {
+                    try { if (File.Exists(targetFile)) File.Delete(targetFile); } catch { }
+                }
+            }
+
+            for (var i = movedToBackup.Count - 1; i >= 0; i--)
+            {
+                var relOs = movedToBackup[i].Replace('/', Path.DirectorySeparatorChar);
+                var backupFile = Path.GetFullPath(Path.Combine(backupDir, relOs));
+                var targetFile = Path.GetFullPath(Path.Combine(fullTargetDir, relOs));
+                try
+                {
+                    if (File.Exists(backupFile))
+                    {
+                        var targetParent = Path.GetDirectoryName(targetFile);
+                        if (!string.IsNullOrWhiteSpace(targetParent))
+                        {
+                            Directory.CreateDirectory(targetParent);
+                        }
+
+                        File.Move(backupFile, targetFile, overwrite: true);
+                    }
+                }
+                catch
+                {
+                    // Best-effort restore for remaining entries.
+                }
+            }
+
+            CleanupEmptyParentDirectories(fullTargetDir, movedToTarget);
+            return new OperationOutcome(false, $"Atomic bundle swap failed and was rolled back: {ex.Message}");
+        }
+        finally
+        {
+            DeleteDirectoryNoFollow(localStagingDir);
+            if (swapped)
+            {
+                // Best-effort delete backup dir; on Windows, locked running CLI/daemon PE files in .old-<guid> are cleaned on next startup.
+                DeleteDirectoryNoFollow(backupDir);
+            }
+            else
+            {
+                try
+                {
+                    if (Directory.Exists(backupDir) && !Directory.EnumerateFileSystemEntries(backupDir).Any())
+                    {
+                        Directory.Delete(backupDir, recursive: false);
+                    }
+                }
+                catch { }
+            }
+        }
+    }
+
+    internal static void DeleteDirectoryNoFollow(
+        string dirPath,
+        Func<string, FileAttributes>? getAttributes = null,
+        Action<string, bool>? deleteDirectory = null,
+        Action<string>? deleteFile = null,
+        Func<string, IEnumerable<string>>? enumerateEntries = null)
+    {
+        if (string.IsNullOrWhiteSpace(dirPath) || !Directory.Exists(dirPath))
+        {
+            return;
+        }
+
+        var attrReader = getAttributes ?? File.GetAttributes;
+        var dirDeleter = deleteDirectory ?? Directory.Delete;
+        var fileDeleter = deleteFile ?? File.Delete;
+        var entryEnumerator = enumerateEntries ?? Directory.EnumerateFileSystemEntries;
+
+        try
+        {
+            var rootAttrs = attrReader(dirPath);
+            if ((rootAttrs & FileAttributes.ReparsePoint) != 0)
+            {
+                // Never recurse into a junction or directory symlink; remove only the reparse point itself.
+                dirDeleter(dirPath, false);
+                return;
+            }
+
+            var stack = new Stack<string>();
+            var dirsToRemove = new List<string>();
+            stack.Push(dirPath);
+
+            while (stack.Count > 0)
+            {
+                var current = stack.Pop();
+                dirsToRemove.Add(current);
+
+                IEnumerable<string> entries;
+                try
+                {
+                    entries = entryEnumerator(current);
+                }
+                catch
+                {
+                    continue;
+                }
+
+                foreach (var entry in entries)
+                {
+                    try
+                    {
+                        var attrs = attrReader(entry);
+                        var isDir = (attrs & FileAttributes.Directory) != 0;
+                        var isReparse = (attrs & FileAttributes.ReparsePoint) != 0;
+
+                        if (isDir)
+                        {
+                            if (isReparse)
+                            {
+                                // Remove junction/symlink link itself without traversing into target directory.
+                                dirDeleter(entry, false);
+                            }
+                            else
+                            {
+                                stack.Push(entry);
+                            }
+                        }
+                        else
+                        {
+                            if (!isReparse && (attrs & FileAttributes.ReadOnly) != 0 && deleteFile is null)
+                            {
+                                File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+                            }
+
+                            fileDeleter(entry);
+                        }
+                    }
+                    catch
+                    {
+                        // Best-effort per entry; locked files will be cleaned on next startup.
+                    }
+                }
+            }
+
+            for (var i = dirsToRemove.Count - 1; i >= 0; i--)
+            {
+                try
+                {
+                    if (Directory.Exists(dirsToRemove[i]))
+                    {
+                        dirDeleter(dirsToRemove[i], false);
+                    }
+                }
+                catch
+                {
+                    // Directory may still contain a locked file; cleaned on next startup.
+                }
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup; never interrupt CLI or daemon execution.
+        }
+    }
+
+    private static async Task<IReadOnlyList<string>?> ReadBundleManifestFilesAsync(string manifestPath, CancellationToken ct)
+    {
+        if (!File.Exists(manifestPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var json = await File.ReadAllTextAsync(manifestPath, ct).ConfigureAwait(false);
+            var parsed = JsonSerializer.Deserialize<BundleManifest>(json, BundleManifestJsonOptions);
+            if (parsed?.Files is null)
+            {
+                return null;
+            }
+
+            var valid = new List<string>(parsed.Files.Count);
+            foreach (var raw in parsed.Files)
+            {
+                if (IsUnsafeArchiveEntryName(raw))
+                {
+                    continue;
+                }
+
+                var normalized = NormalizeArchiveEntryName(raw).TrimEnd('/');
+                if (string.IsNullOrWhiteSpace(normalized) ||
+                    HasUnsafeNormalizedSegments(normalized) ||
+                    IsReservedBundlePath(normalized))
+                {
+                    continue;
+                }
+
+                valid.Add(normalized);
+            }
+
+            return valid;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool HasUnsafeNormalizedSegments(string normalizedPath)
+    {
+        var segments = normalizedPath.Split('/');
+        foreach (var segment in segments)
+        {
+            if (string.IsNullOrEmpty(segment) || segment is "." or "..")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsReservedBundlePath(string normalizedPath)
+    {
+        if (string.Equals(normalizedPath, BundleManifestFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var firstSegment = normalizedPath.Split('/')[0];
+        return firstSegment.StartsWith(".old-", StringComparison.OrdinalIgnoreCase) ||
+               firstSegment.StartsWith(".staging-", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void CleanupEmptyParentDirectories(string rootDir, IEnumerable<string> relativePaths)
+    {
+        var fullRoot = Path.GetFullPath(rootDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullRootWithSep = fullRoot + Path.DirectorySeparatorChar;
+        var candidateDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rel in relativePaths)
+        {
+            var fullFile = Path.GetFullPath(Path.Combine(fullRoot, rel.Replace('/', Path.DirectorySeparatorChar)));
+            var dir = Path.GetDirectoryName(fullFile);
+            while (!string.IsNullOrWhiteSpace(dir) &&
+                   dir.StartsWith(fullRootWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                candidateDirs.Add(dir);
+                dir = Path.GetDirectoryName(dir);
+            }
+        }
+
+        foreach (var dir in candidateDirs.OrderByDescending(d => d.Length))
+        {
+            try
+            {
+                if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+                {
+                    Directory.Delete(dir, recursive: false);
+                }
+            }
+            catch
+            {
+                // Ignore non-empty or locked directories.
+            }
+        }
+    }
 
     private static async Task<OperationOutcome> ExtractExactBinaryFromZipAsync(
         string zipPath,

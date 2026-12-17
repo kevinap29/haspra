@@ -2,7 +2,7 @@
 
 ## Stack & Packaging
 - **Runtime:** `.NET 10` (`net10.0`), C# with `Nullable=enable`, `ImplicitUsings=enable`.
-- **Packaging:** Self-contained single-file non-AOT (`PublishSingleFile=true`, `IncludeNativeLibrariesForSelfExtract=true`) for `win-x64`, `linux-x64`, `osx-arm64`, `osx-x64`.
+- **Packaging:** Platform-split non-AOT self-contained: `win-x64` unpacked multi-file bundle (`haspra-win-x64-bundle.zip` with `haspra.exe` CLI + `haspraw.exe` WinExe daemon, `PublishSingleFile=false`, `EnableCompressionInSingleFile=false`, `IncludeNativeLibrariesForSelfExtract=false`, `IsTransformWebConfigDisabled=true`, PE metadata in `Directory.Build.props`); `linux-x64`, `osx-arm64`, `osx-x64` remain compressed single-file (`PublishSingleFile=true`, `IncludeNativeLibrariesForSelfExtract=true`).
 - **Architecture:** Vertical Slice Architecture (VSA) + Custom CQRS Mediator (`IMediator`, `IRequest<T>`, `IPipelineBehavior<TReq, TRes>`), Typed `Result<T>` / `HaspraError` (no exception-as-control-flow), FluentValidation, `Microsoft.Extensions.Logging`.
 - **Persistence:** SQLite WAL mode + EF Core / LINQ (**DB-First ONLY** via idempotent `src/Haspra.Core/Data/Sql/schema.sql` and `DbFirstSchemaInitializer`).
   - **FORBIDDEN:** Never use `dotnet ef migrations` or EF Code-First migrations.
@@ -13,13 +13,15 @@
 - `src/Haspra.Security` — References `Haspra.Core` only.
 - `src/Haspra.Execution` — References `Haspra.Core` only.
 - `src/Haspra.Host` — Composition root; references `Core`, `Security`, `Execution`.
-- `tests/Haspra.Tests` — xUnit suite; references all 4 projects.
+- `src/Haspra.WinHost` — Thin native `WinExe` (`haspraw`) background host (`net10.0`); references `Haspra.Host` only.
+- `tests/Haspra.Tests` — xUnit suite; references all core/host projects.
 
 ## Security Invariants
 - Dual-port Kestrel isolation: `:5100` (MCP + OAuth 2.1 + `/healthz`, never `/admin/*`) and `:5101` (localhost-only Admin UI/API, strict Host allowlist, zero CORS, CSRF nonce, `Sec-Fetch-Site` check). Never add `UseHttpsRedirection()`.
 - All MCP tool errors MUST return structured `CallToolResult { IsError = true }` JSON (`errorCode`, `gate`, `message`, `retryable`), never raw unhandled exceptions.
 - Never log raw tokens/secrets (`haspra_live_*`, `haspra_at_*`, `haspra_rt_*`, `haspra_secret_*`). Always scrub via `IOutputRedactor`.
 - Gate 2 (`WorkspacePathGuard`, `.git` lock, Hard Secret Denylist) is absolute and cannot be bypassed.
+- Windows AV-hygiene: NEVER add `ntdll.dll` / `OpenProcess` / cross-process `Process.Kill` or `conhost.exe --headless` / `<Hidden>true</Hidden>` in service/update/installer paths; always use native `WinExe` (`haspraw.exe`) and managed `EventWaitHandle` cooperative shutdown (`WindowsShutdownSignalHostedService`).
 
 ## Build & Test Commands
 ```bash

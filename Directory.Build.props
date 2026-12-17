@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <Product>Haspra</Product>
+    <Company>Haspra Project</Company>
+    <Authors>kevinap29</Authors>
+    <Copyright>Copyright (c) 2026 Haspra Project</Copyright>
+    <AssemblyTitle>Haspra Local Workspace MCP &amp; Admin Daemon</AssemblyTitle>
+    <Description>Haspra Local Workspace MCP &amp; Admin Daemon</Description>
+    <RepositoryUrl>https://github.com/kevinap29/haspra</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+  </PropertyGroup>
+</Project>

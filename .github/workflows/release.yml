@@ -112,19 +112,47 @@ jobs:
             echo "version=0.0.0-dev" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Publish single-file binary
-        run: dotnet publish src/Haspra.Host/Haspra.Host.csproj -c Release -r ${{ matrix.rid }} -p:Version=${{ steps.ver.outputs.version }} -p:IncludeSourceRevisionInInformationalVersion=false -o dist/${{ matrix.rid }}
-
-      - name: Verify embedded UI & single binary (Windows)
+      - name: Publish Windows unpacked bundle (Host + WinHost)
         if: matrix.is_windows
         shell: pwsh
         run: |
-          if (Test-Path "dist/${{ matrix.rid }}/wwwroot") {
+          dotnet publish src/Haspra.Host/Haspra.Host.csproj -c Release -r ${{ matrix.rid }} -p:Version=${{ steps.ver.outputs.version }} -p:IncludeSourceRevisionInInformationalVersion=false -o dist/${{ matrix.rid }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish src/Haspra.WinHost/Haspra.WinHost.csproj -c Release -r ${{ matrix.rid }} -p:Version=${{ steps.ver.outputs.version }} -p:IncludeSourceRevisionInInformationalVersion=false -o dist/${{ matrix.rid }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish single-file binary
+        if: ${{ !matrix.is_windows }}
+        run: dotnet publish src/Haspra.Host/Haspra.Host.csproj -c Release -r ${{ matrix.rid }} -p:Version=${{ steps.ver.outputs.version }} -p:IncludeSourceRevisionInInformationalVersion=false -o dist/${{ matrix.rid }}
+
+      - name: Verify embedded UI & unpacked bundle (Windows)
+        if: matrix.is_windows
+        shell: pwsh
+        run: |
+          $distDir = "dist/${{ matrix.rid }}"
+          if (Test-Path "$distDir/wwwroot") {
             Write-Error "ERROR: Loose wwwroot directory found in published output!"
             exit 1
           }
-          if (-not (Test-Path "dist/${{ matrix.rid }}/${{ matrix.binary }}")) {
-            Write-Error "ERROR: Expected binary dist/${{ matrix.rid }}/${{ matrix.binary }} not found!"
+          if (Test-Path "$distDir/web.config") {
+            Write-Error "ERROR: Unexpected web.config found in published output!"
+            exit 1
+          }
+          if (-not (Test-Path "$distDir/haspra.exe" -PathType Leaf)) {
+            Write-Error "ERROR: Expected binary $distDir/haspra.exe not found!"
+            exit 1
+          }
+          if (-not (Test-Path "$distDir/haspraw.exe" -PathType Leaf)) {
+            Write-Error "ERROR: Expected binary $distDir/haspraw.exe not found!"
+            exit 1
+          }
+          if (-not (Test-Path "$distDir/e_sqlite3.dll" -PathType Leaf)) {
+            Write-Error "ERROR: Expected native SQLite DLL $distDir/e_sqlite3.dll not found!"
+            exit 1
+          }
+          $runtimeDlls = Get-ChildItem -Path $distDir -Filter "*.dll" -File
+          if ($runtimeDlls.Count -eq 0) {
+            Write-Error "ERROR: Expected unpacked runtime *.dll files in $distDir!"
             exit 1
           }
 
@@ -143,9 +171,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Compress-Archive -Path "dist/${{ matrix.rid }}/${{ matrix.binary }}" -DestinationPath "release-assets/haspra-${{ matrix.rid }}.zip" -Force
-          $hash = (Get-FileHash "release-assets/haspra-${{ matrix.rid }}.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  haspra-${{ matrix.rid }}.zip" | Out-File -FilePath "release-assets/SHA256SUMS-${{ matrix.rid }}.txt" -Encoding ascii
+          Compress-Archive -Path "dist/${{ matrix.rid }}/*" -DestinationPath "release-assets/haspra-${{ matrix.rid }}-bundle.zip" -Force
+          $hash = (Get-FileHash "release-assets/haspra-${{ matrix.rid }}-bundle.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  haspra-${{ matrix.rid }}-bundle.zip" | Out-File -FilePath "release-assets/SHA256SUMS-${{ matrix.rid }}.txt" -Encoding ascii
 
       - name: Package & checksum (Unix)
         if: ${{ !matrix.is_windows }}
