@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net;
@@ -2000,6 +2002,826 @@ public sealed class CliDxAndUpdateTests : IDisposable
         Assert.False(File.Exists(fallbackBackupPath));
         Assert.Empty(Directory.GetFiles(binDir, "haspra.exe.*.old"));
         Assert.Equal(v3Bytes, await File.ReadAllBytesAsync(targetWinExe));
+    }
+
+    [Fact]
+    public async Task ServiceManager_WindowsDaemonStop_KillsInstallDirOrphansAndOldBinaries_ExcludesSelfAndOtherDirs()
+    {
+        const string installDir = @"C:\Users\dev\AppData\Local\Haspra\bin";
+
+        // Pure binary path matcher (TC-02)
+        Assert.True(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe", installDir));
+        Assert.True(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"c:\users\dev\appdata\local\haspra\bin\HASPRA.EXE.OLD", installDir + @"\"));
+        Assert.True(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"\\?\C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe.0123456789abcdef.old", installDir));
+        Assert.True(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath("C:/Users/dev/AppData/Local/Haspra/bin/haspra.exe", installDir));
+        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"D:\Other\haspra.exe", installDir));
+        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\sub\haspra.exe", installDir));
+        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe.new", installDir));
+        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe..old", installDir));
+        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\other.exe", installDir));
+        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(null, installDir));
+
+        var commands = new List<string>();
+        var killedPids = new List<int>();
+        var disposedPids = new List<int>();
+        const int selfPid = 1001;
+
+        ServiceManagerCommand.WindowsProcessHandle MakeHandle(int pid, string? path, Action? onKill = null, Func<string?>? pathFactory = null) =>
+            new(
+                processId: pid,
+                getExecutablePath: pathFactory ?? (() => path),
+                getCommandLine: () => null,
+                killTree: () =>
+                {
+                    onKill?.Invoke();
+                    killedPids.Add(pid);
+                },
+                waitForExitAsync: _ => Task.CompletedTask,
+                disposeAction: () => disposedPids.Add(pid));
+
+        var handles = new[]
+        {
+            MakeHandle(selfPid, $@"{installDir}\haspra.exe"),
+            MakeHandle(2001, $@"{installDir}\haspra.exe"),
+            MakeHandle(2002, $@"{installDir}\haspra.exe.old"),
+            MakeHandle(2003, $@"{installDir}\haspra.exe.deadbeef1234.old"),
+            MakeHandle(2004, @"D:\OtherTools\haspra.exe"),
+            MakeHandle(2005, null, pathFactory: () => throw new InvalidOperationException("Process has exited")),
+            MakeHandle(2006, $@"{installDir}\haspra.exe", onKill: () => throw new InvalidOperationException("Already exited"))
+        };
+
+        using var stderr = new StringWriter();
+        var stopped = await ServiceManagerCommand.StopWindowsDaemonTaskAndProcessesAsync(
+            installDir,
+            stderr,
+            CancellationToken.None,
+            runProcessAsync: (file, args, _) =>
+            {
+                commands.Add($"{file} {string.Join(' ', args)}");
+                return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty));
+            },
+            enumerateCandidates: () => handles,
+            currentProcessId: selfPid,
+            killExitTimeout: TimeSpan.FromSeconds(1),
+            settleDelay: TimeSpan.Zero);
+
+        Assert.True(stopped);
+        Assert.Equal(string.Empty, stderr.ToString());
+        Assert.Contains("schtasks.exe /End /TN HaspraDaemon", commands);
+        Assert.Equal([2001, 2002, 2003], killedPids);
+        Assert.DoesNotContain(selfPid, killedPids);
+        Assert.DoesNotContain(2004, killedPids);
+        Assert.Equal(handles.Length, disposedPids.Count);
+    }
+
+    [Fact]
+    public async Task ServiceManager_WindowsDaemonStop_AccessDeniedAndTimeout_EmitDiagnosticsAndFailCleanly()
+    {
+        const string installDir = @"C:\Users\dev\AppData\Local\Haspra\bin";
+
+        // Case 1: Win32Exception (AccessDenied) during path inspection (TC-03)
+        {
+            using var stderr = new StringWriter();
+            var handle = new ServiceManagerCommand.WindowsProcessHandle(
+                processId: 3001,
+                getExecutablePath: () => throw new Win32Exception(5, "Access is denied"),
+                getCommandLine: () => null,
+                killTree: () => throw new Xunit.Sdk.XunitException("Must not kill uninspected handle"),
+                waitForExitAsync: _ => Task.CompletedTask);
+
+            var stopped = await ServiceManagerCommand.StopWindowsDaemonTaskAndProcessesAsync(
+                installDir,
+                stderr,
+                CancellationToken.None,
+                runProcessAsync: (_, _, _) => Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
+                enumerateCandidates: () => [handle],
+                currentProcessId: 9999,
+                settleDelay: TimeSpan.Zero);
+
+            Assert.False(stopped);
+            var err = stderr.ToString();
+            Assert.Contains("PID 3001", err, StringComparison.Ordinal);
+            Assert.Contains("Win32 error 5", err, StringComparison.Ordinal);
+        }
+
+        // Case 2: Win32Exception (AccessDenied) during KillTree
+        {
+            using var stderr = new StringWriter();
+            var handle = new ServiceManagerCommand.WindowsProcessHandle(
+                processId: 3002,
+                getExecutablePath: () => $@"{installDir}\haspra.exe.old",
+                getCommandLine: () => null,
+                killTree: () => throw new Win32Exception(5, "Access is denied"),
+                waitForExitAsync: _ => Task.CompletedTask);
+
+            var stopped = await ServiceManagerCommand.StopWindowsDaemonTaskAndProcessesAsync(
+                installDir,
+                stderr,
+                CancellationToken.None,
+                runProcessAsync: (_, _, _) => Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
+                enumerateCandidates: () => [handle],
+                currentProcessId: 9999,
+                settleDelay: TimeSpan.Zero);
+
+            Assert.False(stopped);
+            var err = stderr.ToString();
+            Assert.Contains("PID 3002", err, StringComparison.Ordinal);
+            Assert.Contains("haspra.exe.old", err, StringComparison.Ordinal);
+            Assert.Contains("Win32 error 5", err, StringComparison.Ordinal);
+        }
+
+        // Case 3: Timeout waiting for process exit
+        {
+            using var stderr = new StringWriter();
+            var handle = new ServiceManagerCommand.WindowsProcessHandle(
+                processId: 3003,
+                getExecutablePath: () => $@"{installDir}\haspra.exe",
+                getCommandLine: () => null,
+                killTree: () => { },
+                waitForExitAsync: token => Task.Delay(TimeSpan.FromSeconds(10), token));
+
+            var stopped = await ServiceManagerCommand.StopWindowsDaemonTaskAndProcessesAsync(
+                installDir,
+                stderr,
+                CancellationToken.None,
+                runProcessAsync: (_, _, _) => Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
+                enumerateCandidates: () => [handle],
+                currentProcessId: 9999,
+                killExitTimeout: TimeSpan.FromMilliseconds(60),
+                settleDelay: TimeSpan.Zero);
+
+            Assert.False(stopped);
+            var err = stderr.ToString();
+            Assert.Contains("Timed out", err, StringComparison.Ordinal);
+            Assert.Contains("PID 3003", err, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task ServiceManager_WindowsTunnelStop_TargetsExactTunnelCommandLineOnly_AndHandlesAccessDenied()
+    {
+        // 1. XML tunnel identifier extraction (hidden conhost wrapper & direct exec) (TC-04)
+        var hiddenTunnelXml = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Program Files\cloudflared\cloudflared.exe",
+            "tunnel run haspra-prod-01",
+            "Haspra Cloudflare Tunnel (haspra-prod-01)",
+            userId: @"WORKSTATION\dev",
+            hiddenConsole: true);
+        Assert.True(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier(hiddenTunnelXml, out var extractedHidden));
+        Assert.Equal("haspra-prod-01", extractedHidden);
+
+        const string tunnelUuid = "11111111-2222-3333-4444-555555555555";
+        var directTunnelXml = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Program Files\cloudflared\cloudflared.exe",
+            $"tunnel run {tunnelUuid}",
+            "Haspra Cloudflare Tunnel",
+            userId: @"WORKSTATION\dev",
+            hiddenConsole: false);
+        Assert.True(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier(directTunnelXml, out var extractedDirect));
+        Assert.Equal(tunnelUuid, extractedDirect);
+
+        // Reject invalid / token-flag / non-cloudflared / malformed XML
+        var daemonXml = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Haspra\haspra.exe",
+            string.Empty,
+            "Daemon",
+            userId: @"WORKSTATION\dev");
+        Assert.False(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier(daemonXml, out _));
+        Assert.False(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier("<not-valid-xml", out _));
+        var tokenFlagXml = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Program Files\cloudflared\cloudflared.exe",
+            "tunnel run --token secret-jwt",
+            "Token Tunnel",
+            userId: @"WORKSTATION\dev");
+        Assert.False(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier(tokenFlagXml, out _));
+
+        // 2. Exact token-aware command-line matching (must NOT match prefix-similar IDs)
+        Assert.True(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
+            @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run my-tunnel",
+            "my-tunnel"));
+        Assert.True(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
+            @"cloudflared.exe tunnel --config ""C:\Users\dev\.cloudflared\config.yml"" run my-tunnel --protocol http2",
+            "my-tunnel"));
+        Assert.False(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
+            @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run my-tunnel-2",
+            "my-tunnel"));
+        Assert.False(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
+            @"cloudflared.exe tunnel --config ""C:\my-tunnel\config.yml"" run other-tunnel",
+            "my-tunnel"));
+        Assert.False(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
+            @"cloudflared.exe access tcp --hostname my-tunnel",
+            "my-tunnel"));
+        Assert.False(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
+            @"notepad.exe tunnel run my-tunnel",
+            "my-tunnel"));
+
+        // 3. Targeted stop kills ONLY matching cloudflared process, leaving unrelated & prefix-similar ones untouched
+        var killedPids = new List<int>();
+        var handles = new[]
+        {
+            new ServiceManagerCommand.WindowsProcessHandle(
+                4001,
+                () => @"C:\Program Files\cloudflared\cloudflared.exe",
+                () => @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run haspra-prod-01",
+                () => killedPids.Add(4001),
+                _ => Task.CompletedTask),
+            new ServiceManagerCommand.WindowsProcessHandle(
+                4002,
+                () => @"C:\Program Files\cloudflared\cloudflared.exe",
+                () => @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run haspra-prod-01-staging",
+                () => killedPids.Add(4002),
+                _ => Task.CompletedTask),
+            new ServiceManagerCommand.WindowsProcessHandle(
+                4003,
+                () => @"C:\Program Files\cloudflared\cloudflared.exe",
+                () => @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run unrelated-app",
+                () => killedPids.Add(4003),
+                _ => Task.CompletedTask)
+        };
+
+        using (var stderr = new StringWriter())
+        {
+            var stopped = await ServiceManagerCommand.StopWindowsTunnelTaskAndProcessesAsync(
+                stderr,
+                CancellationToken.None,
+                runProcessAsync: (_, args, _) =>
+                {
+                    if (args.Contains("/XML"))
+                    {
+                        return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, hiddenTunnelXml, string.Empty));
+                    }
+
+                    return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty));
+                },
+                enumerateCandidates: () => handles,
+                currentProcessId: 9999,
+                settleDelay: TimeSpan.Zero);
+
+            Assert.True(stopped);
+            Assert.Equal(string.Empty, stderr.ToString());
+            Assert.Equal([4001], killedPids);
+        }
+
+        // 4. AccessDenied when querying cloudflared command line reports explicit diagnostic and fails cleanly
+        using (var stderr = new StringWriter())
+        {
+            var deniedHandle = new ServiceManagerCommand.WindowsProcessHandle(
+                4009,
+                () => @"C:\Program Files\cloudflared\cloudflared.exe",
+                () => throw new Win32Exception(5, "Access is denied"),
+                () => throw new Xunit.Sdk.XunitException("Must not kill uninspected cloudflared process"),
+                _ => Task.CompletedTask);
+
+            var stopped = await ServiceManagerCommand.StopWindowsTunnelTaskAndProcessesAsync(
+                stderr,
+                CancellationToken.None,
+                runProcessAsync: (_, args, _) =>
+                    args.Contains("/XML")
+                        ? Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, hiddenTunnelXml, string.Empty))
+                        : Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
+                enumerateCandidates: () => [deniedHandle],
+                currentProcessId: 9999,
+                settleDelay: TimeSpan.Zero);
+
+            Assert.False(stopped);
+            var err = stderr.ToString();
+            Assert.Contains("PID 4009", err, StringComparison.Ordinal);
+            Assert.Contains("Win32 error 5", err, StringComparison.Ordinal);
+        }
+
+        // 5. Missing/unparseable task XML never blanket-kills any cloudflared process
+        {
+            var enumerated = false;
+            using var stderr = new StringWriter();
+            var stopped = await ServiceManagerCommand.StopWindowsTunnelTaskAndProcessesAsync(
+                stderr,
+                CancellationToken.None,
+                runProcessAsync: (_, args, _) =>
+                    args.Contains("/XML")
+                        ? Task.FromResult(new ServiceManagerCommand.ProcessRunResult(1, string.Empty, "not found"))
+                        : Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
+                enumerateCandidates: () =>
+                {
+                    enumerated = true;
+                    return [];
+                },
+                currentProcessId: 9999,
+                settleDelay: TimeSpan.Zero);
+
+            Assert.True(stopped);
+            Assert.False(enumerated);
+        }
+
+        // 6. On Windows, verify native NtQueryInformationProcess(ProcessCommandLineInformation) works read-only on current process
+        if (OperatingSystem.IsWindows())
+        {
+            var selfCmdLine = ServiceManagerCommand.TryGetWindowsProcessCommandLine(Environment.ProcessId);
+            Assert.False(string.IsNullOrWhiteSpace(selfCmdLine));
+        }
+    }
+
+    [Fact]
+    public async Task ServiceManager_VerifyDaemonVersion_HandlesHealthMatch_StateFallback_Retries_Mismatch_AndTimeout()
+    {
+        var baseUri = new Uri("http://127.0.0.1:5101");
+
+        // 1. Happy path: /admin/api/health returns v0.4.8 vs expected 0.4.8 (TC-05)
+        {
+            using var handler = new MockHttpMessageHandler(req =>
+            {
+                Assert.Equal("/admin/api/health", req.RequestUri!.AbsolutePath);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"status":"ok","phase":3,"csrfHeader":"X-Haspra-Csrf","version":"v0.4.8"}""", Encoding.UTF8, "application/json")
+                };
+            });
+
+            var res = await ServiceManagerCommand.VerifyDaemonVersionAsync(
+                baseUri, "0.4.8", CancellationToken.None, handler,
+                timeout: TimeSpan.FromMilliseconds(500), pollInterval: TimeSpan.FromMilliseconds(15));
+            Assert.True(res.Verified);
+            Assert.Equal("v0.4.8", res.ObservedVersion);
+            Assert.Null(res.ErrorMessage);
+        }
+
+        // 2. Fallback to /admin/api/state when /health lacks 'version' (legacy daemon)
+        {
+            var paths = new List<string>();
+            using var handler = new MockHttpMessageHandler(req =>
+            {
+                paths.Add(req.RequestUri!.AbsolutePath);
+                if (req.RequestUri.AbsolutePath == "/admin/api/health")
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"status":"ok","phase":3,"csrfHeader":"X-Haspra-Csrf"}""", Encoding.UTF8, "application/json")
+                    };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"host":{"version":"v0.4.8"}}""", Encoding.UTF8, "application/json")
+                };
+            });
+
+            var res = await ServiceManagerCommand.VerifyDaemonVersionAsync(
+                baseUri, "0.4.8", CancellationToken.None, handler,
+                timeout: TimeSpan.FromMilliseconds(500), pollInterval: TimeSpan.FromMilliseconds(15));
+            Assert.True(res.Verified);
+            Assert.Equal("v0.4.8", res.ObservedVersion);
+            Assert.Equal(["/admin/api/health", "/admin/api/state"], paths);
+        }
+
+        // 3. Retries transient connection errors before succeeding
+        {
+            var attempts = 0;
+            using var handler = new MockHttpMessageHandler(_ =>
+            {
+                attempts++;
+                if (attempts < 3)
+                {
+                    throw new HttpRequestException("Connection refused");
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"status":"ok","version":"v0.4.9"}""", Encoding.UTF8, "application/json")
+                };
+            });
+
+            var res = await ServiceManagerCommand.VerifyDaemonVersionAsync(
+                baseUri, "0.4.9", CancellationToken.None, handler,
+                timeout: TimeSpan.FromSeconds(1), pollInterval: TimeSpan.FromMilliseconds(15));
+            Assert.True(res.Verified);
+            Assert.Equal("v0.4.9", res.ObservedVersion);
+            Assert.Equal(3, attempts);
+        }
+
+        // 4. Version mismatch (old daemon still responding v0.4.6 when expecting 0.4.7)
+        {
+            using var handler = new MockHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"status":"ok","version":"v0.4.6"}""", Encoding.UTF8, "application/json")
+            });
+
+            var res = await ServiceManagerCommand.VerifyDaemonVersionAsync(
+                baseUri, "0.4.7", CancellationToken.None, handler,
+                timeout: TimeSpan.FromMilliseconds(120), pollInterval: TimeSpan.FromMilliseconds(20));
+            Assert.False(res.Verified);
+            Assert.Equal("v0.4.6", res.ObservedVersion);
+            Assert.NotNull(res.ErrorMessage);
+            Assert.Contains("v0.4.6", res.ErrorMessage, StringComparison.Ordinal);
+            Assert.Contains("v0.4.7", res.ErrorMessage, StringComparison.Ordinal);
+        }
+
+        // 5. Timeout when daemon never becomes reachable
+        {
+            using var handler = new MockHttpMessageHandler(_ => throw new HttpRequestException("Connection refused"));
+
+            var res = await ServiceManagerCommand.VerifyDaemonVersionAsync(
+                baseUri, "0.4.7", CancellationToken.None, handler,
+                timeout: TimeSpan.FromMilliseconds(100), pollInterval: TimeSpan.FromMilliseconds(20));
+            Assert.False(res.Verified);
+            Assert.Null(res.ObservedVersion);
+            Assert.NotNull(res.ErrorMessage);
+            Assert.Contains("Timed out", res.ErrorMessage, StringComparison.Ordinal);
+        }
+
+        // 6. Bogus/degenerate health version tokens must NOT false-match FallbackVersion "1.0.0"
+        foreach (var bogusVersion in new[] { "0.0.0", "v0.0.0+abc", "0.0.0+sha", "v", "+meta", "v+meta" })
+        {
+            var payload = JsonSerializer.Serialize(new { status = "ok", version = bogusVersion });
+            using var handler = new MockHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(payload, Encoding.UTF8, "application/json")
+            });
+
+            var res = await ServiceManagerCommand.VerifyDaemonVersionAsync(
+                baseUri, "1.0.0", CancellationToken.None, handler,
+                timeout: TimeSpan.FromMilliseconds(80), pollInterval: TimeSpan.FromMilliseconds(20));
+            Assert.False(res.Verified, $"Bogus version '{bogusVersion}' must not false-match expected '1.0.0'.");
+        }
+
+        // 7. Oversized (> 1 MiB) loopback probe response is rejected safely by HttpClient MaxResponseContentBufferSize
+        {
+            var oversizedPayload = new string('A', (1024 * 1024) + 128);
+            using var handler = new MockHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(oversizedPayload, Encoding.UTF8, "application/json")
+            });
+
+            var res = await ServiceManagerCommand.VerifyDaemonVersionAsync(
+                baseUri, "0.4.8", CancellationToken.None, handler,
+                timeout: TimeSpan.FromMilliseconds(120), pollInterval: TimeSpan.FromMilliseconds(20));
+            Assert.False(res.Verified);
+            Assert.Null(res.ObservedVersion);
+        }
+    }
+
+    [Fact]
+    public void ServiceManager_ResolveAdminProbeEndpoint_HonorsFlatAndNestedConfig_AndGuardsAgainstSsrf()
+    {
+        // 1. Missing config.json -> default http://127.0.0.1:5101 (TC-06)
+        var missingDir = Path.Combine(_tempRoot, "probe-missing");
+        Assert.Equal(new Uri("http://127.0.0.1:5101"), ServiceManagerCommand.ResolveAdminProbeEndpoint(missingDir));
+
+        // 2. Flat root AdminPort + loopback AllowedAdminHosts (with JSON comments & trailing comma)
+        var flatDir = Path.Combine(_tempRoot, "probe-flat");
+        Directory.CreateDirectory(flatDir);
+        File.WriteAllText(
+            Path.Combine(flatDir, "config.json"),
+            """
+            {
+              // comment supported
+              "adminPort": 5201,
+              "allowedAdminHosts": ["localhost:5201"],
+            }
+            """);
+        Assert.Equal(new Uri("http://localhost:5201"), ServiceManagerCommand.ResolveAdminProbeEndpoint(flatDir));
+
+        // 3. Nested "Haspra" section overrides flat root values + IPv6 loopback
+        var nestedDir = Path.Combine(_tempRoot, "probe-nested");
+        Directory.CreateDirectory(nestedDir);
+        File.WriteAllText(
+            Path.Combine(nestedDir, "config.json"),
+            """
+            {
+              "AdminPort": 5201,
+              "AllowedAdminHosts": ["localhost:5201"],
+              "Haspra": {
+                "AdminPort": 5302,
+                "AllowedAdminHosts": ["[::1]:5302"]
+              }
+            }
+            """);
+        Assert.Equal(new Uri("http://[::1]:5302"), ServiceManagerCommand.ResolveAdminProbeEndpoint(nestedDir));
+
+        // 4. SSRF guard: non-loopback & malformed entries rejected -> fallback to 127.0.0.1:<AdminPort>
+        var ssrfDir = Path.Combine(_tempRoot, "probe-ssrf");
+        Directory.CreateDirectory(ssrfDir);
+        File.WriteAllText(
+            Path.Combine(ssrfDir, "config.json"),
+            """
+            {
+              "AdminPort": 5401,
+              "AllowedAdminHosts": [
+                "evil.example.com:5401",
+                "169.254.169.254:80",
+                "127.0.0.1.evil.com:5401",
+                "user@127.0.0.1:5401",
+                "127.0.0.1:5401/evil?x=1"
+              ]
+            }
+            """);
+        Assert.Equal(new Uri("http://127.0.0.1:5401"), ServiceManagerCommand.ResolveAdminProbeEndpoint(ssrfDir));
+
+        // 5. Mixed evil + valid loopback skips evil and selects valid loopback
+        var mixedDir = Path.Combine(_tempRoot, "probe-mixed");
+        Directory.CreateDirectory(mixedDir);
+        File.WriteAllText(
+            Path.Combine(mixedDir, "config.json"),
+            """
+            {
+              "AdminPort": 5402,
+              "AllowedAdminHosts": ["evil.example.com:5402", "localhost:5402"]
+            }
+            """);
+        Assert.Equal(new Uri("http://localhost:5402"), ServiceManagerCommand.ResolveAdminProbeEndpoint(mixedDir));
+
+        // 6. Invalid port falls back to 5101
+        var badPortDir = Path.Combine(_tempRoot, "probe-badport");
+        Directory.CreateDirectory(badPortDir);
+        File.WriteAllText(Path.Combine(badPortDir, "config.json"), """{"AdminPort": 99999}""");
+        Assert.Equal(new Uri("http://127.0.0.1:5101"), ServiceManagerCommand.ResolveAdminProbeEndpoint(badPortDir));
+    }
+
+    [Fact]
+    public async Task ServiceManager_CrossOsConsistency_LinuxScopePrecedence_AndMacOsKickstartWithFallback()
+    {
+        const string userUnit = "/home/dev/.config/systemd/user/haspra.service";
+        const string systemUnit = "/etc/systemd/system/haspra.service";
+
+        // 1. Linux unit scope lookup: user unit takes precedence over system unit when --user not explicitly set (TC-07)
+        Assert.True(ServiceManagerCommand.TryResolveLinuxDaemonUnitScope(
+            userUnit, systemUnit, requestedUserScope: false, out var bothScope, fileExists: _ => true));
+        Assert.True(bothScope);
+
+        // Fallback to system unit when only system unit exists
+        Assert.True(ServiceManagerCommand.TryResolveLinuxDaemonUnitScope(
+            userUnit, systemUnit, requestedUserScope: false, out var sysOnlyScope,
+            fileExists: p => p == systemUnit));
+        Assert.False(sysOnlyScope);
+
+        // --user is strict: fails when only system unit exists
+        Assert.False(ServiceManagerCommand.TryResolveLinuxDaemonUnitScope(
+            userUnit, systemUnit, requestedUserScope: true, out _,
+            fileExists: p => p == systemUnit));
+
+        // --user succeeds when user unit exists
+        Assert.True(ServiceManagerCommand.TryResolveLinuxDaemonUnitScope(
+            userUnit, systemUnit, requestedUserScope: true, out var explicitUserScope,
+            fileExists: p => p == userUnit));
+        Assert.True(explicitUserScope);
+
+        // Neither exists -> false
+        Assert.False(ServiceManagerCommand.TryResolveLinuxDaemonUnitScope(
+            userUnit, systemUnit, requestedUserScope: false, out _,
+            fileExists: _ => false));
+
+        // Linux RestartLinuxUnitAsync prints verified version
+        using (var linOut = new StringWriter())
+        using (var linErr = new StringWriter())
+        {
+            var status = await ServiceManagerCommand.RestartLinuxUnitAsync(
+                isUserScope: true,
+                linOut,
+                linErr,
+                CancellationToken.None,
+                expectedVersion: "0.4.8",
+                runSystemctlAsync: (userScope, args, _) =>
+                {
+                    Assert.True(userScope);
+                    Assert.Equal(["restart", ServiceManagerCommand.LinuxDaemonUnitName], args);
+                    return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty));
+                },
+                verifyVersionAsync: (exp, _) =>
+                {
+                    Assert.Equal("0.4.8", exp);
+                    return Task.FromResult(new DaemonVersionVerificationResult(true, "v0.4.8", null));
+                });
+
+            Assert.Equal(ServiceRestartStatus.Restarted, status);
+            Assert.Contains("running v0.4.8", linOut.ToString(), StringComparison.Ordinal);
+            Assert.Equal(string.Empty, linErr.ToString());
+        }
+
+        // 2. macOS primary path: launchctl kickstart -k gui/<uid>/com.haspra.daemon succeeds (no unload/load)
+        const string plistPath = "/Users/dev/Library/LaunchAgents/com.haspra.daemon.plist";
+        {
+            var calls = new List<string>();
+            using var macOut = new StringWriter();
+            using var macErr = new StringWriter();
+
+            var status = await ServiceManagerCommand.RestartMacOsPlistAsync(
+                plistPath,
+                macOut,
+                macErr,
+                CancellationToken.None,
+                expectedVersion: "0.4.8",
+                runProcessAsync: (file, args, _) =>
+                {
+                    calls.Add($"{file} {string.Join(' ', args)}");
+                    return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty));
+                },
+                resolveUidAsync: _ => Task.FromResult<string?>("501"),
+                verifyVersionAsync: (exp, _) =>
+                {
+                    Assert.Equal("0.4.8", exp);
+                    return Task.FromResult(new DaemonVersionVerificationResult(true, "v0.4.8", null));
+                },
+                settleDelay: TimeSpan.Zero);
+
+            Assert.Equal(ServiceRestartStatus.Restarted, status);
+            Assert.Equal(["launchctl kickstart -k gui/501/com.haspra.daemon"], calls);
+            Assert.Contains("running v0.4.8", macOut.ToString(), StringComparison.Ordinal);
+            Assert.Equal(string.Empty, macErr.ToString());
+        }
+
+        // 3. macOS fallback path: kickstart fails -> unload + settle + load -w succeeds
+        {
+            var calls = new List<string>();
+            using var macOut = new StringWriter();
+            using var macErr = new StringWriter();
+
+            var status = await ServiceManagerCommand.RestartMacOsPlistAsync(
+                plistPath,
+                macOut,
+                macErr,
+                CancellationToken.None,
+                expectedVersion: "0.4.8",
+                runProcessAsync: (file, args, _) =>
+                {
+                    var cmd = $"{file} {string.Join(' ', args)}";
+                    calls.Add(cmd);
+                    if (args[0] == "kickstart")
+                    {
+                        return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(113, string.Empty, "Could not find service"));
+                    }
+
+                    return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty));
+                },
+                resolveUidAsync: _ => Task.FromResult<string?>("501"),
+                verifyVersionAsync: (_, _) => Task.FromResult(new DaemonVersionVerificationResult(true, "v0.4.8", null)),
+                settleDelay: TimeSpan.FromMilliseconds(10));
+
+            Assert.Equal(ServiceRestartStatus.Restarted, status);
+            Assert.Equal(
+                [
+                    "launchctl kickstart -k gui/501/com.haspra.daemon",
+                    $"launchctl unload {plistPath}",
+                    $"launchctl load -w {plistPath}"
+                ],
+                calls);
+            Assert.Equal(string.Empty, macErr.ToString());
+        }
+
+        // 4. macOS failure path: kickstart fails and load -w fails -> returns Failed
+        {
+            using var macOut = new StringWriter();
+            using var macErr = new StringWriter();
+
+            var status = await ServiceManagerCommand.RestartMacOsPlistAsync(
+                plistPath,
+                macOut,
+                macErr,
+                CancellationToken.None,
+                expectedVersion: "0.4.8",
+                runProcessAsync: (_, _, _) =>
+                    Task.FromResult(new ServiceManagerCommand.ProcessRunResult(1, string.Empty, "launchctl failed")),
+                resolveUidAsync: _ => Task.FromResult<string?>("501"),
+                verifyVersionAsync: (_, _) => throw new Xunit.Sdk.XunitException("Must not verify when launchctl load failed"),
+                settleDelay: TimeSpan.Zero);
+
+            Assert.Equal(ServiceRestartStatus.Failed, status);
+            Assert.Contains("Failed to restart LaunchAgent", macErr.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task SelfUpdate_RestartStatusExitCodes_AndExpectedVersionPropagation()
+    {
+        var oldBytes = Encoding.UTF8.GetBytes("OLD_BINARY");
+        var newBytes = Encoding.UTF8.GetBytes("NEW_BINARY");
+        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newBytes));
+        var zipSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
+        var targetWinExe = Path.Combine(_tempRoot, "status-matrix", "haspra.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(targetWinExe)!);
+
+        using var handler = BuildReleaseMockHandler(
+            "v0.9.0",
+            assetName: "haspra-win-x64.zip",
+            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+            assetBytes: zipBytes,
+            sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
+            sumsText: $"{zipSha}  haspra-win-x64.zip\n");
+
+        // Matrix: (args, currentVersion, restartStatus, expectedExitCode, expectedQuietWhenMissing, expectedVersionArg) (TC-08)
+        var cases = new (string[] Args, string CurrentVersion, ServiceRestartStatus Status, int ExpectedExit, bool ExpectedQuiet, string ExpectedVer)[]
+        {
+            (["update"], "0.3.2", ServiceRestartStatus.Restarted, 0, true, "0.9.0"),
+            (["update"], "0.3.2", ServiceRestartStatus.NotInstalled, 0, true, "0.9.0"),
+            (["update"], "0.3.2", ServiceRestartStatus.Failed, 1, true, "0.9.0"),
+            (["update", "--restart"], "0.3.2", ServiceRestartStatus.Restarted, 0, false, "0.9.0"),
+            (["update", "--restart"], "0.3.2", ServiceRestartStatus.NotInstalled, 1, false, "0.9.0"),
+            (["update", "--restart"], "0.3.2", ServiceRestartStatus.Failed, 1, false, "0.9.0"),
+            (["update", "--restart"], "0.9.0", ServiceRestartStatus.Restarted, 0, false, "0.9.0"),
+            (["update", "--restart"], "0.9.0", ServiceRestartStatus.NotInstalled, 1, false, "0.9.0"),
+            (["update", "--restart"], "0.9.0", ServiceRestartStatus.Failed, 1, false, "0.9.0")
+        };
+
+        foreach (var testCase in cases)
+        {
+            await File.WriteAllBytesAsync(targetWinExe, oldBytes);
+            bool? observedQuiet = null;
+            string? observedExpectedVer = null;
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                testCase.Args,
+                stdout,
+                stderr,
+                CancellationToken.None,
+                httpHandler: handler,
+                currentVersionOverride: testCase.CurrentVersion,
+                targetExecutablePathOverride: targetWinExe,
+                targetRidOverride: "win-x64",
+                githubTokenOverride: "",
+                restartServiceStatusOverride: (_, _, quiet, expectedVersion, _) =>
+                {
+                    observedQuiet = quiet;
+                    observedExpectedVer = expectedVersion;
+                    return Task.FromResult(testCase.Status);
+                });
+
+            Assert.Equal(testCase.ExpectedExit, exit);
+            Assert.Equal(testCase.ExpectedQuiet, observedQuiet);
+            Assert.Equal(testCase.ExpectedVer, observedExpectedVer);
+        }
+    }
+
+    [Fact]
+    public async Task InstallPs1_ValidPowerShellSyntax_AndContractVerification()
+    {
+        // TC-09: Verify scripts/install.ps1 contracts & PowerShell Parser syntax validation
+        var repoRoot = FindRepoRoot();
+        var scriptPath = Path.Combine(repoRoot, "scripts", "install.ps1");
+        Assert.True(File.Exists(scriptPath), $"Expected installer script at '{scriptPath}'.");
+
+        var scriptText = await File.ReadAllTextAsync(scriptPath);
+        Assert.Contains("Test-HaspraInstallDirBinaryPath", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Get-RunningHaspraInstallDirProcesses", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Stop-HaspraInstallDirProcesses", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Resolve-HaspraAdminProbeUrl", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Wait-HaspraDaemonVersion", scriptText, StringComparison.Ordinal);
+        Assert.Contains("/admin/api/health", scriptText, StringComparison.Ordinal);
+        Assert.Contains("/admin/api/state", scriptText, StringComparison.Ordinal);
+        Assert.Contains("haspra.exe.old", scriptText, StringComparison.Ordinal);
+        Assert.Contains("HASPRA_DATA_DIR", scriptText, StringComparison.Ordinal);
+        Assert.Contains("get_MainModule()", scriptText, StringComparison.Ordinal);
+        Assert.Contains("1048576", scriptText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Stop-Process -Name cloudflared", scriptText, StringComparison.OrdinalIgnoreCase);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var escapedScriptPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
+        var parseCommand =
+            $"$t=$null; $e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('{escapedScriptPath}', [ref]$t, [ref]$e); " +
+            "if ($e.Count -gt 0) { $e | ForEach-Object { [Console]::Error.WriteLine($_.ToString()) }; exit 1 }; Write-Output 'PS_PARSE_OK'";
+
+        var psi = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add("-NoProfile");
+        psi.ArgumentList.Add("-NonInteractive");
+        psi.ArgumentList.Add("-Command");
+        psi.ArgumentList.Add(parseCommand);
+
+        using var proc = Process.Start(psi);
+        Assert.NotNull(proc);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+        var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
+        await proc.WaitForExitAsync(cts.Token);
+        var psOut = await stdoutTask;
+        var psErr = await stderrTask;
+
+        Assert.True(proc.ExitCode == 0, $"PowerShell syntax validation failed (exit {proc.ExitCode}): {psErr}\n{psOut}");
+        Assert.Contains("PS_PARSE_OK", psOut, StringComparison.Ordinal);
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Haspra.slnx")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Could not locate repository root containing Haspra.slnx.");
     }
 
     private static bool HasUtf8Bom(byte[] bytes) =>

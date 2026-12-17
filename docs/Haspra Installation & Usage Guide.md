@@ -156,6 +156,7 @@ haspra update --no-restart
 haspra update --restart
 ```
 
+- **Verifikasi restart & pembersihan orphan Windows:** `haspra service restart`, `haspra update`, dan `scripts/install.ps1` secara otomatis membersihkan proses orphan `haspra.exe` (`*.old`) di direktori instalasi Windows sebelum menyalakan ulang `HaspraDaemon`, lalu memverifikasi versi live melalui endpoint loopback `:5101/admin/api/health` (fallback `/admin/api/state`). Exit code mengembalikan `1` bila `--restart` eksplisit gagal atau service terpasang gagal diverifikasi.
 - **Keamanan berlapis:** Hanya mengunduh lewat HTTPS dari host GitHub resmi (termasuk validasi setiap redirect), verifikasi SHA-256 constant-time (`FixedTimeEquals`) terhadap `SHA256SUMS.txt`, proteksi Zip-Slip, dan rollback otomatis jika gagal swap di Windows.
 - **Alternatif:** Menjalankan ulang one-liner `install.ps1` / `install.sh` juga bersifat idempoten dan otomatis mengganti binary dengan versi terbaru.
 - **Cek versi terpasang:** `haspra --version`.

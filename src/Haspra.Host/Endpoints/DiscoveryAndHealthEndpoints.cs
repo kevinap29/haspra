@@ -46,7 +46,13 @@ public static class DiscoveryAndHealthEndpoints
         }).AllowAnonymous();
 
         app.MapGet("/admin/api/health", (AdminNonceProvider _) =>
-            Results.Ok(new { status = "ok", phase = 3, csrfHeader = "X-Haspra-Csrf" })).AllowAnonymous();
+            Results.Ok(new
+            {
+                status = "ok",
+                phase = 3,
+                csrfHeader = "X-Haspra-Csrf",
+                version = HaspraVersion.DisplayVersion
+            })).AllowAnonymous();
 
         app.MapPost("/admin/api/controls/pause", async (PauseToggleRequest body, IMediator mediator, CancellationToken ct) =>
         {
