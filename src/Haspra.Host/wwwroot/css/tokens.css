@@ -1,0 +1,255 @@
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+:root {
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --teal-500: #14b8a6;
+  --teal-400: #2dd4bf;
+  --teal-600: #0d9488;
+  --emerald-500: #10b981;
+  --emerald-400: #34d399;
+  --amber-500: #f59e0b;
+  --amber-400: #fbbf24;
+  --rose-600: #e11d48;
+  --rose-400: #fb7185;
+  --sky-400: #38bdf8;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: #09090b;
+  --bg-surface: #18181b;
+  --bg-elevated: #27272a;
+  --bg-hover: #2f2f35;
+  --border: #27272a;
+  --border-strong: #3f3f46;
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --badge-neutral-bg: #27272a;
+  --badge-neutral-text: #d4d4d8;
+  --shadow-panel: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --bg-hover: #e2e8f0;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --badge-neutral-bg: #f1f5f9;
+  --badge-neutral-text: #334155;
+  --shadow-panel: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+#app-shell {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:focus-visible {
+  outline: 2px solid var(--teal-400);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.break-all {
+  word-break: break-all;
+}
+
+/* Buttons & Inputs */
+button, input, select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-xs {
+  padding: 3px 8px;
+  font-size: 11px;
+}
+
+.btn-icon {
+  padding: 5px 7px;
+  min-width: 30px;
+  min-height: 30px;
+}
+
+.btn-icon svg {
+  flex-shrink: 0;
+}
+
+.btn-teal {
+  background: var(--teal-600);
+  border-color: var(--teal-500);
+  color: #ffffff;
+}
+.btn-teal:hover:not(:disabled) {
+  background: #0f766e;
+}
+
+.btn-emerald {
+  background: #059669;
+  border-color: var(--emerald-500);
+  color: #ffffff;
+}
+.btn-emerald:hover:not(:disabled) {
+  background: #047857;
+}
+
+.btn-rose {
+  background: var(--rose-600);
+  border-color: #f43f5e;
+  color: #ffffff;
+}
+.btn-rose:hover:not(:disabled) {
+  background: #be123c;
+}
+
+.btn-rose-outline {
+  background: transparent;
+  border-color: rgba(225, 29, 72, 0.55);
+  color: var(--rose-400);
+}
+html[data-theme="light"] .btn-rose-outline {
+  color: #be123c;
+}
+.btn-rose-outline:hover:not(:disabled) {
+  background: rgba(225, 29, 72, 0.12);
+  border-color: var(--rose-600);
+}
+
+.btn-paused-active {
+  background: var(--rose-600);
+  border-color: #fb7185;
+  color: #ffffff;
+  animation: pulse-rose 1.4s infinite;
+}
+
+.input, .select {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 5px 9px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.input::placeholder {
+  color: var(--text-muted);
+}
+
+/* Pills, Status Dots & Badges */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--badge-neutral-bg);
+  color: var(--badge-neutral-text);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.dot-emerald { background: var(--emerald-500); animation: pulse-dot 2s infinite; }
+.dot-amber { background: var(--amber-500); animation: pulse-dot 1.4s infinite; }
+.dot-teal { background: var(--teal-400); animation: pulse-dot 1.2s infinite; }
+.dot-rose { background: var(--rose-600); }
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.badge-teal { background: rgba(20, 184, 166, 0.18); color: var(--teal-400); border: 1px solid rgba(20, 184, 166, 0.35); }
+.badge-emerald { background: rgba(16, 185, 129, 0.18); color: var(--emerald-400); border: 1px solid rgba(16, 185, 129, 0.35); }
+.badge-amber { background: rgba(245, 158, 11, 0.18); color: var(--amber-400); border: 1px solid rgba(245, 158, 11, 0.35); }
+.badge-rose { background: rgba(225, 29, 72, 0.2); color: var(--rose-400); border: 1px solid rgba(225, 29, 72, 0.45); }
+.badge-rose-solid { background: var(--rose-600); color: #ffffff; border: 1px solid #fb7185; }
+.badge-sky { background: rgba(56, 189, 248, 0.16); color: var(--sky-400); border: 1px solid rgba(56, 189, 248, 0.35); }
+.badge-neutral { background: var(--badge-neutral-bg); color: var(--badge-neutral-text); border: 1px solid var(--border-strong); }
+
+html[data-theme="light"] .badge-teal { color: #0f766e; }
+html[data-theme="light"] .badge-emerald { color: #047857; }
+html[data-theme="light"] .badge-amber { color: #b45309; }
+html[data-theme="light"] .badge-rose { color: #be123c; }
+html[data-theme="light"] .badge-sky { color: #0369a1; }

@@ -118,8 +118,20 @@ public sealed class DualPortSecurityMiddleware(
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
         context.Response.Headers["Cache-Control"] = "no-store";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        context.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
         context.Response.Headers["Content-Security-Policy"] =
             $"default-src 'self'; script-src 'self' 'nonce-{nonceProvider.CspScriptNonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'";
+
+        if (path.StartsWith("/admin/assets", StringComparison.OrdinalIgnoreCase))
+        {
+            if (context.Request.Headers.TryGetValue("Sec-Fetch-Site", out var assetSfs) &&
+                string.Equals(assetSfs.ToString().Trim(), "cross-site", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await WriteErrorAsync(context, HaspraErrorCodes.ValidationFailed, "Cross-site requests to Admin assets are forbidden.").ConfigureAwait(false);
+                return false;
+            }
+        }
 
         if (path.StartsWith("/admin/api", StringComparison.OrdinalIgnoreCase))
         {
