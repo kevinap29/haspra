@@ -461,6 +461,10 @@
       padding-right: 2px;
     }
 
+    .col-scroll > * {
+      flex-shrink: 0;
+    }
+
     .col-right {
       min-height: 0;
       display: flex;
@@ -497,6 +501,7 @@
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
       overflow: hidden;
+      flex-shrink: 0;
     }
 
     .approval-card {
@@ -837,6 +842,10 @@
       flex-direction: column;
       gap: 16px;
       padding-right: 4px;
+    }
+
+    .ws-scroll > * {
+      flex-shrink: 0;
     }
 
     .ws-grid {
