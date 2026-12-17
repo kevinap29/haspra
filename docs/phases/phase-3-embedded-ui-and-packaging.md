@@ -7,7 +7,7 @@
 ---
 
 ## 1. Tujuan & Batasan Scope
-Memindahkan prototype yang sudah diverifikasi menjadi Embedded Admin UI produksi (`src/Haspra.Host/wwwroot/index.html` sebagai `EmbeddedResource`), memverifikasi alur penuh **Gemini Web → HTTPS Tunnel → Haspra `:5100` (OAuth 2.1 + MCP) ↔ Local Dashboard `:5101`**, dan merilis single-file native binary lintas-OS (`win-x64`, `linux-x64`, `osx-arm64`, `osx-x64`) lengkap dengan dokumentasi operasional `README.md`.
+Memindahkan prototype yang sudah diverifikasi menjadi Embedded Admin UI produksi (`src/Haspra.Host/wwwroot/index.html` sebagai `EmbeddedResource`), memverifikasi alur penuh **Gemini Web → HTTPS Tunnel → Haspra `:5100` (OAuth 2.1 + MCP) ↔ Local Dashboard `:5101`**, dan merilis binary self-contained lintas-OS (`win-x64` unpacked bundle `haspra.exe` + `haspraw.exe`; `linux-x64`, `osx-arm64`, `osx-x64` single-file) lengkap dengan dokumentasi operasional `README.md`.
 
 ---
 
@@ -41,16 +41,15 @@ Memindahkan prototype yang sudah diverifikasi menjadi Embedded Admin UI produksi
   - `Export JSONL` mengunduh riwayat audit valid dari SQLite `haspra.db`.
   - Uji Static PAT (`haspra_live_...`) melalui `curl` / MCP Inspector sebagai jalur Dual-Auth.
 
-### C. Cross-OS Self-Contained Single-File Packaging & CI/CD — **Selesai & Verified**
-- [x] Konfigurasikan `Haspra.Host.csproj`:
-  - `<PublishSingleFile>true</PublishSingleFile>` *(kondisional saat `RuntimeIdentifier` diisi)*
-  - `<SelfContained>true</SelfContained>` *(kondisional saat `RuntimeIdentifier` diisi)*
-  - `<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>` *(native SQLite `e_sqlite3` lintas OS)*
-  - `<EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>`
+### C. Cross-OS Self-Contained Packaging & CI/CD — **Selesai & Verified**
+- [x] Konfigurasikan platform-split packaging di `Directory.Build.props`, `Haspra.Host.csproj`, dan `Haspra.WinHost.csproj`:
+  - **PE VersionInfo (`Directory.Build.props`):** `Product`, `Company`, `Authors`, `Copyright`, `Description`, `AssemblyTitle`, `RepositoryUrl`.
+  - **Windows (`win-x64`):** Unpacked self-contained directory bundle (`PublishSingleFile=false`, `EnableCompressionInSingleFile=false`, `IncludeNativeLibrariesForSelfExtract=false`, `IsTransformWebConfigDisabled=true`) berisi `haspra.exe` (Console CLI), `haspraw.exe` (native `WinExe` background host, `PE_Subsystem=2`), `e_sqlite3.dll`, dan runtime DLL (nol ekstraksi ke `%TEMP%`, nol `wwwroot/`, nol `web.config`).
+  - **Linux & macOS (`linux-x64`, `osx-arm64`, `osx-x64`):** Single-file self-contained (`PublishSingleFile=true`, `IncludeNativeLibrariesForSelfExtract=true`, `EnableCompressionInSingleFile=true`).
 - [x] Verifikasi publish & uji jalankan binary standalone di direktori kosong terpisah (tanpa folder `wwwroot/` di sebelahnya):
-  - `dotnet publish src/Haspra.Host -c Release -r win-x64` → `haspra.exe` (`52.09 MB`, zero `wwwroot/`, lulus smoke test `init`, `check-config`, `GET :admin/` 200 + CSP nonce match, `GET :mcp/` 404, `GET :mcp/healthz` 200).
+  - `dotnet publish src/Haspra.Host` & `src/Haspra.WinHost -c Release -r win-x64 -o dist/win-x64` → `haspra-win-x64-bundle.zip` (`haspra.exe` CUI + `haspraw.exe` GUI WinExe + `e_sqlite3.dll` unpacked, zero `wwwroot/`, zero `web.config`, PE `FileDescription`/`Product`/`Company` lengkap).
   - `dotnet publish src/Haspra.Host -c Release -r linux-x64` → `haspra` (`53.05 MB`, zero `wwwroot/`).
-  - Workflow GitHub Actions release matrix `.github/workflows/release.yml` (`win-x64`, `linux-x64`, `osx-arm64`, `osx-x64` + `SHA256SUMS.txt`).
+  - Workflow GitHub Actions release matrix `.github/workflows/release.yml` (`haspra-win-x64-bundle.zip`, `haspra-linux-x64.tar.gz`, `haspra-osx-arm64.tar.gz`, `haspra-osx-x64.tar.gz` + `SHA256SUMS.txt`).
 - [x] Tulis `README.md` operasional ringkas: instalasi binary, first-run bootstrap, setup Cloudflare Tunnel / Caddy / Nginx + `systemd` (Linux VPS) + SSH tunnel `:5101`, panduan connect Gemini Web OAuth 2.1, serta troubleshooting macOS (`codesign` / `xattr`).
 
 ---

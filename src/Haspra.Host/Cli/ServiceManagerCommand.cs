@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -8,8 +7,8 @@ using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Haspra.Core.Common;
+using Haspra.Host.Services;
 using Haspra.Security;
-using Microsoft.Win32.SafeHandles;
 
 namespace Haspra.Host.Cli;
 
@@ -27,32 +26,25 @@ public sealed record DaemonVersionVerificationResult(
 
 public static partial class ServiceManagerCommand
 {
-    public const string WindowsHeadlessHostCommand = @"%SystemRoot%\System32\conhost.exe";
     public const string WindowsDaemonTaskName = "HaspraDaemon";
     public const string WindowsTunnelTaskName = "HaspraCloudflared";
+    public const string WindowsCliExecutableName = "haspra.exe";
+    public const string WindowsDaemonExecutableName = "haspraw.exe";
     public const string LinuxDaemonUnitName = "haspra.service";
     public const string LinuxTunnelUnitName = "haspra-cloudflared.service";
     public const string MacOsDaemonLabel = "com.haspra.daemon";
     public const string MacOsTunnelLabel = "com.haspra.cloudflared";
 
     private const int DefaultAdminPort = 5101;
-    private const uint ProcessQueryLimitedInformation = 0x1000u;
-    private const int ErrorAccessDenied = 5;
-    private const int ErrorGenFailure = 31;
-    private const int ErrorInvalidParameter = 87;
-    private const int ErrorInsufficientBuffer = 122;
-    private const int ProcessCommandLineInformation = 60;
-    private const int StatusSuccess = 0x00000000;
-    private const int StatusInfoLengthMismatch = unchecked((int)0xC0000004);
-    private const int StatusBufferOverflow = unchecked((int)0x80000005);
-    private const int StatusBufferTooSmall = unchecked((int)0xC0000023);
-    private const int StatusAccessDenied = unchecked((int)0xC0000022);
-    private const int StatusProcessIsTerminating = unchecked((int)0xC000010A);
-    private const uint MaxCommandLineBufferBytes = 1024u * 1024u;
     private const long MaxHealthProbeResponseBytes = 1024L * 1024L;
+    private const string LegacyVersionStopHint =
+        "If an older Haspra version is still running, stop it once and re-run 'haspra service install'.";
+    private const string LegacyTaskMigrationHint =
+        "Note: Windows scheduled task 'HaspraDaemon' uses a legacy configuration. Run 'haspra service install' to migrate to 'haspraw.exe'.";
 
+    private static readonly TimeSpan WindowsGracefulShutdownTimeout = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan WindowsGracefulShutdownPollInterval = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan WindowsStopSettleDelay = TimeSpan.FromMilliseconds(500);
-    private static readonly TimeSpan WindowsProcessKillExitTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan MacOsUnloadSettleDelay = TimeSpan.FromMilliseconds(1000);
     private static readonly TimeSpan DefaultVerifyTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan DefaultVerifyPollInterval = TimeSpan.FromMilliseconds(350);
@@ -63,55 +55,8 @@ public static partial class ServiceManagerCommand
         AllowTrailingCommas = true
     };
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct UnicodeString
-    {
-        public ushort Length;
-        public ushort MaximumLength;
-        public nint Buffer;
-    }
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern SafeProcessHandle OpenProcess(
-        uint dwDesiredAccess,
-        [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle,
-        int dwProcessId);
-
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool QueryFullProcessImageNameW(
-        SafeProcessHandle hProcess,
-        uint dwFlags,
-        [Out] char[] lpExeName,
-        ref uint lpdwSize);
-
-    [DllImport("ntdll.dll", ExactSpelling = true)]
-    private static extern int NtQueryInformationProcess(
-        SafeProcessHandle processHandle,
-        int processInformationClass,
-        nint processInformation,
-        uint processInformationLength,
-        out uint returnLength);
-
     [DllImport("libc", EntryPoint = "getuid", ExactSpelling = true)]
     private static extern uint MacOsGetUid();
-
-    internal sealed class WindowsProcessHandle(
-        int processId,
-        Func<string?> getExecutablePath,
-        Func<string?> getCommandLine,
-        Action killTree,
-        Func<CancellationToken, Task> waitForExitAsync,
-        Action? disposeAction = null) : IDisposable
-    {
-        public int ProcessId { get; } = processId;
-        public Func<string?> GetExecutablePath { get; } = getExecutablePath;
-        public Func<string?> GetCommandLine { get; } = getCommandLine;
-        public Action KillTree { get; } = killTree;
-        public Func<CancellationToken, Task> WaitForExitAsync { get; } = waitForExitAsync;
-
-        public void Dispose() => disposeAction?.Invoke();
-    }
 
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", RegexOptions.CultureInvariant)]
     private static partial Regex TunnelIdentifierRegex();
@@ -151,6 +96,123 @@ public static partial class ServiceManagerCommand
 
     public static bool IsValidTunnelIdentifier(string? value) =>
         !string.IsNullOrWhiteSpace(value) && TunnelIdentifierRegex().IsMatch(value);
+
+    public static string ResolveWindowsDaemonExecutablePath(
+        string cliExecutablePath,
+        bool requireExistingSibling = false,
+        TextWriter? stderr = null) =>
+        ResolveWindowsDaemonExecutablePath(cliExecutablePath, requireExistingSibling, stderr, File.Exists);
+
+    internal static string ResolveWindowsDaemonExecutablePath(
+        string cliExecutablePath,
+        bool requireExistingSibling,
+        TextWriter? stderr,
+        Func<string, bool> fileExists)
+    {
+        if (string.IsNullOrWhiteSpace(cliExecutablePath))
+        {
+            throw new ArgumentException("Executable path cannot be empty.", nameof(cliExecutablePath));
+        }
+
+        var trimmed = cliExecutablePath.Trim();
+        var lastSep = trimmed.LastIndexOfAny(['\\', '/']);
+        var fileName = lastSep >= 0 ? trimmed[(lastSep + 1)..] : trimmed;
+        var dirPrefix = lastSep >= 0 ? trimmed[..(lastSep + 1)] : string.Empty;
+
+        if (string.Equals(fileName, WindowsDaemonExecutableName, StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        if (string.Equals(fileName, WindowsCliExecutableName, StringComparison.OrdinalIgnoreCase))
+        {
+            var siblingPath = dirPrefix + WindowsDaemonExecutableName;
+            if (requireExistingSibling && !fileExists(siblingPath))
+            {
+                stderr?.WriteLine(
+                    $"Warning: Native Windows daemon host '{siblingPath}' was not found next to '{trimmed}'. Falling back to '{trimmed}'.");
+                return trimmed;
+            }
+
+            return siblingPath;
+        }
+
+        return trimmed;
+    }
+
+    public static bool IsLegacyWindowsDaemonTaskXml(string? taskXml, string? expectedDaemonExePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(taskXml))
+        {
+            return false;
+        }
+
+        // Windows schtasks.exe /Query /XML often prepends leading blank lines (\r\n) and/or UTF-8/UTF-16 BOM (\uFEFF).
+        var trimmedXml = taskXml.Trim().TrimStart('\uFEFF').TrimStart();
+        if (string.IsNullOrEmpty(trimmedXml))
+        {
+            return false;
+        }
+
+        try
+        {
+            var readerSettings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null
+            };
+            using var sr = new StringReader(trimmedXml);
+            using var xmlReader = XmlReader.Create(sr, readerSettings);
+            var doc = XDocument.Load(xmlReader);
+
+            var exec = doc.Descendants()
+                .FirstOrDefault(e => string.Equals(e.Name.LocalName, "Exec", StringComparison.OrdinalIgnoreCase));
+            var command = exec?.Elements()
+                .FirstOrDefault(e => string.Equals(e.Name.LocalName, "Command", StringComparison.OrdinalIgnoreCase))
+                ?.Value?.Trim().Trim('"');
+
+            if (string.IsNullOrWhiteSpace(command))
+            {
+                return false;
+            }
+
+            var lastSep = command.LastIndexOfAny(['\\', '/']);
+            var commandFileName = lastSep >= 0 ? command[(lastSep + 1)..] : command;
+            if (!string.Equals(commandFileName, WindowsDaemonExecutableName, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var hiddenValue = doc.Descendants()
+                .FirstOrDefault(e => string.Equals(e.Name.LocalName, "Hidden", StringComparison.OrdinalIgnoreCase))
+                ?.Value?.Trim();
+            if (string.Equals(hiddenValue, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedDaemonExePath))
+            {
+                var normalizedExpected = expectedDaemonExePath.Trim().Trim('"').Replace('/', '\\');
+                var expectedLastSep = normalizedExpected.LastIndexOf('\\');
+                var expectedName = expectedLastSep >= 0 ? normalizedExpected[(expectedLastSep + 1)..] : normalizedExpected;
+                if (string.Equals(expectedName, WindowsDaemonExecutableName, StringComparison.OrdinalIgnoreCase))
+                {
+                    var normalizedCommand = command.Replace('/', '\\');
+                    if (!string.Equals(normalizedCommand, normalizedExpected, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+        catch (XmlException)
+        {
+            return false;
+        }
+    }
 
     public static async Task<int> ExecuteAsync(
         string[] args,
@@ -205,8 +267,7 @@ public static partial class ServiceManagerCommand
         string arguments,
         string description,
         string? workingDirectory = null,
-        string? userId = null,
-        bool hiddenConsole = true)
+        string? userId = null)
     {
         if (string.IsNullOrWhiteSpace(executablePath))
             throw new ArgumentException("Executable path cannot be empty.", nameof(executablePath));
@@ -276,7 +337,7 @@ public static partial class ServiceManagerCommand
             writer.WriteElementString("RunOnlyIfNetworkAvailable", taskNs, "false");
             writer.WriteElementString("AllowStartOnDemand", taskNs, "true");
             writer.WriteElementString("Enabled", taskNs, "true");
-            writer.WriteElementString("Hidden", taskNs, "true");
+            writer.WriteElementString("Hidden", taskNs, "false");
             writer.WriteElementString("RunOnlyIfIdle", taskNs, "false");
             writer.WriteElementString("WakeToRun", taskNs, "false");
             writer.WriteElementString("ExecutionTimeLimit", taskNs, "PT0S");
@@ -287,18 +348,13 @@ public static partial class ServiceManagerCommand
             writer.WriteEndElement();
             writer.WriteEndElement();
 
-            var execCommand = hiddenConsole ? WindowsHeadlessHostCommand : executablePath;
-            var execArguments = hiddenConsole
-                ? BuildHiddenWindowsCommandLine(executablePath, arguments)
-                : arguments;
-
             writer.WriteStartElement("Actions", taskNs);
             writer.WriteAttributeString("Context", "Author");
             writer.WriteStartElement("Exec", taskNs);
-            writer.WriteElementString("Command", taskNs, execCommand);
-            if (!string.IsNullOrWhiteSpace(execArguments))
+            writer.WriteElementString("Command", taskNs, executablePath);
+            if (!string.IsNullOrWhiteSpace(arguments))
             {
-                writer.WriteElementString("Arguments", taskNs, execArguments);
+                writer.WriteElementString("Arguments", taskNs, arguments);
             }
             if (!string.IsNullOrWhiteSpace(workingDirectory))
             {
@@ -453,45 +509,15 @@ public static partial class ServiceManagerCommand
     {
         if (OperatingSystem.IsWindows())
         {
-            var query = await RunProcessAsync("schtasks.exe", ["/Query", "/TN", WindowsDaemonTaskName], ct).ConfigureAwait(false);
-            if (query.ExitCode != 0)
-            {
-                if (!quietWhenMissing)
-                {
-                    stdout.WriteLine($"No installed Windows scheduled task '{WindowsDaemonTaskName}' found to restart.");
-                }
-
-                return ServiceRestartStatus.NotInstalled;
-            }
-
             var resolvedExePath = ResolveExecutablePath(executablePathOverride, TargetOs.Windows);
-            var installDir = Path.GetDirectoryName(resolvedExePath) ?? string.Empty;
-
-            var stopped = await StopWindowsDaemonTaskAndProcessesAsync(installDir, stderr, ct).ConfigureAwait(false);
-            if (!stopped)
-            {
-                return ServiceRestartStatus.Failed;
-            }
-
-            var start = await RunProcessAsync("schtasks.exe", ["/Run", "/TN", WindowsDaemonTaskName], ct).ConfigureAwait(false);
-            if (start.ExitCode != 0)
-            {
-                stderr.WriteLine($"Failed to restart '{WindowsDaemonTaskName}': {start.CombinedOutput}");
-                return ServiceRestartStatus.Failed;
-            }
-
-            var probeUri = ResolveAdminProbeEndpoint();
-            var verification = await VerifyDaemonVersionAsync(probeUri, expectedVersion, ct).ConfigureAwait(false);
-            if (!verification.Verified)
-            {
-                stderr.WriteLine(verification.ErrorMessage ?? $"Failed to verify '{WindowsDaemonTaskName}' after restart.");
-                return ServiceRestartStatus.Failed;
-            }
-
-            stdout.WriteLine(string.IsNullOrWhiteSpace(verification.ObservedVersion)
-                ? $"Restarted Windows scheduled task '{WindowsDaemonTaskName}'."
-                : $"Restarted Windows scheduled task '{WindowsDaemonTaskName}' (running {verification.ObservedVersion}).");
-            return ServiceRestartStatus.Restarted;
+            var expectedDaemonExePath = ResolveWindowsDaemonExecutablePath(resolvedExePath, requireExistingSibling: false);
+            return await RestartWindowsTaskAsync(
+                stdout,
+                stderr,
+                ct,
+                quietWhenMissing: quietWhenMissing,
+                expectedVersion: expectedVersion,
+                expectedDaemonExePath: expectedDaemonExePath).ConfigureAwait(false);
         }
 
         if (OperatingSystem.IsLinux())
@@ -548,132 +574,6 @@ public static partial class ServiceManagerCommand
             quietWhenMissing: quietWhenMissing,
             expectedVersion: expectedVersion).ConfigureAwait(false);
         return status == ServiceRestartStatus.Restarted;
-    }
-
-    public static bool IsMatchingWindowsDaemonBinaryPath(string? candidatePath, string expectedInstallDir)
-    {
-        if (string.IsNullOrWhiteSpace(candidatePath) || string.IsNullOrWhiteSpace(expectedInstallDir))
-        {
-            return false;
-        }
-
-        var normalizedCandidate = NormalizeWindowsPathForComparison(candidatePath);
-        var normalizedExpectedDir = NormalizeWindowsDirectoryForComparison(expectedInstallDir);
-        if (normalizedCandidate is null || normalizedExpectedDir is null)
-        {
-            return false;
-        }
-
-        var lastSep = normalizedCandidate.LastIndexOf('\\');
-        if (lastSep < 0 || lastSep >= normalizedCandidate.Length - 1)
-        {
-            return false;
-        }
-
-        var candidateDirRaw = lastSep == 2 && normalizedCandidate[1] == ':'
-            ? normalizedCandidate[..(lastSep + 1)]
-            : normalizedCandidate[..lastSep];
-        var candidateDir = NormalizeWindowsDirectoryForComparison(candidateDirRaw);
-        if (candidateDir is null ||
-            !string.Equals(candidateDir, normalizedExpectedDir, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var fileName = normalizedCandidate[(lastSep + 1)..];
-        if (string.Equals(fileName, "haspra.exe", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(fileName, "haspra.exe.old", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        const string prefix = "haspra.exe.";
-        const string suffix = ".old";
-        if (fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-            fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) &&
-            fileName.Length > prefix.Length + suffix.Length)
-        {
-            var middle = fileName[prefix.Length..^suffix.Length];
-            return !string.IsNullOrWhiteSpace(middle) &&
-                   middle != "." &&
-                   !middle.Contains('\\') &&
-                   !middle.Contains('/');
-        }
-
-        return false;
-    }
-
-    public static bool TryExtractWindowsTaskTunnelIdentifier(string? taskXml, out string tunnelIdentifier)
-    {
-        tunnelIdentifier = string.Empty;
-        if (string.IsNullOrWhiteSpace(taskXml))
-        {
-            return false;
-        }
-
-        try
-        {
-            var readerSettings = new XmlReaderSettings
-            {
-                DtdProcessing = DtdProcessing.Prohibit,
-                XmlResolver = null
-            };
-            using var sr = new StringReader(taskXml);
-            using var xmlReader = XmlReader.Create(sr, readerSettings);
-            var doc = XDocument.Load(xmlReader);
-
-            foreach (var exec in doc.Descendants().Where(e => string.Equals(e.Name.LocalName, "Exec", StringComparison.OrdinalIgnoreCase)))
-            {
-                var command = exec.Elements()
-                    .FirstOrDefault(e => string.Equals(e.Name.LocalName, "Command", StringComparison.OrdinalIgnoreCase))
-                    ?.Value?.Trim();
-                var arguments = exec.Elements()
-                    .FirstOrDefault(e => string.Equals(e.Name.LocalName, "Arguments", StringComparison.OrdinalIgnoreCase))
-                    ?.Value?.Trim();
-
-                if (string.IsNullOrWhiteSpace(arguments))
-                {
-                    continue;
-                }
-
-                var argTokens = TokenizeCommandLine(arguments);
-                var referencesCloudflared = IsCloudflaredExecutableToken(command) ||
-                                            argTokens.Any(IsCloudflaredExecutableToken);
-                if (!referencesCloudflared)
-                {
-                    continue;
-                }
-
-                if (TryExtractTunnelIdentifierFromTokens(argTokens, startIndex: 0, out var extracted))
-                {
-                    tunnelIdentifier = extracted;
-                    return true;
-                }
-            }
-
-            return false;
-        }
-        catch (XmlException)
-        {
-            return false;
-        }
-    }
-
-    public static bool IsMatchingCloudflaredCommandLine(string? commandLine, string tunnelIdentifier)
-    {
-        if (string.IsNullOrWhiteSpace(commandLine) || !IsValidTunnelIdentifier(tunnelIdentifier))
-        {
-            return false;
-        }
-
-        var tokens = TokenizeCommandLine(commandLine);
-        if (tokens.Count < 4 || !IsCloudflaredExecutableToken(tokens[0]))
-        {
-            return false;
-        }
-
-        return TryExtractTunnelIdentifierFromTokens(tokens, startIndex: 1, out var extracted) &&
-               string.Equals(extracted, tunnelIdentifier, StringComparison.OrdinalIgnoreCase);
     }
 
     public static Uri ResolveAdminProbeEndpoint(string? dataDirOverride = null)
@@ -931,227 +831,162 @@ public static partial class ServiceManagerCommand
             ErrorMessage: $"Timed out after {effectiveTimeout.TotalSeconds:0.#}s verifying Haspra daemon at {authority}. {lastError ?? "No healthy response received."}".Trim());
     }
 
-    internal static async Task<bool> StopWindowsDaemonTaskAndProcessesAsync(
-        string expectedInstallDir,
-        TextWriter stderr,
+    internal static async Task<bool> IsAdminEndpointUnreachableAsync(
+        Uri adminBaseUri,
         CancellationToken ct,
-        Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessRunResult>>? runProcessAsync = null,
-        Func<IReadOnlyList<WindowsProcessHandle>>? enumerateCandidates = null,
-        int? currentProcessId = null,
-        TimeSpan? killExitTimeout = null,
-        TimeSpan? settleDelay = null)
+        HttpMessageHandler? httpHandler = null)
     {
-        var runner = runProcessAsync ?? RunProcessAsync;
-        var enumerator = enumerateCandidates ?? EnumerateLiveWindowsDaemonProcesses;
-        var selfPid = currentProcessId ?? Environment.ProcessId;
-        var effectiveKillTimeout = killExitTimeout ?? WindowsProcessKillExitTimeout;
-        var effectiveSettleDelay = settleDelay ?? WindowsStopSettleDelay;
+        using var ownedHandler = httpHandler is null
+            ? new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromMilliseconds(500) }
+            : null;
+        using var client = new HttpClient(httpHandler ?? ownedHandler!, disposeHandler: false)
+        {
+            MaxResponseContentBufferSize = MaxHealthProbeResponseBytes
+        };
 
-        var stop = await runner("schtasks.exe", ["/End", "/TN", WindowsDaemonTaskName], ct).ConfigureAwait(false);
+        var healthUri = new Uri(adminBaseUri, "/admin/api/health");
+        using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        reqCts.CancelAfter(TimeSpan.FromMilliseconds(750));
 
-        var hadFailure = false;
-        var killedAny = false;
-        var candidates = enumerator();
         try
         {
-            foreach (var candidate in candidates)
-            {
-                if (candidate.ProcessId == selfPid)
-                {
-                    continue;
-                }
-
-                string? candidatePath;
-                try
-                {
-                    candidatePath = candidate.GetExecutablePath();
-                }
-                catch (InvalidOperationException)
-                {
-                    continue;
-                }
-                catch (Win32Exception ex)
-                {
-                    stderr.WriteLine(
-                        $"Failed to inspect running Haspra process (PID {candidate.ProcessId}): {ex.Message} (Win32 error {ex.NativeErrorCode}). Re-run from an elevated terminal or stop the process manually.");
-                    hadFailure = true;
-                    continue;
-                }
-
-                if (!IsMatchingWindowsDaemonBinaryPath(candidatePath, expectedInstallDir))
-                {
-                    continue;
-                }
-
-                var stoppedProc = await TerminateWindowsProcessAsync(
-                    candidate,
-                    $"Haspra process (PID {candidate.ProcessId}, '{candidatePath}')",
-                    effectiveKillTimeout,
-                    stderr,
-                    ct).ConfigureAwait(false);
-                if (stoppedProc)
-                {
-                    killedAny = true;
-                }
-                else
-                {
-                    hadFailure = true;
-                }
-            }
-        }
-        finally
-        {
-            foreach (var candidate in candidates)
-            {
-                candidate.Dispose();
-            }
-        }
-
-        if (!hadFailure && !killedAny && stop.ExitCode == 0 && effectiveSettleDelay > TimeSpan.Zero)
-        {
-            await Task.Delay(effectiveSettleDelay, ct).ConfigureAwait(false);
-        }
-
-        return !hadFailure;
-    }
-
-    internal static async Task<bool> StopWindowsTunnelTaskAndProcessesAsync(
-        TextWriter stderr,
-        CancellationToken ct,
-        Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessRunResult>>? runProcessAsync = null,
-        Func<IReadOnlyList<WindowsProcessHandle>>? enumerateCandidates = null,
-        int? currentProcessId = null,
-        TimeSpan? killExitTimeout = null,
-        TimeSpan? settleDelay = null)
-    {
-        var runner = runProcessAsync ?? RunProcessAsync;
-        var enumerator = enumerateCandidates ?? EnumerateLiveWindowsCloudflaredProcesses;
-        var selfPid = currentProcessId ?? Environment.ProcessId;
-        var effectiveKillTimeout = killExitTimeout ?? WindowsProcessKillExitTimeout;
-        var effectiveSettleDelay = settleDelay ?? WindowsStopSettleDelay;
-
-        var xmlQuery = await runner("schtasks.exe", ["/Query", "/TN", WindowsTunnelTaskName, "/XML"], ct).ConfigureAwait(false);
-        var targetTunnelId = string.Empty;
-        var hasTunnelId = xmlQuery.ExitCode == 0 &&
-                          TryExtractWindowsTaskTunnelIdentifier(xmlQuery.Stdout, out targetTunnelId);
-
-        var stop = await runner("schtasks.exe", ["/End", "/TN", WindowsTunnelTaskName], ct).ConfigureAwait(false);
-
-        if (!hasTunnelId)
-        {
-            if (stop.ExitCode == 0 && effectiveSettleDelay > TimeSpan.Zero)
-            {
-                await Task.Delay(effectiveSettleDelay, ct).ConfigureAwait(false);
-            }
-
-            return true;
-        }
-
-        var hadFailure = false;
-        var killedAny = false;
-        var candidates = enumerator();
-        try
-        {
-            foreach (var candidate in candidates)
-            {
-                if (candidate.ProcessId == selfPid)
-                {
-                    continue;
-                }
-
-                string? commandLine;
-                try
-                {
-                    commandLine = candidate.GetCommandLine();
-                }
-                catch (InvalidOperationException)
-                {
-                    continue;
-                }
-                catch (Win32Exception ex)
-                {
-                    stderr.WriteLine(
-                        $"Failed to inspect running cloudflared process (PID {candidate.ProcessId}): {ex.Message} (Win32 error {ex.NativeErrorCode}). Re-run from an elevated terminal or stop the tunnel process manually.");
-                    hadFailure = true;
-                    continue;
-                }
-
-                if (!IsMatchingCloudflaredCommandLine(commandLine, targetTunnelId))
-                {
-                    continue;
-                }
-
-                var stoppedProc = await TerminateWindowsProcessAsync(
-                    candidate,
-                    $"cloudflared tunnel '{targetTunnelId}' (PID {candidate.ProcessId})",
-                    effectiveKillTimeout,
-                    stderr,
-                    ct).ConfigureAwait(false);
-                if (stoppedProc)
-                {
-                    killedAny = true;
-                }
-                else
-                {
-                    hadFailure = true;
-                }
-            }
-        }
-        finally
-        {
-            foreach (var candidate in candidates)
-            {
-                candidate.Dispose();
-            }
-        }
-
-        if (!hadFailure && !killedAny && stop.ExitCode == 0 && effectiveSettleDelay > TimeSpan.Zero)
-        {
-            await Task.Delay(effectiveSettleDelay, ct).ConfigureAwait(false);
-        }
-
-        return !hadFailure;
-    }
-
-    private static async Task<bool> TerminateWindowsProcessAsync(
-        WindowsProcessHandle candidate,
-        string label,
-        TimeSpan killExitTimeout,
-        TextWriter stderr,
-        CancellationToken ct)
-    {
-        try
-        {
-            candidate.KillTree();
-        }
-        catch (InvalidOperationException)
-        {
-            return true;
-        }
-        catch (Win32Exception ex)
-        {
-            stderr.WriteLine(
-                $"Failed to stop {label}: {ex.Message} (Win32 error {ex.NativeErrorCode}). Re-run from an elevated terminal or stop the process manually.");
+            using var response = await client.GetAsync(healthUri, HttpCompletionOption.ResponseHeadersRead, reqCts.Token)
+                .ConfigureAwait(false);
             return false;
         }
-
-        using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        waitCts.CancelAfter(killExitTimeout);
-        try
-        {
-            await candidate.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
-            return true;
-        }
-        catch (InvalidOperationException)
+        catch (HttpRequestException)
         {
             return true;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            stderr.WriteLine(
-                $"Timed out waiting {killExitTimeout.TotalSeconds:0.#}s for {label} to exit.");
             return false;
         }
+    }
+
+    internal static async Task<bool> StopWindowsDaemonGracefullyAsync(
+        TextWriter stderr,
+        CancellationToken ct,
+        string? dataDirOverride = null,
+        Func<string, bool>? trySignalEvent = null,
+        Func<string, bool>? isEventHandleOpen = null,
+        Func<Uri, CancellationToken, Task<bool>>? isAdminEndpointUnreachableAsync = null,
+        Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessRunResult>>? runProcessAsync = null,
+        TimeSpan? gracefulTimeout = null,
+        TimeSpan? pollInterval = null,
+        TimeSpan? settleDelay = null)
+    {
+        _ = stderr;
+        var effectiveDataDir = !string.IsNullOrWhiteSpace(dataDirOverride)
+            ? dataDirOverride
+            : Environment.GetEnvironmentVariable("HASPRA_DATA_DIR");
+        var paths = new HaspraPathProvider(effectiveDataDir);
+        var eventName = WindowsShutdownSignalHostedService.BuildShutdownEventName(paths.DataDirectory);
+        var adminProbeUri = ResolveAdminProbeEndpoint(paths.DataDirectory);
+
+        var signaler = trySignalEvent ?? TrySignalWindowsShutdownEvent;
+        var handleChecker = isEventHandleOpen ?? IsWindowsShutdownEventOpen;
+        var probeDownChecker = isAdminEndpointUnreachableAsync ?? ((uri, token) => IsAdminEndpointUnreachableAsync(uri, token));
+        var runner = runProcessAsync ?? RunProcessAsync;
+
+        var effectiveGracefulTimeout = gracefulTimeout ?? WindowsGracefulShutdownTimeout;
+        var effectivePollInterval = pollInterval ?? WindowsGracefulShutdownPollInterval;
+        var effectiveSettleDelay = settleDelay ?? WindowsStopSettleDelay;
+
+        var signaled = signaler(eventName);
+        if (signaled)
+        {
+            var sw = Stopwatch.StartNew();
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var handleStillOpen = handleChecker(eventName);
+                var endpointDown = await probeDownChecker(adminProbeUri, ct).ConfigureAwait(false);
+                if (!handleStillOpen && endpointDown)
+                {
+                    break;
+                }
+
+                var remaining = effectiveGracefulTimeout - sw.Elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    break;
+                }
+
+                var delay = remaining < effectivePollInterval ? remaining : effectivePollInterval;
+                await Task.Delay(delay, ct).ConfigureAwait(false);
+            }
+        }
+
+        var stop = await runner("schtasks.exe", ["/End", "/TN", WindowsDaemonTaskName], ct).ConfigureAwait(false);
+        if (stop.ExitCode == 0 && effectiveSettleDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(effectiveSettleDelay, ct).ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    internal static async Task<ServiceRestartStatus> RestartWindowsTaskAsync(
+        TextWriter stdout,
+        TextWriter stderr,
+        CancellationToken ct,
+        bool quietWhenMissing = false,
+        string? expectedVersion = null,
+        string? expectedDaemonExePath = null,
+        Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessRunResult>>? runProcessAsync = null,
+        Func<TextWriter, CancellationToken, Task<bool>>? stopDaemonAsync = null,
+        Func<string?, CancellationToken, Task<DaemonVersionVerificationResult>>? verifyVersionAsync = null)
+    {
+        var runner = runProcessAsync ?? RunProcessAsync;
+        var query = await runner("schtasks.exe", ["/Query", "/TN", WindowsDaemonTaskName, "/XML"], ct).ConfigureAwait(false);
+        if (query.ExitCode != 0)
+        {
+            if (!quietWhenMissing)
+            {
+                stdout.WriteLine($"No installed Windows scheduled task '{WindowsDaemonTaskName}' found to restart.");
+            }
+
+            return ServiceRestartStatus.NotInstalled;
+        }
+
+        if (IsLegacyWindowsDaemonTaskXml(query.Stdout, expectedDaemonExePath))
+        {
+            stdout.WriteLine(LegacyTaskMigrationHint);
+        }
+
+        var stopper = stopDaemonAsync ?? ((err, token) => StopWindowsDaemonGracefullyAsync(err, token, runProcessAsync: runner));
+        var stopped = await stopper(stderr, ct).ConfigureAwait(false);
+        if (!stopped)
+        {
+            return ServiceRestartStatus.Failed;
+        }
+
+        var start = await runner("schtasks.exe", ["/Run", "/TN", WindowsDaemonTaskName], ct).ConfigureAwait(false);
+        if (start.ExitCode != 0)
+        {
+            stderr.WriteLine($"Failed to restart '{WindowsDaemonTaskName}': {start.CombinedOutput}");
+            return ServiceRestartStatus.Failed;
+        }
+
+        var verifier = verifyVersionAsync ?? ((exp, token) => VerifyDaemonVersionAsync(ResolveAdminProbeEndpoint(), exp, token));
+        var verification = await verifier(expectedVersion, ct).ConfigureAwait(false);
+        if (!verification.Verified)
+        {
+            stderr.WriteLine(verification.ErrorMessage ?? $"Failed to verify '{WindowsDaemonTaskName}' after restart.");
+            if (!string.IsNullOrWhiteSpace(expectedVersion) && !string.IsNullOrWhiteSpace(verification.ObservedVersion))
+            {
+                stderr.WriteLine(LegacyVersionStopHint);
+            }
+
+            return ServiceRestartStatus.Failed;
+        }
+
+        stdout.WriteLine(string.IsNullOrWhiteSpace(verification.ObservedVersion)
+            ? $"Restarted Windows scheduled task '{WindowsDaemonTaskName}'."
+            : $"Restarted Windows scheduled task '{WindowsDaemonTaskName}' (running {verification.ObservedVersion}).");
+        return ServiceRestartStatus.Restarted;
     }
 
     internal static async Task<ServiceRestartStatus> RestartLinuxUnitAsync(
@@ -1247,6 +1082,56 @@ public static partial class ServiceManagerCommand
         return ServiceRestartStatus.Restarted;
     }
 
+    private static bool TrySignalWindowsShutdownEvent(string eventName)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(eventName, out var evt))
+            {
+                using (evt)
+                {
+                    evt.Set();
+                }
+
+                return true;
+            }
+        }
+        catch
+        {
+            // Best-effort cooperative shutdown signal; fall through to schtasks /End.
+        }
+
+        return false;
+    }
+
+    private static bool IsWindowsShutdownEventOpen(string eventName)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(eventName, out var evt))
+            {
+                evt.Dispose();
+                return true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
+    }
+
     private static async Task<string?> ResolveMacOsUidAsync(
         Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessRunResult>> runProcessAsync,
         CancellationToken ct)
@@ -1273,13 +1158,26 @@ public static partial class ServiceManagerCommand
         return null;
     }
 
-    private static string BuildHiddenWindowsCommandLine(string executablePath, string arguments)
+    private static string? GetWindowsParentDirectory(string path)
     {
-        var quotedExe = $"\"{executablePath}\"";
-        var targetCmd = string.IsNullOrWhiteSpace(arguments)
-            ? quotedExe
-            : $"{quotedExe} {arguments}";
-        return $"--headless {targetCmd}";
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var trimmed = path.Trim();
+        var lastSep = trimmed.LastIndexOfAny(['\\', '/']);
+        if (lastSep < 0)
+        {
+            return null;
+        }
+
+        if (lastSep == 2 && trimmed[1] == ':')
+        {
+            return trimmed[..3];
+        }
+
+        return lastSep > 0 ? trimmed[..lastSep] : null;
     }
 
     private static async Task<int> HandleWindowsAsync(
@@ -1289,21 +1187,24 @@ public static partial class ServiceManagerCommand
         TextWriter stderr,
         CancellationToken ct)
     {
-        var workingDir = Path.GetDirectoryName(exePath);
-
         if (parsed.Action == ServiceAction.Install)
         {
+            var daemonExePath = ResolveWindowsDaemonExecutablePath(
+                exePath,
+                requireExistingSibling: !parsed.DryRun,
+                stderr: stderr);
+            var workingDir = GetWindowsParentDirectory(daemonExePath);
+
             var daemonXml = BuildWindowsTaskXml(
-                executablePath: exePath,
+                executablePath: daemonExePath,
                 arguments: string.Empty,
                 description: "Haspra Local Workspace MCP & Admin Daemon",
                 workingDirectory: workingDir);
 
             string? tunnelXml = null;
-            string? cloudflaredPath = null;
             if (parsed.WithTunnel is not null)
             {
-                cloudflaredPath = parsed.DryRun
+                var cloudflaredPath = parsed.DryRun
                     ? "cloudflared.exe"
                     : TryFindExecutableOnPath("cloudflared.exe", "cloudflared");
 
@@ -1343,8 +1244,7 @@ public static partial class ServiceManagerCommand
                 daemonXml,
                 stdout,
                 stderr,
-                ct,
-                daemonInstallDir: workingDir).ConfigureAwait(false);
+                ct).ConfigureAwait(false);
             if (!daemonInstalled) return 1;
 
             if (tunnelXml is not null)
@@ -1365,6 +1265,7 @@ public static partial class ServiceManagerCommand
         {
             if (parsed.DryRun)
             {
+                stdout.WriteLine($"[DRY-RUN] Signal: cooperative shutdown event for '{WindowsDaemonTaskName}'");
                 stdout.WriteLine($"[DRY-RUN] Command: schtasks.exe /End /TN {WindowsDaemonTaskName}");
                 stdout.WriteLine($"[DRY-RUN] Command: schtasks.exe /Run /TN {WindowsDaemonTaskName}");
                 return 0;
@@ -1384,6 +1285,7 @@ public static partial class ServiceManagerCommand
         {
             if (parsed.DryRun)
             {
+                stdout.WriteLine($"[DRY-RUN] Signal: cooperative shutdown event for '{WindowsDaemonTaskName}'");
                 stdout.WriteLine($"[DRY-RUN] Command: schtasks.exe /End /TN {WindowsDaemonTaskName}");
                 stdout.WriteLine($"[DRY-RUN] Command: schtasks.exe /Delete /TN {WindowsDaemonTaskName} /F");
                 stdout.WriteLine($"[DRY-RUN] Command: schtasks.exe /End /TN {WindowsTunnelTaskName} (if present)");
@@ -1391,7 +1293,7 @@ public static partial class ServiceManagerCommand
                 return 0;
             }
 
-            var daemonStopped = await StopWindowsDaemonTaskAndProcessesAsync(workingDir ?? string.Empty, stderr, ct).ConfigureAwait(false);
+            var daemonStopped = await StopWindowsDaemonGracefullyAsync(stderr, ct).ConfigureAwait(false);
             var del = await RunProcessAsync("schtasks.exe", ["/Delete", "/TN", WindowsDaemonTaskName, "/F"], ct).ConfigureAwait(false);
             if (del.ExitCode == 0)
             {
@@ -1402,11 +1304,15 @@ public static partial class ServiceManagerCommand
                 stdout.WriteLine($"Task '{WindowsDaemonTaskName}' was not installed or could not be removed: {del.CombinedOutput}");
             }
 
-            var tunnelStopped = true;
             var tunnelQuery = await RunProcessAsync("schtasks.exe", ["/Query", "/TN", WindowsTunnelTaskName], ct).ConfigureAwait(false);
             if (tunnelQuery.ExitCode == 0)
             {
-                tunnelStopped = await StopWindowsTunnelTaskAndProcessesAsync(stderr, ct).ConfigureAwait(false);
+                var stopTunnel = await RunProcessAsync("schtasks.exe", ["/End", "/TN", WindowsTunnelTaskName], ct).ConfigureAwait(false);
+                if (stopTunnel.ExitCode == 0 && WindowsStopSettleDelay > TimeSpan.Zero)
+                {
+                    await Task.Delay(WindowsStopSettleDelay, ct).ConfigureAwait(false);
+                }
+
                 var delTunnel = await RunProcessAsync("schtasks.exe", ["/Delete", "/TN", WindowsTunnelTaskName, "/F"], ct).ConfigureAwait(false);
                 if (delTunnel.ExitCode == 0)
                 {
@@ -1414,7 +1320,7 @@ public static partial class ServiceManagerCommand
                 }
             }
 
-            return daemonStopped && tunnelStopped ? 0 : 1;
+            return daemonStopped ? 0 : 1;
         }
 
         // Status
@@ -1449,23 +1355,14 @@ public static partial class ServiceManagerCommand
         string taskXml,
         TextWriter stdout,
         TextWriter stderr,
-        CancellationToken ct,
-        string? daemonInstallDir = null)
+        CancellationToken ct)
     {
         var existing = await RunProcessAsync("schtasks.exe", ["/Query", "/TN", taskName], ct).ConfigureAwait(false);
         if (existing.ExitCode == 0)
         {
             if (string.Equals(taskName, WindowsDaemonTaskName, StringComparison.OrdinalIgnoreCase))
             {
-                var stopped = await StopWindowsDaemonTaskAndProcessesAsync(daemonInstallDir ?? string.Empty, stderr, ct).ConfigureAwait(false);
-                if (!stopped)
-                {
-                    return false;
-                }
-            }
-            else if (string.Equals(taskName, WindowsTunnelTaskName, StringComparison.OrdinalIgnoreCase))
-            {
-                var stopped = await StopWindowsTunnelTaskAndProcessesAsync(stderr, ct).ConfigureAwait(false);
+                var stopped = await StopWindowsDaemonGracefullyAsync(stderr, ct).ConfigureAwait(false);
                 if (!stopped)
                 {
                     return false;
@@ -1474,7 +1371,7 @@ public static partial class ServiceManagerCommand
             else
             {
                 var stop = await RunProcessAsync("schtasks.exe", ["/End", "/TN", taskName], ct).ConfigureAwait(false);
-                if (stop.ExitCode == 0)
+                if (stop.ExitCode == 0 && WindowsStopSettleDelay > TimeSpan.Zero)
                 {
                     await Task.Delay(WindowsStopSettleDelay, ct).ConfigureAwait(false);
                 }
@@ -1861,447 +1758,6 @@ public static partial class ServiceManagerCommand
                 : string.IsNullOrWhiteSpace(Stdout)
                     ? Stderr.Trim()
                     : $"{Stdout.Trim()}\n{Stderr.Trim()}";
-    }
-
-    private static IReadOnlyList<WindowsProcessHandle> EnumerateLiveWindowsDaemonProcesses() =>
-        EnumerateLiveWindowsProcesses(name =>
-            string.Equals(name, "haspra", StringComparison.OrdinalIgnoreCase) ||
-            name.StartsWith("haspra.exe", StringComparison.OrdinalIgnoreCase));
-
-    private static IReadOnlyList<WindowsProcessHandle> EnumerateLiveWindowsCloudflaredProcesses() =>
-        EnumerateLiveWindowsProcesses(name =>
-            string.Equals(name, "cloudflared", StringComparison.OrdinalIgnoreCase));
-
-    private static IReadOnlyList<WindowsProcessHandle> EnumerateLiveWindowsProcesses(Func<string, bool> namePredicate)
-    {
-        var matches = new List<WindowsProcessHandle>();
-        foreach (var proc in Process.GetProcesses())
-        {
-            var matched = false;
-            try
-            {
-                if (namePredicate(proc.ProcessName))
-                {
-                    var pid = proc.Id;
-                    var captured = proc;
-                    matches.Add(new WindowsProcessHandle(
-                        processId: pid,
-                        getExecutablePath: () => TryGetWindowsProcessImagePath(captured),
-                        getCommandLine: () => TryGetWindowsProcessCommandLine(pid),
-                        killTree: () => captured.Kill(entireProcessTree: true),
-                        waitForExitAsync: token => captured.WaitForExitAsync(token),
-                        disposeAction: captured.Dispose));
-                    matched = true;
-                }
-            }
-            catch (InvalidOperationException)
-            {
-                // Process exited while enumerating
-            }
-            finally
-            {
-                if (!matched)
-                {
-                    proc.Dispose();
-                }
-            }
-        }
-
-        return matches;
-    }
-
-    private static string? TryGetWindowsProcessImagePath(Process process)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return process.MainModule?.FileName;
-        }
-
-        int pid;
-        try
-        {
-            pid = process.Id;
-        }
-        catch (InvalidOperationException)
-        {
-            return null;
-        }
-
-        using var handle = OpenProcess(ProcessQueryLimitedInformation, bInheritHandle: false, pid);
-        if (handle.IsInvalid)
-        {
-            var err = Marshal.GetLastWin32Error();
-            if (err == ErrorInvalidParameter)
-            {
-                return null;
-            }
-
-            throw new Win32Exception(err);
-        }
-
-        var capacity = 1024u;
-        while (capacity <= 32768u)
-        {
-            var buffer = new char[capacity];
-            var size = capacity;
-            if (QueryFullProcessImageNameW(handle, 0, buffer, ref size))
-            {
-                return new string(buffer, 0, (int)size);
-            }
-
-            var err = Marshal.GetLastWin32Error();
-            if (err == ErrorInsufficientBuffer)
-            {
-                capacity *= 2u;
-                continue;
-            }
-
-            if (err is ErrorInvalidParameter or ErrorGenFailure)
-            {
-                try
-                {
-                    if (process.HasExited)
-                    {
-                        return null;
-                    }
-                }
-                catch (InvalidOperationException)
-                {
-                    return null;
-                }
-            }
-
-            throw new Win32Exception(err);
-        }
-
-        return null;
-    }
-
-    internal static string? TryGetWindowsProcessCommandLine(int pid)
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return null;
-        }
-
-        using var handle = OpenProcess(ProcessQueryLimitedInformation, bInheritHandle: false, pid);
-        if (handle.IsInvalid)
-        {
-            var err = Marshal.GetLastWin32Error();
-            if (err == ErrorInvalidParameter)
-            {
-                return null;
-            }
-
-            throw new Win32Exception(err);
-        }
-
-        var minHeaderSize = (uint)Marshal.SizeOf<UnicodeString>();
-        var bufferSize = 0u;
-        for (var attempt = 0; attempt < 3; attempt++)
-        {
-            if (bufferSize == 0u)
-            {
-                var probeStatus = NtQueryInformationProcess(
-                    handle,
-                    ProcessCommandLineInformation,
-                    nint.Zero,
-                    0,
-                    out var requiredLength);
-
-                if (probeStatus == StatusAccessDenied)
-                {
-                    throw new Win32Exception(ErrorAccessDenied);
-                }
-
-                if (probeStatus == StatusProcessIsTerminating)
-                {
-                    return null;
-                }
-
-                if (probeStatus is not (StatusInfoLengthMismatch or StatusBufferTooSmall or StatusBufferOverflow) ||
-                    requiredLength < minHeaderSize ||
-                    requiredLength > MaxCommandLineBufferBytes)
-                {
-                    return null;
-                }
-
-                bufferSize = requiredLength;
-            }
-
-            if (bufferSize < minHeaderSize || bufferSize > MaxCommandLineBufferBytes)
-            {
-                return null;
-            }
-
-            var buffer = Marshal.AllocHGlobal((int)bufferSize);
-            try
-            {
-                var status = NtQueryInformationProcess(
-                    handle,
-                    ProcessCommandLineInformation,
-                    buffer,
-                    bufferSize,
-                    out var returnLength);
-
-                if (status == StatusSuccess)
-                {
-                    var unicodeString = Marshal.PtrToStructure<UnicodeString>(buffer);
-                    if (unicodeString.Length == 0 || unicodeString.Buffer == nint.Zero)
-                    {
-                        return string.Empty;
-                    }
-
-                    var bufStart = (nuint)buffer;
-                    var bufEnd = bufStart + bufferSize;
-                    var strStart = (nuint)unicodeString.Buffer;
-                    if (strStart < bufStart + minHeaderSize || strStart > bufEnd || unicodeString.Length > bufEnd - strStart)
-                    {
-                        return null;
-                    }
-
-                    return Marshal.PtrToStringUni(unicodeString.Buffer, unicodeString.Length / 2);
-                }
-
-                if (status == StatusAccessDenied)
-                {
-                    throw new Win32Exception(ErrorAccessDenied);
-                }
-
-                if (status == StatusProcessIsTerminating)
-                {
-                    return null;
-                }
-
-                if (status is StatusInfoLengthMismatch or StatusBufferTooSmall or StatusBufferOverflow)
-                {
-                    if (returnLength > bufferSize && returnLength >= minHeaderSize && returnLength <= MaxCommandLineBufferBytes)
-                    {
-                        bufferSize = returnLength;
-                        continue;
-                    }
-
-                    return null;
-                }
-
-                return null;
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(buffer);
-            }
-        }
-
-        return null;
-    }
-
-    internal static IReadOnlyList<string> TokenizeCommandLine(string commandLine)
-    {
-        var tokens = new List<string>();
-        if (string.IsNullOrWhiteSpace(commandLine))
-        {
-            return tokens;
-        }
-
-        var i = 0;
-        var len = commandLine.Length;
-        var current = new StringBuilder();
-
-        while (i < len)
-        {
-            while (i < len && char.IsWhiteSpace(commandLine[i]))
-            {
-                i++;
-            }
-
-            if (i >= len)
-            {
-                break;
-            }
-
-            current.Clear();
-            var inQuotes = false;
-            var hasToken = false;
-
-            while (i < len)
-            {
-                var ch = commandLine[i];
-                if (!inQuotes && char.IsWhiteSpace(ch))
-                {
-                    break;
-                }
-
-                if (ch == '\\')
-                {
-                    var slashCount = 0;
-                    while (i < len && commandLine[i] == '\\')
-                    {
-                        slashCount++;
-                        i++;
-                    }
-
-                    if (i < len && commandLine[i] == '"')
-                    {
-                        current.Append('\\', slashCount / 2);
-                        if (slashCount % 2 == 1)
-                        {
-                            current.Append('"');
-                            hasToken = true;
-                        }
-                        else
-                        {
-                            inQuotes = !inQuotes;
-                            hasToken = true;
-                        }
-
-                        i++;
-                    }
-                    else
-                    {
-                        current.Append('\\', slashCount);
-                        hasToken = true;
-                    }
-
-                    continue;
-                }
-
-                if (ch == '"')
-                {
-                    if (inQuotes && i + 1 < len && commandLine[i + 1] == '"')
-                    {
-                        current.Append('"');
-                        i += 2;
-                    }
-                    else
-                    {
-                        inQuotes = !inQuotes;
-                        i++;
-                    }
-
-                    hasToken = true;
-                    continue;
-                }
-
-                current.Append(ch);
-                hasToken = true;
-                i++;
-            }
-
-            if (hasToken)
-            {
-                tokens.Add(current.ToString());
-            }
-        }
-
-        return tokens;
-    }
-
-    private static bool IsCloudflaredExecutableToken(string? token)
-    {
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            return false;
-        }
-
-        var trimmed = token.Trim().Trim('"');
-        var lastSep = trimmed.LastIndexOfAny(['\\', '/']);
-        var fileName = lastSep >= 0 ? trimmed[(lastSep + 1)..] : trimmed;
-        return string.Equals(fileName, "cloudflared", StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(fileName, "cloudflared.exe", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool TryExtractTunnelIdentifierFromTokens(
-        IReadOnlyList<string> tokens,
-        int startIndex,
-        out string tunnelIdentifier)
-    {
-        tunnelIdentifier = string.Empty;
-        var tunnelIdx = -1;
-        for (var i = startIndex; i < tokens.Count; i++)
-        {
-            if (string.Equals(tokens[i], "tunnel", StringComparison.OrdinalIgnoreCase))
-            {
-                tunnelIdx = i;
-                break;
-            }
-        }
-
-        if (tunnelIdx < 0)
-        {
-            return false;
-        }
-
-        var runIdx = -1;
-        for (var i = tunnelIdx + 1; i < tokens.Count; i++)
-        {
-            if (string.Equals(tokens[i], "run", StringComparison.OrdinalIgnoreCase))
-            {
-                runIdx = i;
-                break;
-            }
-        }
-
-        if (runIdx < 0 || runIdx + 1 >= tokens.Count)
-        {
-            return false;
-        }
-
-        var candidate = tokens[runIdx + 1];
-        if (!IsValidTunnelIdentifier(candidate))
-        {
-            return false;
-        }
-
-        tunnelIdentifier = candidate;
-        return true;
-    }
-
-    private static string? NormalizeWindowsPathForComparison(string path)
-    {
-        var trimmed = path.Trim().Replace('/', '\\');
-        if (trimmed.StartsWith(@"\\?\", StringComparison.Ordinal))
-        {
-            trimmed = trimmed[4..];
-        }
-        else if (trimmed.StartsWith(@"\??\", StringComparison.Ordinal))
-        {
-            trimmed = trimmed[4..];
-        }
-
-        if (string.IsNullOrWhiteSpace(trimmed))
-        {
-            return null;
-        }
-
-        if (OperatingSystem.IsWindows())
-        {
-            try
-            {
-                return Path.GetFullPath(trimmed);
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        return trimmed;
-    }
-
-    private static string? NormalizeWindowsDirectoryForComparison(string dir)
-    {
-        var normalized = NormalizeWindowsPathForComparison(dir);
-        if (normalized is null)
-        {
-            return null;
-        }
-
-        if (normalized.Length > 3 || (normalized.Length == 3 && normalized[1] != ':'))
-        {
-            normalized = normalized.TrimEnd('\\');
-        }
-
-        return string.IsNullOrWhiteSpace(normalized) ? null : normalized;
     }
 
     private static bool TryGetJsonPropertyIgnoreCase(JsonElement obj, string propertyName, out JsonElement value)

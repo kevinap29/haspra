@@ -253,180 +253,58 @@ function Format-NormalizedHaspraVersion {
     return $text
 }
 
-function Test-HaspraInstallDirBinaryPath {
-    param(
-        [string]$CandidatePath,
-        [string]$ExpectedInstallDir
-    )
+function Resolve-HaspraDataDirectory {
+    param([string]$DataDirOverride = $null)
 
-    if ([string]::IsNullOrWhiteSpace($CandidatePath) -or [string]::IsNullOrWhiteSpace($ExpectedInstallDir)) {
-        return $false
+    if (-not [string]::IsNullOrWhiteSpace($DataDirOverride)) {
+        return [System.IO.Path]::GetFullPath($DataDirOverride.Trim())
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:HASPRA_DATA_DIR)) {
+        return [System.IO.Path]::GetFullPath($env:HASPRA_DATA_DIR.Trim())
     }
 
+    $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
+    if ([string]::IsNullOrWhiteSpace($localAppData)) {
+        $localAppData = $env:LOCALAPPDATA
+    }
+    return [System.IO.Path]::GetFullPath((Join-Path $localAppData 'Haspra'))
+}
+
+function Get-HaspraShutdownEventName {
+    param([string]$DataDir = $null)
+
+    $resolvedDir = Resolve-HaspraDataDirectory -DataDirOverride $DataDir
+    $normalized = [System.IO.Path]::GetFullPath($resolvedDir).TrimEnd([char[]]@('\', '/')).ToUpperInvariant()
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($normalized)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
-        $trimmedCandidate = $CandidatePath.Trim()
-        if ($trimmedCandidate.StartsWith('\\?\', [StringComparison]::Ordinal) -or
-            $trimmedCandidate.StartsWith('\??\', [StringComparison]::Ordinal)) {
-            $trimmedCandidate = $trimmedCandidate.Substring(4)
-        }
+        $hashBytes = $sha.ComputeHash($bytes)
+    }
+    finally {
+        $sha.Dispose()
+    }
 
-        $normCandidate = [System.IO.Path]::GetFullPath($trimmedCandidate)
-        $normExpectedDir = [System.IO.Path]::GetFullPath($ExpectedInstallDir.Trim())
-        if ($normExpectedDir.Length -gt 3 -or ($normExpectedDir.Length -eq 3 -and $normExpectedDir[1] -ne ':')) {
-            $normExpectedDir = $normExpectedDir.TrimEnd('\', '/')
-        }
+    $hex16 = ([System.BitConverter]::ToString($hashBytes).Replace('-', '').ToLowerInvariant()).Substring(0, 16)
+    return "Local\Haspra.Daemon.Shutdown.$hex16"
+}
 
-        $candidateDir = [System.IO.Path]::GetDirectoryName($normCandidate)
-        if ([string]::IsNullOrWhiteSpace($candidateDir)) {
-            return $false
-        }
-        if ($candidateDir.Length -gt 3 -or ($candidateDir.Length -eq 3 -and $candidateDir[1] -ne ':')) {
-            $candidateDir = $candidateDir.TrimEnd('\', '/')
-        }
+function Test-HaspraShutdownEventOpen {
+    param([string]$EventName)
 
-        if (-not $candidateDir.Equals($normExpectedDir, [StringComparison]::OrdinalIgnoreCase)) {
-            return $false
-        }
-
-        $fileName = [System.IO.Path]::GetFileName($normCandidate)
-        if ($fileName.Equals('haspra.exe', [StringComparison]::OrdinalIgnoreCase) -or
-            $fileName.Equals('haspra.exe.old', [StringComparison]::OrdinalIgnoreCase)) {
+    $evt = $null
+    try {
+        if ([System.Threading.EventWaitHandle]::TryOpenExisting($EventName, [ref]$evt)) {
             return $true
         }
-
-        if ($fileName.StartsWith('haspra.exe.', [StringComparison]::OrdinalIgnoreCase) -and
-            $fileName.EndsWith('.old', [StringComparison]::OrdinalIgnoreCase) -and
-            $fileName.Length -gt 15) {
-            $middle = $fileName.Substring(11, $fileName.Length - 15)
-            return (-not [string]::IsNullOrWhiteSpace($middle)) -and ($middle -ne '.')
-        }
-
         return $false
     }
     catch {
         return $false
     }
-}
-
-function Get-RunningHaspraInstallDirProcesses {
-    param([string]$TargetInstallDir)
-
-    $matched = New-Object System.Collections.Generic.List[object]
-    $hadAccessError = $false
-
-    $allProcesses = Get-Process -ErrorAction SilentlyContinue
-    foreach ($proc in $allProcesses) {
-        try {
-            if ($proc.Id -eq $PID) {
-                continue
-            }
-
-            $procName = $proc.ProcessName
-            if (-not ($procName.Equals('haspra', [StringComparison]::OrdinalIgnoreCase) -or
-                      $procName.StartsWith('haspra.exe', [StringComparison]::OrdinalIgnoreCase))) {
-                continue
-            }
-
-            $procPath = $null
-            try {
-                $mainModule = $proc.get_MainModule()
-                if ($null -ne $mainModule) {
-                    $procPath = $mainModule.FileName
-                }
-            }
-            catch [System.InvalidOperationException] {
-                continue
-            }
-            catch [System.ComponentModel.Win32Exception] {
-                $hadAccessError = $true
-                $errMsg = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
-                Write-Warning "Access denied inspecting running '$procName' process (PID $($proc.Id)): $errMsg. Re-run from an elevated PowerShell or stop the process manually."
-                continue
-            }
-            catch {
-                if ($_.Exception.InnerException -is [System.ComponentModel.Win32Exception]) {
-                    $hadAccessError = $true
-                    Write-Warning "Access denied inspecting running '$procName' process (PID $($proc.Id)): $($_.Exception.InnerException.Message). Re-run from an elevated PowerShell or stop the process manually."
-                }
-                continue
-            }
-
-            if (Test-HaspraInstallDirBinaryPath -CandidatePath $procPath -ExpectedInstallDir $TargetInstallDir) {
-                $matched.Add([PSCustomObject]@{
-                    Id   = $proc.Id
-                    Path = $procPath
-                }) | Out-Null
-            }
+    finally {
+        if ($null -ne $evt) {
+            try { $evt.Dispose() } catch { }
         }
-        finally {
-            try { $proc.Dispose() } catch { }
-        }
-    }
-
-    return [PSCustomObject]@{
-        Processes      = $matched.ToArray()
-        HadAccessError = $hadAccessError
-    }
-}
-
-function Stop-HaspraInstallDirProcesses {
-    param(
-        [string]$TargetInstallDir,
-        [int]$TimeoutSeconds = 5
-    )
-
-    $scan = Get-RunningHaspraInstallDirProcesses -TargetInstallDir $TargetInstallDir
-    $hadFailure = $scan.HadAccessError
-    $stoppedIds = New-Object System.Collections.Generic.List[int]
-
-    foreach ($item in $scan.Processes) {
-        try {
-            Stop-Process -Id $item.Id -Force -ErrorAction Stop
-            $stoppedIds.Add($item.Id) | Out-Null
-        }
-        catch {
-            $stillExists = Get-Process -Id $item.Id -ErrorAction SilentlyContinue
-            if ($null -ne $stillExists) {
-                try { $stillExists.Dispose() } catch { }
-                $hadFailure = $true
-                Write-Warning "Failed to stop running Haspra process (PID $($item.Id), '$($item.Path)'): $($_.Exception.Message). Re-run from an elevated PowerShell or stop it manually."
-            }
-        }
-    }
-
-    if ($stoppedIds.Count -gt 0) {
-        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-        while ([DateTime]::UtcNow -lt $deadline) {
-            $stillAlive = $false
-            foreach ($id in $stoppedIds) {
-                $p = Get-Process -Id $id -ErrorAction SilentlyContinue
-                if ($null -ne $p) {
-                    $stillAlive = $true
-                    try { $p.Dispose() } catch { }
-                    break
-                }
-            }
-
-            if (-not $stillAlive) {
-                break
-            }
-
-            Start-Sleep -Milliseconds 150
-        }
-
-        foreach ($id in $stoppedIds) {
-            $p = Get-Process -Id $id -ErrorAction SilentlyContinue
-            if ($null -ne $p) {
-                try { $p.Dispose() } catch { }
-                $hadFailure = $true
-                Write-Warning "Timed out waiting ${TimeoutSeconds}s for Haspra process (PID $id) to exit."
-            }
-        }
-    }
-
-    return [PSCustomObject]@{
-        StoppedCount = $stoppedIds.Count
-        HadFailure   = $hadFailure
     }
 }
 
@@ -434,21 +312,7 @@ function Resolve-HaspraAdminProbeUrl {
     param([string]$DataDirOverride = $null)
 
     $defaultPort = 5101
-    $dataDir = $null
-    if (-not [string]::IsNullOrWhiteSpace($DataDirOverride)) {
-        $dataDir = [System.IO.Path]::GetFullPath($DataDirOverride.Trim())
-    }
-    elseif (-not [string]::IsNullOrWhiteSpace($env:HASPRA_DATA_DIR)) {
-        $dataDir = [System.IO.Path]::GetFullPath($env:HASPRA_DATA_DIR.Trim())
-    }
-    else {
-        $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
-        if ([string]::IsNullOrWhiteSpace($localAppData)) {
-            $localAppData = $env:LOCALAPPDATA
-        }
-        $dataDir = Join-Path $localAppData 'Haspra'
-    }
-
+    $dataDir = Resolve-HaspraDataDirectory -DataDirOverride $DataDirOverride
     $configPath = Join-Path $dataDir 'config.json'
     $adminPort = $defaultPort
     $allowedHosts = $null
@@ -608,6 +472,663 @@ function Invoke-LoopbackJsonGet {
     }
 }
 
+function Stop-HaspraDaemonGracefully {
+    param(
+        [bool]$HasDaemonTask = $false,
+        [int]$TimeoutSeconds = 6,
+        [int]$PollIntervalMs = 200
+    )
+
+    $eventName = Get-HaspraShutdownEventName
+    $probeUrl = Resolve-HaspraAdminProbeUrl
+    $healthUrl = "$probeUrl/admin/api/health"
+    $signaled = $false
+
+    $evt = $null
+    try {
+        if ([System.Threading.EventWaitHandle]::TryOpenExisting($eventName, [ref]$evt)) {
+            $null = $evt.Set()
+            $signaled = $true
+        }
+    }
+    catch {
+        $signaled = $false
+    }
+    finally {
+        if ($null -ne $evt) {
+            try { $evt.Dispose() } catch { }
+        }
+    }
+
+    if ($signaled) {
+        Write-Host 'Signaled running Haspra daemon for cooperative shutdown...' -ForegroundColor Yellow
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        while ($true) {
+            $handleOpen = Test-HaspraShutdownEventOpen -EventName $eventName
+            $probeResp = Invoke-LoopbackJsonGet -Url $healthUrl -TimeoutMs 750
+            $endpointDown = ($probeResp.StatusCode -eq 0)
+
+            if ((-not $handleOpen) -and $endpointDown) {
+                break
+            }
+
+            if ([DateTime]::UtcNow -ge $deadline) {
+                break
+            }
+
+            Start-Sleep -Milliseconds $PollIntervalMs
+        }
+    }
+
+    if ($HasDaemonTask) {
+        $endRes = Invoke-SchtasksSafe -Arguments @('/End', '/TN', 'HaspraDaemon')
+        if ($endRes.ExitCode -eq 0) {
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    return $signaled
+}
+
+function Test-NeedsLegacyDaemonTaskMigration {
+    param(
+        [string]$TaskXml,
+        [string]$ExpectedDaemonExe
+    )
+
+    if ([string]::IsNullOrWhiteSpace($TaskXml) -or [string]::IsNullOrWhiteSpace($ExpectedDaemonExe)) {
+        return $false
+    }
+
+    # Windows schtasks.exe /Query /XML often prepends leading blank lines (\r\n) and/or BOM (\uFEFF).
+    $trimmedXml = $TaskXml.Trim().TrimStart([char]0xFEFF).TrimStart()
+    if ([string]::IsNullOrWhiteSpace($trimmedXml)) {
+        return $false
+    }
+
+    try {
+        $settings = New-Object System.Xml.XmlReaderSettings
+        $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+        $settings.XmlResolver = $null
+
+        $sr = New-Object System.IO.StringReader($trimmedXml)
+        try {
+            $xr = [System.Xml.XmlReader]::Create($sr, $settings)
+            try {
+                $doc = New-Object System.Xml.XmlDocument
+                $doc.XmlResolver = $null
+                $doc.Load($xr)
+            }
+            finally {
+                $xr.Dispose()
+            }
+        }
+        finally {
+            $sr.Dispose()
+        }
+
+        $commandNode = $doc.SelectSingleNode('//*[local-name()="Exec"]/*[local-name()="Command"]')
+        if ($null -eq $commandNode -or [string]::IsNullOrWhiteSpace($commandNode.InnerText)) {
+            return $true
+        }
+
+        $commandText = $commandNode.InnerText.Trim().Trim('"')
+        $expectedFull = [System.IO.Path]::GetFullPath($ExpectedDaemonExe.Trim().Trim('"'))
+        $commandFull = $commandText
+        try {
+            $commandFull = [System.IO.Path]::GetFullPath($commandText)
+        }
+        catch {
+            return $true
+        }
+
+        if (-not $commandFull.Equals($expectedFull, [StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+
+        $hiddenNode = $doc.SelectSingleNode('//*[local-name()="Settings"]/*[local-name()="Hidden"]')
+        if ($null -ne $hiddenNode -and $hiddenNode.InnerText.Trim().Equals('true', [StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+
+        return $false
+    }
+    catch {
+        return $false
+    }
+}
+
+function Test-UnsafeArchiveEntryName {
+    param([string]$EntryName)
+
+    if ([string]::IsNullOrWhiteSpace($EntryName)) {
+        return $true
+    }
+    if ($EntryName -match '[\x00-\x1F\x7F]') {
+        return $true
+    }
+    if ($EntryName.StartsWith('/') -or $EntryName.StartsWith('\') -or [System.IO.Path]::IsPathRooted($EntryName)) {
+        return $true
+    }
+    if ($EntryName.Contains(':')) {
+        return $true
+    }
+
+    $segments = $EntryName -split '[/\\]'
+    foreach ($seg in $segments) {
+        if ($seg -eq '..') {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Assert-SafeBundleInstallDir {
+    param([string]$TargetDir)
+
+    if ([string]::IsNullOrWhiteSpace($TargetDir)) {
+        throw 'InstallDir cannot be empty.'
+    }
+
+    $fullDir = [System.IO.Path]::GetFullPath($TargetDir.Trim()).TrimEnd([char[]]@('\', '/'))
+    $root = [System.IO.Path]::GetPathRoot($fullDir).TrimEnd([char[]]@('\', '/'))
+    if ([string]::IsNullOrWhiteSpace($fullDir) -or $fullDir.Equals($root, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to install Haspra bundle into root directory '$TargetDir'."
+    }
+
+    $windowsDir = [Environment]::GetFolderPath('Windows')
+    if (-not [string]::IsNullOrWhiteSpace($windowsDir)) {
+        $normWin = [System.IO.Path]::GetFullPath($windowsDir).TrimEnd([char[]]@('\', '/'))
+        if ($fullDir.Equals($normWin, [StringComparison]::OrdinalIgnoreCase) -or
+            $fullDir.StartsWith("$normWin\", [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to install Haspra bundle into Windows system directory '$TargetDir'."
+        }
+    }
+
+    $protectedExact = @(
+        [Environment]::GetFolderPath('System'),
+        [Environment]::GetFolderPath('SystemX86'),
+        [Environment]::GetFolderPath('ProgramFiles'),
+        [Environment]::GetFolderPath('ProgramFilesX86'),
+        [Environment]::GetFolderPath('CommonApplicationData'),
+        [Environment]::GetFolderPath('UserProfile'),
+        [Environment]::GetFolderPath('LocalApplicationData'),
+        [Environment]::GetFolderPath('ApplicationData'),
+        [Environment]::GetFolderPath('Desktop'),
+        [Environment]::GetFolderPath('MyDocuments')
+    )
+    foreach ($protected in $protectedExact) {
+        if ([string]::IsNullOrWhiteSpace($protected)) { continue }
+        $normProtected = [System.IO.Path]::GetFullPath($protected).TrimEnd([char[]]@('\', '/'))
+        if ($fullDir.Equals($normProtected, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to install Haspra bundle into protected directory '$TargetDir'. Use a dedicated subdirectory such as '$env:LOCALAPPDATA\Haspra\bin'."
+        }
+    }
+}
+
+function Expand-HaspraBundleZipSafe {
+    param(
+        [string]$ZipPath,
+        [string]$DestinationDir
+    )
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $maxEntries = 1000
+    $maxExtractedBytes = [int64](500L * 1024L * 1024L)
+    $manifestFileName = '.haspra-bundle-manifest.json'
+
+    New-Item -ItemType Directory -Force -Path $DestinationDir | Out-Null
+    $fullDestRoot = [System.IO.Path]::GetFullPath($DestinationDir)
+    $fullDestRootWithSep = if ($fullDestRoot.EndsWith('\')) { $fullDestRoot } else { "$fullDestRoot\" }
+
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        if ($archive.Entries.Count -eq 0) {
+            throw 'Bundle archive is empty.'
+        }
+        if ($archive.Entries.Count -gt $maxEntries) {
+            throw "Bundle archive rejected: entry count ($($archive.Entries.Count)) exceeds limit ($maxEntries)."
+        }
+
+        $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        $fileEntries = New-Object System.Collections.Generic.List[object]
+        $hasCliExe = $false
+        $hasDaemonExe = $false
+        $declaredBytes = [int64]0
+
+        foreach ($entry in $archive.Entries) {
+            if (Test-UnsafeArchiveEntryName -EntryName $entry.FullName) {
+                throw "Bundle archive rejected by Zip-Slip guard: unsafe entry '$($entry.FullName)'."
+            }
+
+            $unixMode = (([int64]$entry.ExternalAttributes) -shr 16) -band 0xF000
+            if ($unixMode -eq 0xA000) {
+                throw "Bundle archive rejected: symbolic link entry '$($entry.FullName)' is not permitted."
+            }
+
+            $isDir = $entry.FullName.EndsWith('/') -or $entry.FullName.EndsWith('\')
+            $normalized = $entry.FullName.Replace('\', '/')
+            while ($normalized.StartsWith('./', [StringComparison]::Ordinal)) {
+                $normalized = $normalized.Substring(2)
+            }
+            $normalized = $normalized.TrimEnd('/')
+
+            if ([string]::IsNullOrWhiteSpace($normalized)) {
+                if ($isDir) { continue }
+                throw "Bundle archive rejected: empty entry '$($entry.FullName)'."
+            }
+
+            $firstSeg = ($normalized -split '/')[0]
+            if ($normalized.Equals($manifestFileName, [StringComparison]::OrdinalIgnoreCase) -or
+                $firstSeg.StartsWith('.old-', [StringComparison]::OrdinalIgnoreCase) -or
+                $firstSeg.StartsWith('.staging-', [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Bundle archive rejected: reserved entry '$($entry.FullName)'."
+            }
+
+            foreach ($seg in ($normalized -split '/')) {
+                if ([string]::IsNullOrEmpty($seg) -or $seg -eq '.' -or $seg -eq '..') {
+                    throw "Bundle archive rejected: invalid path segment in '$($entry.FullName)'."
+                }
+            }
+
+            if ($isDir) {
+                if ($normalized.Equals('haspra.exe', [StringComparison]::OrdinalIgnoreCase) -or
+                    $normalized.Equals('haspraw.exe', [StringComparison]::OrdinalIgnoreCase)) {
+                    throw "Bundle archive entry '$($entry.FullName)' is a directory, expected executable."
+                }
+                continue
+            }
+
+            if (-not $seen.Add($normalized)) {
+                throw "Bundle archive contains duplicate entry '$normalized'."
+            }
+
+            if ($entry.Length -lt 0 -or ($declaredBytes + $entry.Length) -gt $maxExtractedBytes) {
+                throw "Bundle archive rejected: uncompressed size exceeds limit ($maxExtractedBytes bytes)."
+            }
+            $declaredBytes += $entry.Length
+
+            if ($normalized.Equals('haspra.exe', [StringComparison]::OrdinalIgnoreCase)) {
+                $hasCliExe = $true
+            }
+            elseif ($normalized.Equals('haspraw.exe', [StringComparison]::OrdinalIgnoreCase)) {
+                $hasDaemonExe = $true
+            }
+
+            $fileEntries.Add([PSCustomObject]@{
+                Entry      = $entry
+                Normalized = $normalized
+            }) | Out-Null
+        }
+
+        if (-not $hasCliExe) {
+            throw "Extracted bundle archive did not contain required 'haspra.exe'."
+        }
+        if (-not $hasDaemonExe) {
+            throw "Extracted bundle archive did not contain required 'haspraw.exe'."
+        }
+
+        $totalWritten = [int64]0
+        $manifestFiles = New-Object System.Collections.Generic.List[string]
+        $buffer = New-Object byte[] 81920
+
+        foreach ($item in $fileEntries) {
+            $relOs = $item.Normalized.Replace('/', '\')
+            $destPath = [System.IO.Path]::GetFullPath((Join-Path $fullDestRoot $relOs))
+            if (-not $destPath.StartsWith($fullDestRootWithSep, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Bundle archive rejected by Zip-Slip guard: '$($item.Normalized)' escapes staging directory."
+            }
+
+            $parentDir = [System.IO.Path]::GetDirectoryName($destPath)
+            if (-not [string]::IsNullOrWhiteSpace($parentDir)) {
+                New-Item -ItemType Directory -Force -Path $parentDir | Out-Null
+            }
+
+            $inStream = $item.Entry.Open()
+            try {
+                $outStream = [System.IO.File]::Create($destPath)
+                try {
+                    while ($true) {
+                        $read = $inStream.Read($buffer, 0, $buffer.Length)
+                        if ($read -le 0) { break }
+                        $totalWritten += $read
+                        if ($totalWritten -gt $maxExtractedBytes) {
+                            throw "Bundle archive rejected: extracted bytes exceeded limit ($maxExtractedBytes bytes)."
+                        }
+                        $outStream.Write($buffer, 0, $read)
+                    }
+                }
+                finally {
+                    $outStream.Dispose()
+                }
+            }
+            finally {
+                $inStream.Dispose()
+            }
+
+            $manifestFiles.Add($item.Normalized) | Out-Null
+        }
+
+        $sortedFiles = @($manifestFiles | Sort-Object)
+        $manifestObj = [ordered]@{
+            schemaVersion = 1
+            files         = $sortedFiles
+        }
+        $manifestJson = $manifestObj | ConvertTo-Json -Depth 4
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText((Join-Path $fullDestRoot $manifestFileName), $manifestJson, $utf8NoBom)
+
+        return $sortedFiles
+    }
+    finally {
+        $archive.Dispose()
+    }
+}
+
+function Read-HaspraBundleManifestFiles {
+    param([string]$ManifestPath)
+
+    if (-not (Test-Path $ManifestPath)) {
+        return @()
+    }
+
+    try {
+        $raw = Get-Content -Path $ManifestPath -Raw -Encoding UTF8
+        $obj = $raw | ConvertFrom-Json
+        $filesProp = Get-JsonPropertyIgnoreCase -Object $obj -Name 'files'
+        if ($null -eq $filesProp) {
+            return @()
+        }
+
+        $manifestFileName = '.haspra-bundle-manifest.json'
+        $valid = New-Object System.Collections.Generic.List[string]
+        foreach ($entry in @($filesProp)) {
+            if ($null -eq $entry) { continue }
+            $str = $entry.ToString().Trim()
+            if (Test-UnsafeArchiveEntryName -EntryName $str) { continue }
+            $norm = $str.Replace('\', '/')
+            while ($norm.StartsWith('./', [StringComparison]::Ordinal)) {
+                $norm = $norm.Substring(2)
+            }
+            $norm = $norm.TrimEnd('/')
+            if ([string]::IsNullOrWhiteSpace($norm)) { continue }
+
+            $segments = $norm -split '/'
+            $badSegment = $false
+            foreach ($seg in $segments) {
+                if ([string]::IsNullOrEmpty($seg) -or $seg -eq '.' -or $seg -eq '..') {
+                    $badSegment = $true
+                    break
+                }
+            }
+            if ($badSegment) { continue }
+
+            $firstSeg = $segments[0]
+            if ($norm.Equals($manifestFileName, [StringComparison]::OrdinalIgnoreCase) -or
+                $firstSeg.StartsWith('.old-', [StringComparison]::OrdinalIgnoreCase) -or
+                $firstSeg.StartsWith('.staging-', [StringComparison]::OrdinalIgnoreCase)) {
+                continue
+            }
+
+            $valid.Add($norm) | Out-Null
+        }
+        return $valid.ToArray()
+    }
+    catch {
+        return @()
+    }
+}
+
+function Remove-DirectoryNoFollow {
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or (-not [System.IO.Directory]::Exists($Path))) {
+        return
+    }
+
+    try {
+        $rootAttrs = [System.IO.File]::GetAttributes($Path)
+        if (($rootAttrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            # Never recurse into NTFS junctions or directory symlinks; unlink the reparse point itself.
+            [System.IO.Directory]::Delete($Path, $false)
+            return
+        }
+
+        $stack = New-Object System.Collections.Generic.Stack[string]
+        $dirsToRemove = New-Object System.Collections.Generic.List[string]
+        $stack.Push($Path)
+
+        while ($stack.Count -gt 0) {
+            $current = $stack.Pop()
+            $dirsToRemove.Add($current) | Out-Null
+
+            $entries = $null
+            try {
+                $entries = [System.IO.Directory]::GetFileSystemEntries($current)
+            }
+            catch {
+                continue
+            }
+
+            foreach ($entry in $entries) {
+                try {
+                    $attrs = [System.IO.File]::GetAttributes($entry)
+                    $isDir = (($attrs -band [System.IO.FileAttributes]::Directory) -ne 0)
+                    $isReparse = (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+
+                    if ($isDir) {
+                        if ($isReparse) {
+                            [System.IO.Directory]::Delete($entry, $false)
+                        }
+                        else {
+                            $stack.Push($entry)
+                        }
+                    }
+                    else {
+                        if ((-not $isReparse) -and (($attrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                            [System.IO.File]::SetAttributes($entry, ($attrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+                        }
+                        [System.IO.File]::Delete($entry)
+                    }
+                }
+                catch { }
+            }
+        }
+
+        for ($i = $dirsToRemove.Count - 1; $i -ge 0; $i--) {
+            try {
+                if ([System.IO.Directory]::Exists($dirsToRemove[$i])) {
+                    [System.IO.Directory]::Delete($dirsToRemove[$i], $false)
+                }
+            }
+            catch { }
+        }
+    }
+    catch { }
+}
+
+function Remove-EmptyParentDirectories {
+    param(
+        [string]$RootDir,
+        [string[]]$RelativePaths
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RootDir) -or $null -eq $RelativePaths -or $RelativePaths.Count -eq 0) {
+        return
+    }
+
+    $fullRoot = [System.IO.Path]::GetFullPath($RootDir).TrimEnd([char[]]@('\', '/'))
+    $fullRootWithSep = "$fullRoot\"
+    $candidateDirs = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($rel in $RelativePaths) {
+        if ([string]::IsNullOrWhiteSpace($rel)) { continue }
+        $fullFile = [System.IO.Path]::GetFullPath((Join-Path $fullRoot ($rel.Replace('/', '\'))))
+        $dir = [System.IO.Path]::GetDirectoryName($fullFile)
+        while (-not [string]::IsNullOrWhiteSpace($dir) -and
+               $dir.StartsWith($fullRootWithSep, [StringComparison]::OrdinalIgnoreCase)) {
+            $null = $candidateDirs.Add($dir)
+            $dir = [System.IO.Path]::GetDirectoryName($dir)
+        }
+    }
+
+    $orderedDirs = @($candidateDirs | Sort-Object -Property Length -Descending)
+    foreach ($dir in $orderedDirs) {
+        try {
+            if ([System.IO.Directory]::Exists($dir)) {
+                $attrs = [System.IO.File]::GetAttributes($dir)
+                if (($attrs -band [System.IO.FileAttributes]::ReparsePoint) -eq 0 -and
+                    [System.IO.Directory]::GetFileSystemEntries($dir).Length -eq 0) {
+                    [System.IO.Directory]::Delete($dir, $false)
+                }
+            }
+        }
+        catch { }
+    }
+}
+
+function Invoke-AtomicBundleSwap {
+    param(
+        [string]$StagedDir,
+        [string]$TargetDir,
+        [string[]]$NewManifestFiles
+    )
+
+    Assert-SafeBundleInstallDir -TargetDir $TargetDir
+    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+
+    $manifestFileName = '.haspra-bundle-manifest.json'
+    $fullTarget = [System.IO.Path]::GetFullPath($TargetDir)
+    $fullTargetWithSep = if ($fullTarget.EndsWith('\')) { $fullTarget } else { "$fullTarget\" }
+
+    # Best-effort cleanup of stale backup files and directories from previous installs/updates
+    foreach ($stalePattern in @('haspra.exe.old', 'haspra.exe.*.old')) {
+        Get-ChildItem -Path $fullTarget -Filter $stalePattern -File -ErrorAction SilentlyContinue | ForEach-Object {
+            try { Remove-Item -Path $_.FullName -Force -ErrorAction SilentlyContinue } catch { }
+        }
+    }
+    foreach ($dirPattern in @('.old-*', '.staging-*')) {
+        Get-ChildItem -Path $fullTarget -Filter $dirPattern -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            Remove-DirectoryNoFollow -Path $_.FullName
+        }
+    }
+
+    $swapId = [Guid]::NewGuid().ToString('N').Substring(0, 12)
+    $localStagingDir = Join-Path $fullTarget ".staging-$swapId"
+    $backupDir = Join-Path $fullTarget ".old-$swapId"
+    New-Item -ItemType Directory -Force -Path $localStagingDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
+
+    $movedToBackup = New-Object System.Collections.Generic.List[string]
+    $movedToTarget = New-Object System.Collections.Generic.List[string]
+    $swapped = $false
+
+    try {
+        $stagedEntries = @($NewManifestFiles) + @($manifestFileName)
+        foreach ($rel in $stagedEntries) {
+            $relOs = $rel.Replace('/', '\')
+            $src = Join-Path $StagedDir $relOs
+            $dst = Join-Path $localStagingDir $relOs
+            $dstParent = [System.IO.Path]::GetDirectoryName($dst)
+            if (-not [string]::IsNullOrWhiteSpace($dstParent)) {
+                New-Item -ItemType Directory -Force -Path $dstParent | Out-Null
+            }
+            [System.IO.File]::Copy($src, $dst, $true)
+        }
+
+        $owned = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        $null = $owned.Add('haspra.exe')
+        $null = $owned.Add('haspraw.exe')
+        $null = $owned.Add($manifestFileName)
+
+        $prevManifestFiles = Read-HaspraBundleManifestFiles -ManifestPath (Join-Path $fullTarget $manifestFileName)
+        foreach ($rel in $prevManifestFiles) { $null = $owned.Add($rel) }
+        foreach ($rel in $NewManifestFiles) { $null = $owned.Add($rel) }
+
+        foreach ($rel in $owned) {
+            $relOs = $rel.Replace('/', '\')
+            $targetFile = [System.IO.Path]::GetFullPath((Join-Path $fullTarget $relOs))
+            if (-not $targetFile.StartsWith($fullTargetWithSep, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (-not [System.IO.File]::Exists($targetFile)) { continue }
+
+            $backupFile = [System.IO.Path]::GetFullPath((Join-Path $backupDir $relOs))
+            $backupParent = [System.IO.Path]::GetDirectoryName($backupFile)
+            if (-not [string]::IsNullOrWhiteSpace($backupParent)) {
+                New-Item -ItemType Directory -Force -Path $backupParent | Out-Null
+            }
+
+            [System.IO.File]::Move($targetFile, $backupFile)
+            $movedToBackup.Add($rel) | Out-Null
+        }
+
+        foreach ($rel in $stagedEntries) {
+            $relOs = $rel.Replace('/', '\')
+            $stagedFile = [System.IO.Path]::GetFullPath((Join-Path $localStagingDir $relOs))
+            $targetFile = [System.IO.Path]::GetFullPath((Join-Path $fullTarget $relOs))
+            $targetParent = [System.IO.Path]::GetDirectoryName($targetFile)
+            if (-not [string]::IsNullOrWhiteSpace($targetParent)) {
+                New-Item -ItemType Directory -Force -Path $targetParent | Out-Null
+            }
+
+            [System.IO.File]::Move($stagedFile, $targetFile)
+            $movedToTarget.Add($rel) | Out-Null
+        }
+
+        Remove-EmptyParentDirectories -RootDir $fullTarget -RelativePaths $movedToBackup.ToArray()
+        $swapped = $true
+    }
+    catch {
+        for ($i = $movedToTarget.Count - 1; $i -ge 0; $i--) {
+            $relOs = $movedToTarget[$i].Replace('/', '\')
+            $targetFile = Join-Path $fullTarget $relOs
+            $stagedFile = Join-Path $localStagingDir $relOs
+            try {
+                if ([System.IO.File]::Exists($targetFile)) {
+                    $sp = [System.IO.Path]::GetDirectoryName($stagedFile)
+                    if (-not [string]::IsNullOrWhiteSpace($sp)) { New-Item -ItemType Directory -Force -Path $sp | Out-Null }
+                    [System.IO.File]::Move($targetFile, $stagedFile)
+                }
+            }
+            catch {
+                try { if ([System.IO.File]::Exists($targetFile)) { [System.IO.File]::Delete($targetFile) } } catch { }
+            }
+        }
+
+        for ($i = $movedToBackup.Count - 1; $i -ge 0; $i--) {
+            $relOs = $movedToBackup[$i].Replace('/', '\')
+            $backupFile = Join-Path $backupDir $relOs
+            $targetFile = Join-Path $fullTarget $relOs
+            try {
+                if ([System.IO.File]::Exists($backupFile)) {
+                    $tp = [System.IO.Path]::GetDirectoryName($targetFile)
+                    if (-not [string]::IsNullOrWhiteSpace($tp)) { New-Item -ItemType Directory -Force -Path $tp | Out-Null }
+                    [System.IO.File]::Move($backupFile, $targetFile)
+                }
+            }
+            catch { }
+        }
+
+        Remove-EmptyParentDirectories -RootDir $fullTarget -RelativePaths $movedToTarget.ToArray()
+        throw "Atomic bundle swap into '$fullTarget' failed and was rolled back: $($_.Exception.Message)"
+    }
+    finally {
+        Remove-DirectoryNoFollow -Path $localStagingDir
+        if ($swapped) {
+            Remove-DirectoryNoFollow -Path $backupDir
+        }
+        else {
+            try {
+                if ([System.IO.Directory]::Exists($backupDir) -and
+                    [System.IO.Directory]::GetFileSystemEntries($backupDir).Length -eq 0) {
+                    [System.IO.Directory]::Delete($backupDir, $false)
+                }
+            }
+            catch { }
+        }
+    }
+}
+
 function Wait-HaspraDaemonVersion {
     param(
         [string]$ProbeBaseUrl,
@@ -698,7 +1219,7 @@ function Wait-HaspraDaemonVersion {
         return [PSCustomObject]@{
             Verified        = $false
             ObservedVersion = "v$lastObserved"
-            ErrorMessage    = "Daemon version mismatch on ${ProbeBaseUrl}: running v$lastObserved, expected v$normalizedExpected. An older Haspra process may still be holding the Admin port; run 'haspra service restart'."
+            ErrorMessage    = "Daemon version mismatch on ${ProbeBaseUrl}: running v$lastObserved, expected v$normalizedExpected. If an older Haspra version is still running, stop it once and re-run 'haspra service install'."
         }
     }
 
@@ -753,7 +1274,7 @@ if ([string]::IsNullOrWhiteSpace($tagName)) {
     throw "Could not determine release tag from $apiUrl."
 }
 
-$assetName = 'haspra-win-x64.zip'
+$assetName = 'haspra-win-x64-bundle.zip'
 $sumsName = 'SHA256SUMS.txt'
 
 $zipAsset = $release.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
@@ -783,7 +1304,7 @@ try {
     $sumsContent = Get-Content -Path $sumsPath
     $expectedHash = $null
     foreach ($line in $sumsContent) {
-        if ($line -match '^\s*([0-9a-fA-F]{64})\s+[\*\./]*haspra-win-x64\.zip\s*$') {
+        if ($line -match '^\s*([0-9a-fA-F]{64})\s+[\*\./]*haspra-win-x64-bundle\.zip\s*$') {
             $expectedHash = $Matches[1].ToLowerInvariant()
             break
         }
@@ -800,61 +1321,42 @@ try {
     Write-Host "SHA-256 verified: $actualHash" -ForegroundColor Green
 
     $targetExe = Join-Path $InstallDir 'haspra.exe'
+    $expectedDaemonExe = Join-Path $InstallDir 'haspraw.exe'
     $isUpgrade = Test-Path $targetExe
 
     $queryRes = Invoke-SchtasksSafe -Arguments @('/Query', '/TN', 'HaspraDaemon', '/FO', 'CSV', '/NH')
     $hasDaemonTask = ($queryRes.ExitCode -eq 0)
     $taskReportsRunning = $hasDaemonTask -and ($queryRes.Output -match '"Running"')
-    $runningBeforeSwap = Get-RunningHaspraInstallDirProcesses -TargetInstallDir $InstallDir
-    $hasOrphanInInstallDir = ($runningBeforeSwap.Processes.Count -gt 0)
 
-    if ($hasDaemonTask -and ($taskReportsRunning -or $hasOrphanInInstallDir -or $runningBeforeSwap.HadAccessError)) {
+    $taskXmlText = $null
+    if ($hasDaemonTask) {
+        $xmlRes = Invoke-SchtasksSafe -Arguments @('/Query', '/TN', 'HaspraDaemon', '/XML')
+        if ($xmlRes.ExitCode -eq 0) {
+            $taskXmlText = $xmlRes.Output
+        }
+    }
+
+    $shutdownEventName = Get-HaspraShutdownEventName
+    $probeUrl = Resolve-HaspraAdminProbeUrl
+    $eventOpenBeforeSwap = Test-HaspraShutdownEventOpen -EventName $shutdownEventName
+    $adminHealthyBeforeSwap = $false
+    if ($hasDaemonTask -and (-not $taskReportsRunning) -and (-not $eventOpenBeforeSwap)) {
+        $preProbe = Invoke-LoopbackJsonGet -Url "$probeUrl/admin/api/health" -TimeoutMs 750
+        $adminHealthyBeforeSwap = ($preProbe.StatusCode -eq 200)
+    }
+
+    if ($hasDaemonTask -and ($taskReportsRunning -or $eventOpenBeforeSwap -or $adminHealthyBeforeSwap)) {
         $wasDaemonRunning = $true
-        Write-Host 'Stopping running HaspraDaemon scheduled task and daemon process...' -ForegroundColor Yellow
-        $null = Invoke-SchtasksSafe -Arguments @('/End', '/TN', 'HaspraDaemon')
-        Start-Sleep -Milliseconds 500
-        $stopRes = Stop-HaspraInstallDirProcesses -TargetInstallDir $InstallDir -TimeoutSeconds 5
-        if ($stopRes.HadFailure) {
-            Write-Warning 'Some existing Haspra processes could not be stopped cleanly before upgrade. The upgraded daemon may fail to bind its ports.'
-        }
+        Write-Host 'Stopping running HaspraDaemon gracefully before upgrade...' -ForegroundColor Yellow
+        $null = Stop-HaspraDaemonGracefully -HasDaemonTask $true
     }
-    elseif ($hasOrphanInInstallDir) {
-        Write-Host "Stopping running Haspra process(es) in '$InstallDir' before upgrade..." -ForegroundColor Yellow
-        $stopRes = Stop-HaspraInstallDirProcesses -TargetInstallDir $InstallDir -TimeoutSeconds 5
-        if ($stopRes.HadFailure) {
-            Write-Warning 'Some existing Haspra processes could not be stopped cleanly before upgrade.'
-        }
+    elseif ($eventOpenBeforeSwap) {
+        Write-Host 'Stopping running Haspra daemon gracefully before upgrade...' -ForegroundColor Yellow
+        $null = Stop-HaspraDaemonGracefully -HasDaemonTask $false
     }
 
-    New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
-    Expand-Archive -Path $zipPath -DestinationPath $stageDir -Force
-
-    $stagedExe = Join-Path $stageDir 'haspra.exe'
-    if (-not (Test-Path $stagedExe)) {
-        throw "Extracted archive did not contain 'haspra.exe'."
-    }
-
-    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-
-    if (Test-Path $targetExe) {
-        $oldExe = "$targetExe.old"
-        if (Test-Path $oldExe) {
-            Remove-Item -Path $oldExe -Force -ErrorAction SilentlyContinue
-        }
-        try {
-            Move-Item -Path $stagedExe -Destination $targetExe -Force
-        }
-        catch {
-            if (Test-Path $oldExe) {
-                $oldExe = "$targetExe.$([Guid]::NewGuid().ToString('N')).old"
-            }
-            Move-Item -Path $targetExe -Destination $oldExe -Force
-            Move-Item -Path $stagedExe -Destination $targetExe -Force
-        }
-    }
-    else {
-        Move-Item -Path $stagedExe -Destination $targetExe -Force
-    }
+    $manifestFiles = Expand-HaspraBundleZipSafe -ZipPath $zipPath -DestinationDir $stageDir
+    Invoke-AtomicBundleSwap -StagedDir $stageDir -TargetDir $InstallDir -NewManifestFiles $manifestFiles
 
     $normalizedDir = $InstallDir.TrimEnd('\')
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -890,14 +1392,45 @@ try {
         $env:Path = "$InstallDir;$env:Path"
     }
 
-    if ($wasDaemonRunning) {
+    $needsTaskMigration = $hasDaemonTask -and (Test-NeedsLegacyDaemonTaskMigration -TaskXml $taskXmlText -ExpectedDaemonExe $expectedDaemonExe)
+
+    if ($needsTaskMigration) {
+        Write-Host 'Migrating HaspraDaemon scheduled task to native haspraw.exe...' -ForegroundColor Cyan
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $targetExe service install
+            $migrateExit = $LASTEXITCODE
+        }
+        finally {
+            $ErrorActionPreference = $prevEap
+        }
+
+        if ($migrateExit -ne 0) {
+            Write-Warning "Failed to migrate HaspraDaemon scheduled task automatically (exit $migrateExit). Run 'haspra service install' manually."
+        }
+        else {
+            $verifyRes = Wait-HaspraDaemonVersion -ProbeBaseUrl $probeUrl -ExpectedVersion $tagName -TimeoutSeconds 8
+            if ($verifyRes.Verified) {
+                if (-not [string]::IsNullOrWhiteSpace($verifyRes.ObservedVersion)) {
+                    Write-Host "Migrated and started HaspraDaemon (verified running $($verifyRes.ObservedVersion))." -ForegroundColor Green
+                }
+                else {
+                    Write-Host 'Migrated and started HaspraDaemon (verified healthy).' -ForegroundColor Green
+                }
+            }
+            else {
+                Write-Warning "HaspraDaemon verification after migration failed: $($verifyRes.ErrorMessage)"
+            }
+        }
+    }
+    elseif ($wasDaemonRunning) {
         Write-Host 'Restarting HaspraDaemon scheduled task...' -ForegroundColor Cyan
         $runRes = Invoke-SchtasksSafe -Arguments @('/Run', '/TN', 'HaspraDaemon')
         if ($runRes.ExitCode -ne 0) {
             Write-Warning "Failed to restart HaspraDaemon automatically: $($runRes.Output.Trim())"
         }
         else {
-            $probeUrl = Resolve-HaspraAdminProbeUrl
             $verifyRes = Wait-HaspraDaemonVersion -ProbeBaseUrl $probeUrl -ExpectedVersion $tagName -TimeoutSeconds 8
             if ($verifyRes.Verified) {
                 if (-not [string]::IsNullOrWhiteSpace($verifyRes.ObservedVersion)) {
@@ -923,7 +1456,5 @@ try {
     }
 }
 finally {
-    if (Test-Path $tempDir) {
-        Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
+    Remove-DirectoryNoFollow -Path $tempDir
 }

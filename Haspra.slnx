@@ -4,6 +4,7 @@
     <Project Path="src/Haspra.Execution/Haspra.Execution.csproj" />
     <Project Path="src/Haspra.Host/Haspra.Host.csproj" />
     <Project Path="src/Haspra.Security/Haspra.Security.csproj" />
+    <Project Path="src/Haspra.WinHost/Haspra.WinHost.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Haspra.Tests/Haspra.Tests.csproj" />

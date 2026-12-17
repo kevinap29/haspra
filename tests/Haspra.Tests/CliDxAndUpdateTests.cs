@@ -11,9 +11,11 @@ using Haspra.Core;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Host.Cli;
+using Haspra.Host.Services;
 using Haspra.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -546,7 +548,7 @@ public sealed class CliDxAndUpdateTests : IDisposable
     {
         // 1. Direct generator validation: Windows Task XML (UTF-16 declaration matching UTF-16LE bytes for schtasks/MSXML6 + UserId in LogonTrigger & Principal)
         var winXml = ServiceManagerCommand.BuildWindowsTaskXml(
-            @"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe",
+            @"C:\Users\dev\AppData\Local\Haspra\bin\haspraw.exe",
             string.Empty,
             "Haspra Daemon",
             @"C:\Users\dev\AppData\Local\Haspra\bin",
@@ -570,35 +572,38 @@ public sealed class CliDxAndUpdateTests : IDisposable
         Assert.Equal(["UserId", "LogonType", "RunLevel"], principalElements);
         Assert.Equal(@"WORKSTATION\dev", principal.Element(ns + "UserId")?.Value);
         Assert.Equal("LeastPrivilege", principal.Element(ns + "RunLevel")?.Value);
-        Assert.Equal("true", winDoc.Descendants(ns + "Hidden").Single().Value);
+        Assert.Equal("false", winDoc.Descendants(ns + "Hidden").Single().Value);
         var execCommand = Assert.Single(winDoc.Descendants(ns + "Command"));
-        var execArguments = Assert.Single(winDoc.Descendants(ns + "Arguments"));
-        Assert.Equal(ServiceManagerCommand.WindowsHeadlessHostCommand, execCommand.Value);
-        Assert.Equal("--headless \"C:\\Users\\dev\\AppData\\Local\\Haspra\\bin\\haspra.exe\"", execArguments.Value);
-        Assert.DoesNotContain("<Command>conhost.exe</Command>", winXml, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(@"C:\Users\dev\AppData\Local\Haspra\bin\haspraw.exe", execCommand.Value);
+        Assert.Empty(winDoc.Descendants(ns + "Arguments"));
+        Assert.DoesNotContain("conhost.exe", winXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("--headless", winXml, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("false", winDoc.Descendants(ns + "DisallowStartIfOnBatteries").Single().Value);
         Assert.Equal("false", winDoc.Descendants(ns + "StopIfGoingOnBatteries").Single().Value);
         Assert.Equal("PT0S", winDoc.Descendants(ns + "ExecutionTimeLimit").Single().Value);
         Assert.Equal("PT1M", winDoc.Descendants(ns + "RestartOnFailure").Single().Element(ns + "Interval")?.Value);
         Assert.Equal("3", winDoc.Descendants(ns + "RestartOnFailure").Single().Element(ns + "Count")?.Value);
 
-        // 1b. Direct generator with hiddenConsole: false emits direct <Command> and omits empty <Arguments>
-        var directWinXml = ServiceManagerCommand.BuildWindowsTaskXml(
-            @"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe",
-            string.Empty,
-            "Haspra Daemon Direct",
-            @"C:\Users\dev\AppData\Local\Haspra\bin",
-            userId: @"WORKSTATION\dev",
-            hiddenConsole: false);
-        XDocument directWinDoc;
-        using (var directStream = new MemoryStream(Encoding.Unicode.GetBytes(directWinXml)))
+        // 1b. Direct generator for cloudflared tunnel emits direct <Command> and <Arguments>, <Hidden>false</Hidden>
+        var tunnelWinXml = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Program Files\cloudflared\cloudflared.exe",
+            "tunnel run haspra-prod-01",
+            "Haspra Cloudflare Tunnel",
+            userId: @"WORKSTATION\dev");
+        XDocument tunnelWinDoc;
+        using (var tunnelStream = new MemoryStream(Encoding.Unicode.GetBytes(tunnelWinXml)))
         {
-            directWinDoc = XDocument.Load(directStream);
+            tunnelWinDoc = XDocument.Load(tunnelStream);
         }
+        Assert.Equal("false", tunnelWinDoc.Descendants(ns + "Hidden").Single().Value);
         Assert.Equal(
-            @"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe",
-            Assert.Single(directWinDoc.Descendants(ns + "Command")).Value);
-        Assert.Empty(directWinDoc.Descendants(ns + "Arguments"));
+            @"C:\Program Files\cloudflared\cloudflared.exe",
+            Assert.Single(tunnelWinDoc.Descendants(ns + "Command")).Value);
+        Assert.Equal(
+            "tunnel run haspra-prod-01",
+            Assert.Single(tunnelWinDoc.Descendants(ns + "Arguments")).Value);
+        Assert.DoesNotContain("conhost.exe", tunnelWinXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("--headless", tunnelWinXml, StringComparison.OrdinalIgnoreCase);
 
         // 1c. Reject double-quote, trailing backslash, and control characters in executablePath (command-line breakout prevention)
         Assert.Throws<ArgumentException>(() => ServiceManagerCommand.BuildWindowsTaskXml(
@@ -735,10 +740,13 @@ public sealed class CliDxAndUpdateTests : IDisposable
             var text = outWin.ToString();
             Assert.Contains("HaspraDaemon", text, StringComparison.Ordinal);
             Assert.Contains("HaspraCloudflared", text, StringComparison.Ordinal);
-            Assert.Contains(ServiceManagerCommand.WindowsHeadlessHostCommand, text, StringComparison.Ordinal);
-            Assert.Contains("--headless \"C:\\Haspra\\haspra.exe\"", text, StringComparison.Ordinal);
-            Assert.Contains("--headless \"cloudflared.exe\" tunnel run haspra-prod-01", text, StringComparison.Ordinal);
-            Assert.DoesNotContain("<Command>conhost.exe</Command>", text, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("<Hidden>false</Hidden>", text, StringComparison.Ordinal);
+            Assert.Contains(@"<Command>C:\Haspra\haspraw.exe</Command>", text, StringComparison.Ordinal);
+            Assert.Contains("<Command>cloudflared.exe</Command>", text, StringComparison.Ordinal);
+            Assert.Contains("<Arguments>tunnel run haspra-prod-01</Arguments>", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("<Hidden>true</Hidden>", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("conhost.exe", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("--headless", text, StringComparison.OrdinalIgnoreCase);
         }
 
         using (var outLin = new StringWriter())
@@ -813,7 +821,7 @@ public sealed class CliDxAndUpdateTests : IDisposable
             html_url = "https://github.com/kevinap29/haspra/releases/tag/v0.9.0",
             assets = new[]
             {
-                new { name = "haspra-win-x64.zip", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" },
+                new { name = "haspra-win-x64-bundle.zip", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip" },
                 new { name = "SHA256SUMS.txt", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt" }
             }
         });
@@ -896,14 +904,21 @@ public sealed class CliDxAndUpdateTests : IDisposable
     {
         var oldBytes = Encoding.UTF8.GetBytes("OLD_HASPRA_BINARY_v0.3.2");
         var newWinBytes = Encoding.UTF8.GetBytes("NEW_HASPRA_WINDOWS_BINARY_v0.9.0");
+        var newWinDaemonBytes = Encoding.UTF8.GetBytes("NEW_HASPRAW_WINDOWS_DAEMON_v0.9.0");
+        var newCoreDllBytes = Encoding.UTF8.GetBytes("HASPRA_CORE_DLL_v0.9.0");
+        var newSqliteDllBytes = Encoding.UTF8.GetBytes("E_SQLITE3_NATIVE_v0.9.0");
         var newLinBytes = Encoding.UTF8.GetBytes("NEW_HASPRA_LINUX_BINARY_v0.9.0");
 
-        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newWinBytes));
+        var zipBytes = CreateZipArchiveBytes(
+            ("haspra.exe", newWinBytes),
+            ("haspraw.exe", newWinDaemonBytes),
+            ("Haspra.Core.dll", newCoreDllBytes),
+            ("runtimes/win-x64/native/e_sqlite3.dll", newSqliteDllBytes));
         var tarGzBytes = CreateTarGzArchiveBytes(("haspra", newLinBytes));
 
         var zipSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
         var tarSha = Convert.ToHexStringLower(SHA256.HashData(tarGzBytes));
-        var sumsText = $"{zipSha}  haspra-win-x64.zip\n{tarSha}  haspra-linux-x64.tar.gz\n";
+        var sumsText = $"{zipSha}  haspra-win-x64-bundle.zip\n{tarSha}  haspra-linux-x64.tar.gz\n";
 
         var releaseJson = JsonSerializer.Serialize(new
         {
@@ -913,9 +928,9 @@ public sealed class CliDxAndUpdateTests : IDisposable
             {
                 new
                 {
-                    name = "haspra-win-x64.zip",
+                    name = "haspra-win-x64-bundle.zip",
                     url = "https://api.github.com/repos/kevinap29/haspra/releases/assets/201",
-                    browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip"
+                    browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip"
                 },
                 new
                 {
@@ -950,13 +965,13 @@ public sealed class CliDxAndUpdateTests : IDisposable
             Assert.DoesNotContain(req.Headers.Accept, h => h.MediaType == "application/vnd.github+json");
             Assert.False(req.Headers.Contains("X-GitHub-Api-Version"));
 
-            if (uri.EndsWith("haspra-win-x64.zip", StringComparison.Ordinal))
+            if (uri.EndsWith("haspra-win-x64-bundle.zip", StringComparison.Ordinal))
             {
                 // Exercise trusted redirect hop: github.com -> release-assets.githubusercontent.com
                 if (req.RequestUri.Host == "github.com")
                 {
                     var redirect = new HttpResponseMessage(HttpStatusCode.Found);
-                    redirect.Headers.Location = new Uri("https://release-assets.githubusercontent.com/dl/haspra-win-x64.zip");
+                    redirect.Headers.Location = new Uri("https://release-assets.githubusercontent.com/dl/haspra-win-x64-bundle.zip");
                     return redirect;
                 }
 
@@ -976,10 +991,19 @@ public sealed class CliDxAndUpdateTests : IDisposable
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         });
 
-        // Case A: Windows .zip update -> atomic swap via .old backup + CleanupStaleBackupBinary
-        var targetWinExe = Path.Combine(_tempRoot, "bin-win", "haspra.exe");
-        Directory.CreateDirectory(Path.GetDirectoryName(targetWinExe)!);
+        // Case A: Windows multi-file bundle update -> manifest-tracked atomic swap preserving unrelated user files
+        var winBinDir = Path.Combine(_tempRoot, "bin-win");
+        var targetWinExe = Path.Combine(winBinDir, "haspra.exe");
+        var targetWinDaemonExe = Path.Combine(winBinDir, "haspraw.exe");
+        var unrelatedUserFile = Path.Combine(winBinDir, "user-notes.txt");
+        var obsoleteOldDll = Path.Combine(winBinDir, "obsolete-v048.dll");
+        Directory.CreateDirectory(winBinDir);
         await File.WriteAllBytesAsync(targetWinExe, oldBytes);
+        await File.WriteAllTextAsync(unrelatedUserFile, "KEEP_ME_SAFE");
+        await File.WriteAllBytesAsync(obsoleteOldDll, Encoding.UTF8.GetBytes("OLD_DLL"));
+        await File.WriteAllTextAsync(
+            Path.Combine(winBinDir, SelfUpdateCommand.BundleManifestFileName),
+            """{"schemaVersion":1,"files":["haspra.exe","obsolete-v048.dll"]}""");
 
         using (var outWin = new StringWriter())
         using (var errWin = new StringWriter())
@@ -997,12 +1021,13 @@ public sealed class CliDxAndUpdateTests : IDisposable
             Assert.Equal(string.Empty, errWin.ToString());
             Assert.Contains("SHA-256 verified", outWin.ToString(), StringComparison.Ordinal);
             Assert.Equal(newWinBytes, await File.ReadAllBytesAsync(targetWinExe));
-            Assert.True(File.Exists(targetWinExe + ".old"));
-            Assert.Equal(oldBytes, await File.ReadAllBytesAsync(targetWinExe + ".old"));
-
-            // Startup cleanup removes stale .old backup
-            SelfUpdateCommand.CleanupStaleBackupBinary(targetWinExe);
-            Assert.False(File.Exists(targetWinExe + ".old"));
+            Assert.Equal(newWinDaemonBytes, await File.ReadAllBytesAsync(targetWinDaemonExe));
+            Assert.Equal(newCoreDllBytes, await File.ReadAllBytesAsync(Path.Combine(winBinDir, "Haspra.Core.dll")));
+            Assert.Equal(newSqliteDllBytes, await File.ReadAllBytesAsync(Path.Combine(winBinDir, "runtimes", "win-x64", "native", "e_sqlite3.dll")));
+            Assert.True(File.Exists(Path.Combine(winBinDir, SelfUpdateCommand.BundleManifestFileName)));
+            Assert.False(File.Exists(obsoleteOldDll));
+            Assert.True(File.Exists(unrelatedUserFile));
+            Assert.Equal("KEEP_ME_SAFE", await File.ReadAllTextAsync(unrelatedUserFile));
         }
 
         // Case B: Linux .tar.gz update -> atomic replacement
@@ -1039,18 +1064,20 @@ public sealed class CliDxAndUpdateTests : IDisposable
         await File.WriteAllBytesAsync(targetWinExe, originalBytes);
         await File.WriteAllBytesAsync(targetLinBin, originalBytes);
 
-        var validZip = CreateZipArchiveBytes(("haspra.exe", Encoding.UTF8.GetBytes("TAMPERED_PAYLOAD")));
+        var validZip = CreateZipArchiveBytes(
+            ("haspra.exe", Encoding.UTF8.GetBytes("TAMPERED_PAYLOAD")),
+            ("haspraw.exe", Encoding.UTF8.GetBytes("TAMPERED_DAEMON")));
 
         // 1. SHA-256 Mismatch
         {
             var badHash = new string('a', 64);
             using var handler = BuildReleaseMockHandler(
                 "v0.9.0",
-                assetName: "haspra-win-x64.zip",
-                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+                assetName: "haspra-win-x64-bundle.zip",
+                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip",
                 assetBytes: validZip,
                 sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
-                sumsText: $"{badHash}  haspra-win-x64.zip\n");
+                sumsText: $"{badHash}  haspra-win-x64-bundle.zip\n");
 
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
@@ -1068,18 +1095,18 @@ public sealed class CliDxAndUpdateTests : IDisposable
         // 2. Untrusted download host (and non-HTTPS)
         foreach (var badUrl in new[]
         {
-            "https://evil.example.com/haspra-win-x64.zip",
-            "http://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip"
+            "https://evil.example.com/haspra-win-x64-bundle.zip",
+            "http://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip"
         })
         {
             var goodHash = Convert.ToHexStringLower(SHA256.HashData(validZip));
             using var handler = BuildReleaseMockHandler(
                 "v0.9.0",
-                assetName: "haspra-win-x64.zip",
+                assetName: "haspra-win-x64-bundle.zip",
                 assetUrl: badUrl,
                 assetBytes: validZip,
                 sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
-                sumsText: $"{goodHash}  haspra-win-x64.zip\n");
+                sumsText: $"{goodHash}  haspra-win-x64-bundle.zip\n");
 
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
@@ -1102,7 +1129,7 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 tag_name = "v0.9.0",
                 assets = new[]
                 {
-                    new { name = "haspra-win-x64.zip", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" },
+                    new { name = "haspra-win-x64-bundle.zip", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip" },
                     new { name = "SHA256SUMS.txt", browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt" }
                 }
             });
@@ -1112,7 +1139,7 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 if (u.EndsWith("/releases/latest", StringComparison.Ordinal))
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(releaseJson, Encoding.UTF8, "application/json") };
                 if (u.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
-                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{goodHash}  haspra-win-x64.zip\n", Encoding.UTF8, "text/plain") };
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{goodHash}  haspra-win-x64-bundle.zip\n", Encoding.UTF8, "text/plain") };
                 var redirect = new HttpResponseMessage(HttpStatusCode.Found);
                 redirect.Headers.Location = new Uri("https://attacker.invalid/evil.zip");
                 return redirect;
@@ -1135,8 +1162,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
         {
             using var handler = BuildReleaseMockHandler(
                 "v0.9.0",
-                assetName: "haspra-win-x64.zip",
-                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+                assetName: "haspra-win-x64-bundle.zip",
+                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip",
                 assetBytes: validZip,
                 sumsUrl: null,
                 sumsText: null);
@@ -1154,20 +1181,21 @@ public sealed class CliDxAndUpdateTests : IDisposable
             Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
         }
 
-        // 5. Zip-Slip attack inside .zip archive (even with valid SHA-256!)
+        // 5. Zip-Slip attack inside .zip bundle archive (even with valid SHA-256!)
         {
             var zipSlipArchive = CreateZipArchiveBytes(
                 ("haspra.exe", Encoding.UTF8.GetBytes("LEGIT_LOOKING")),
+                ("haspraw.exe", Encoding.UTF8.GetBytes("LEGIT_DAEMON")),
                 ("../evil.exe", Encoding.UTF8.GetBytes("PWNED")));
             var zipSlipHash = Convert.ToHexStringLower(SHA256.HashData(zipSlipArchive));
 
             using var handler = BuildReleaseMockHandler(
                 "v0.9.0",
-                assetName: "haspra-win-x64.zip",
-                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+                assetName: "haspra-win-x64-bundle.zip",
+                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip",
                 assetBytes: zipSlipArchive,
                 sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
-                sumsText: $"{zipSlipHash}  haspra-win-x64.zip\n");
+                sumsText: $"{zipSlipHash}  haspra-win-x64-bundle.zip\n");
 
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
@@ -1181,6 +1209,87 @@ public sealed class CliDxAndUpdateTests : IDisposable
             Assert.Contains("Zip-Slip", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
             Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
         }
+
+        // 5b. Missing required haspraw.exe in Windows bundle -> fail closed
+        {
+            var incompleteZip = CreateZipArchiveBytes(("haspra.exe", Encoding.UTF8.GetBytes("ONLY_CLI")));
+            var incompleteHash = Convert.ToHexStringLower(SHA256.HashData(incompleteZip));
+
+            using var handler = BuildReleaseMockHandler(
+                "v0.9.0",
+                assetName: "haspra-win-x64-bundle.zip",
+                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip",
+                assetBytes: incompleteZip,
+                sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
+                sumsText: $"{incompleteHash}  haspra-win-x64-bundle.zip\n");
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"], stdout, stderr, CancellationToken.None,
+                httpHandler: handler, currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64",
+                githubTokenOverride: "");
+
+            Assert.Equal(1, exit);
+            Assert.Contains("haspraw.exe", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // 5c. Unix symlink inside ZIP bundle -> fail closed
+        {
+            var symlinkZip = CreateZipArchiveBytesWithSymlink(
+                "evil-link.dll",
+                ("haspra.exe", Encoding.UTF8.GetBytes("CLI")),
+                ("haspraw.exe", Encoding.UTF8.GetBytes("DAEMON")));
+            var symlinkHash = Convert.ToHexStringLower(SHA256.HashData(symlinkZip));
+
+            using var handler = BuildReleaseMockHandler(
+                "v0.9.0",
+                assetName: "haspra-win-x64-bundle.zip",
+                assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip",
+                assetBytes: symlinkZip,
+                sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
+                sumsText: $"{symlinkHash}  haspra-win-x64-bundle.zip\n");
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var exit = await SelfUpdateCommand.ExecuteAsync(
+                ["update"], stdout, stderr, CancellationToken.None,
+                httpHandler: handler, currentVersionOverride: "0.3.2",
+                targetExecutablePathOverride: targetWinExe, targetRidOverride: "win-x64",
+                githubTokenOverride: "");
+
+            Assert.Equal(1, exit);
+            Assert.Contains("symbolic link", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(originalBytes, await File.ReadAllBytesAsync(targetWinExe));
+        }
+
+        // 5d. Duplicate normalized path inside ZIP bundle -> fail closed
+        {
+            var dupZip = CreateZipArchiveBytes(
+                ("haspra.exe", Encoding.UTF8.GetBytes("CLI")),
+                ("haspraw.exe", Encoding.UTF8.GetBytes("DAEMON")),
+                ("lib.dll", Encoding.UTF8.GetBytes("A")),
+                ("LIB.DLL", Encoding.UTF8.GetBytes("B")));
+            var dupZipPath = Path.Combine(_tempRoot, "dup-bundle.zip");
+            await File.WriteAllBytesAsync(dupZipPath, dupZip);
+            var dupOutcome = await SelfUpdateCommand.ExtractBundleFromZipAsync(
+                dupZipPath,
+                Path.Combine(_tempRoot, "dup-stage"),
+                CancellationToken.None);
+            Assert.False(dupOutcome.Success);
+            Assert.Contains("duplicate", dupOutcome.Error ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 5e. Unsafe bundle swap target directory guard
+        Assert.True(SelfUpdateCommand.IsUnsafeBundleTargetDirectory(@"C:\"));
+        Assert.True(SelfUpdateCommand.IsUnsafeBundleTargetDirectory(@"C:\Windows"));
+        Assert.True(SelfUpdateCommand.IsUnsafeBundleTargetDirectory(@"C:\Windows\System32"));
+        Assert.True(SelfUpdateCommand.IsUnsafeBundleTargetDirectory(@"C:\Program Files"));
+        Assert.True(SelfUpdateCommand.IsUnsafeBundleTargetDirectory(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
+        Assert.False(SelfUpdateCommand.IsUnsafeBundleTargetDirectory(Path.Combine(_tempRoot, "safe-install-dir")));
+        Assert.False(SelfUpdateCommand.IsUnsafeBundleTargetDirectory(@"C:\Program Files\Haspra"));
 
         // 6. Zip-Slip attack inside .tar.gz archive (trailing malicious entry AFTER valid haspra!)
         {
@@ -1217,9 +1326,10 @@ public sealed class CliDxAndUpdateTests : IDisposable
         const string testToken = "ghp_test_private_token_12345";
         var oldBytes = Encoding.UTF8.GetBytes("OLD_HASPRA_BINARY_v0.3.2");
         var newWinBytes = Encoding.UTF8.GetBytes("NEW_PRIVATE_HASPRA_BINARY_v0.9.0");
-        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newWinBytes));
+        var newDaemonBytes = Encoding.UTF8.GetBytes("NEW_PRIVATE_HASPRAW_BINARY_v0.9.0");
+        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newWinBytes), ("haspraw.exe", newDaemonBytes));
         var zipSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
-        var sumsText = $"{zipSha}  haspra-win-x64.zip\n";
+        var sumsText = $"{zipSha}  haspra-win-x64-bundle.zip\n";
 
         var checksumsApiUrl = "https://api.github.com/repos/kevinap29/haspra/releases/assets/101";
         var zipApiUrl = "https://api.github.com/repos/kevinap29/haspra/releases/assets/102";
@@ -1240,9 +1350,9 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 },
                 new
                 {
-                    name = "haspra-win-x64.zip",
+                    name = "haspra-win-x64-bundle.zip",
                     url = zipApiUrl,
-                    browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip"
+                    browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip"
                 }
             }
         });
@@ -1358,7 +1468,9 @@ public sealed class CliDxAndUpdateTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(targetWinExe)!);
         await File.WriteAllBytesAsync(targetWinExe, originalBytes);
 
-        var validZip = CreateZipArchiveBytes(("haspra.exe", Encoding.UTF8.GetBytes("NEW_PAYLOAD")));
+        var validZip = CreateZipArchiveBytes(
+            ("haspra.exe", Encoding.UTF8.GetBytes("NEW_PAYLOAD")),
+            ("haspraw.exe", Encoding.UTF8.GetBytes("NEW_DAEMON")));
         var goodHash = Convert.ToHexStringLower(SHA256.HashData(validZip));
         var checksumsApiUrl = "https://api.github.com/repos/kevinap29/haspra/releases/assets/101";
         var zipApiUrl = "https://api.github.com/repos/kevinap29/haspra/releases/assets/102";
@@ -1373,7 +1485,7 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 assets = new[]
                 {
                     new { name = "SHA256SUMS.txt", url = checksumsApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt" },
-                    new { name = "haspra-win-x64.zip", url = zipApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" }
+                    new { name = "haspra-win-x64-bundle.zip", url = zipApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip" }
                 }
             });
 
@@ -1406,7 +1518,7 @@ public sealed class CliDxAndUpdateTests : IDisposable
                     Assert.Null(req.Headers.Authorization);
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
-                        Content = new StringContent($"{goodHash}  haspra-win-x64.zip\n", Encoding.UTF8, "text/plain")
+                        Content = new StringContent($"{goodHash}  haspra-win-x64-bundle.zip\n", Encoding.UTF8, "text/plain")
                     };
                 }
 
@@ -1556,7 +1668,7 @@ public sealed class CliDxAndUpdateTests : IDisposable
                 assets = new[]
                 {
                     new { name = "SHA256SUMS.txt", url = checksumsApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt" },
-                    new { name = "haspra-win-x64.zip", url = zipApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip" }
+                    new { name = "haspra-win-x64-bundle.zip", url = zipApiUrl, browser_download_url = "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip" }
                 }
             });
 
@@ -1688,7 +1800,8 @@ public sealed class CliDxAndUpdateTests : IDisposable
     {
         var oldBytes = Encoding.UTF8.GetBytes("OLD_HASPRA_BINARY_v0.3.2");
         var newWinBytes = Encoding.UTF8.GetBytes("NEW_HASPRA_BINARY_v0.9.0");
-        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newWinBytes));
+        var newDaemonBytes = Encoding.UTF8.GetBytes("NEW_HASPRAW_BINARY_v0.9.0");
+        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newWinBytes), ("haspraw.exe", newDaemonBytes));
         var zipSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
 
         var targetWinExe = Path.Combine(_tempRoot, "restart-matrix", "haspra.exe");
@@ -1696,11 +1809,11 @@ public sealed class CliDxAndUpdateTests : IDisposable
 
         using var handler = BuildReleaseMockHandler(
             "v0.9.0",
-            assetName: "haspra-win-x64.zip",
-            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+            assetName: "haspra-win-x64-bundle.zip",
+            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip",
             assetBytes: zipBytes,
             sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
-            sumsText: $"{zipSha}  haspra-win-x64.zip\n");
+            sumsText: $"{zipSha}  haspra-win-x64-bundle.zip\n");
 
         // Case 1: Default 'haspra update' (new version) calls restartServiceOverride once with quietWhenMissing == true
         {
@@ -1897,426 +2010,495 @@ public sealed class CliDxAndUpdateTests : IDisposable
     }
 
     [Fact]
-    public async Task SelfUpdate_WindowsLockedOldBackup_FallsBackToUniqueOldFile_AndCleanupRemovesAll()
+    public async Task SelfUpdate_WindowsBundleSwap_RollsBackAtomicallyOnFailure_AndCleanupRemovesStaleOldDirs()
     {
-        var v1Bytes = Encoding.UTF8.GetBytes("HASPRA_WIN_V1");
-        var v2Bytes = Encoding.UTF8.GetBytes("HASPRA_WIN_V2");
-        var v3Bytes = Encoding.UTF8.GetBytes("HASPRA_WIN_V3");
+        var v1Cli = Encoding.UTF8.GetBytes("HASPRA_CLI_V1");
+        var v1Daemon = Encoding.UTF8.GetBytes("HASPRAW_DAEMON_V1");
+        var v1Dll = Encoding.UTF8.GetBytes("SHARED_DLL_V1");
+        var v2Cli = Encoding.UTF8.GetBytes("HASPRA_CLI_V2");
+        var v2Daemon = Encoding.UTF8.GetBytes("HASPRAW_DAEMON_V2");
+        var v2Dll = Encoding.UTF8.GetBytes("SHARED_DLL_V2");
+        var v2Extra = Encoding.UTF8.GetBytes("EXTRA_NEW_DLL_V2");
 
-        var v2Zip = CreateZipArchiveBytes(("haspra.exe", v2Bytes));
-        var v2Sha = Convert.ToHexStringLower(SHA256.HashData(v2Zip));
-        var v3Zip = CreateZipArchiveBytes(("haspra.exe", v3Bytes));
-        var v3Sha = Convert.ToHexStringLower(SHA256.HashData(v3Zip));
-
-        var binDir = Path.Combine(_tempRoot, "win-locked-old");
+        var binDir = Path.Combine(_tempRoot, "win-bundle-rollback");
         Directory.CreateDirectory(binDir);
         var targetWinExe = Path.Combine(binDir, "haspra.exe");
-        await File.WriteAllBytesAsync(targetWinExe, v1Bytes);
+        var targetDaemonExe = Path.Combine(binDir, "haspraw.exe");
+        var targetSharedDll = Path.Combine(binDir, "shared.dll");
+        var userKeepFile = Path.Combine(binDir, "my-custom-file.txt");
 
-        // Update 1 (v0.3.2 -> v0.9.0): moves v1 to haspra.exe.old and installs v2
-        using (var handlerV2 = BuildReleaseMockHandler(
-            "v0.9.0",
-            assetName: "haspra-win-x64.zip",
-            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
-            assetBytes: v2Zip,
-            sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
-            sumsText: $"{v2Sha}  haspra-win-x64.zip\n"))
-        using (var stdout = new StringWriter())
-        using (var stderr = new StringWriter())
-        {
-            var exit1 = await SelfUpdateCommand.ExecuteAsync(
-                ["update", "--no-restart"],
-                stdout, stderr, CancellationToken.None,
-                httpHandler: handlerV2,
-                currentVersionOverride: "0.3.2",
-                targetExecutablePathOverride: targetWinExe,
-                targetRidOverride: "win-x64",
-                githubTokenOverride: "");
+        await File.WriteAllBytesAsync(targetWinExe, v1Cli);
+        await File.WriteAllBytesAsync(targetDaemonExe, v1Daemon);
+        await File.WriteAllBytesAsync(targetSharedDll, v1Dll);
+        await File.WriteAllTextAsync(userKeepFile, "DO_NOT_TOUCH");
+        await File.WriteAllTextAsync(
+            Path.Combine(binDir, SelfUpdateCommand.BundleManifestFileName),
+            """{"schemaVersion":1,"files":["haspra.exe","haspraw.exe","shared.dll"]}""");
 
-            Assert.Equal(0, exit1);
-            Assert.Equal(string.Empty, stderr.ToString());
-            Assert.Equal(v2Bytes, await File.ReadAllBytesAsync(targetWinExe));
-            Assert.True(File.Exists(targetWinExe + ".old"));
-        }
+        // Stage a valid v2 bundle
+        var stagedZipPath = Path.Combine(_tempRoot, "v2-bundle.zip");
+        await File.WriteAllBytesAsync(
+            stagedZipPath,
+            CreateZipArchiveBytes(
+                ("haspra.exe", v2Cli),
+                ("haspraw.exe", v2Daemon),
+                ("shared.dll", v2Dll),
+                ("new-only.dll", v2Extra)));
+        var stagedDir = Path.Combine(_tempRoot, "v2-staged");
+        var extractRes = await SelfUpdateCommand.ExtractBundleFromZipAsync(stagedZipPath, stagedDir, CancellationToken.None);
+        Assert.True(extractRes.Success);
 
-        string fallbackBackupPath;
-        using (var handlerV3 = BuildReleaseMockHandler(
-            "v0.9.1",
-            assetName: "haspra-win-x64.zip",
-            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.1/haspra-win-x64.zip",
-            assetBytes: v3Zip,
-            sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.1/SHA256SUMS.txt",
-            sumsText: $"{v3Sha}  haspra-win-x64.zip\n"))
-        using (var stdout = new StringWriter())
-        using (var stderr = new StringWriter())
-        {
-            if (OperatingSystem.IsWindows())
-            {
-                // Lock haspra.exe.old exclusively (simulating still-running old daemon process on Windows)
-                using var lockStream = new FileStream(targetWinExe + ".old", FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-
-                var exit2 = await SelfUpdateCommand.ExecuteAsync(
-                    ["update", "--no-restart"],
-                    stdout, stderr, CancellationToken.None,
-                    httpHandler: handlerV3,
-                    currentVersionOverride: "0.9.0",
-                    targetExecutablePathOverride: targetWinExe,
-                    targetRidOverride: "win-x64",
-                    githubTokenOverride: "");
-
-                Assert.Equal(0, exit2);
-                Assert.Equal(string.Empty, stderr.ToString());
-                Assert.Equal(v3Bytes, await File.ReadAllBytesAsync(targetWinExe));
-
-                var fallbackBackups = Directory.GetFiles(binDir, "haspra.exe.*.old");
-                fallbackBackupPath = Assert.Single(fallbackBackups);
-                Assert.Equal(v2Bytes, await File.ReadAllBytesAsync(fallbackBackupPath));
-            }
-            else
-            {
-                // On POSIX (Linux/macOS), FileShare.None advisory flock does not block unlink(); verify the second update
-                // succeeds cleanly and seed a simulated fallback sibling backup to verify CleanupStaleBackupBinary.
-                var exit2 = await SelfUpdateCommand.ExecuteAsync(
-                    ["update", "--no-restart"],
-                    stdout, stderr, CancellationToken.None,
-                    httpHandler: handlerV3,
-                    currentVersionOverride: "0.9.0",
-                    targetExecutablePathOverride: targetWinExe,
-                    targetRidOverride: "win-x64",
-                    githubTokenOverride: "");
-
-                Assert.Equal(0, exit2);
-                Assert.Equal(string.Empty, stderr.ToString());
-                Assert.Equal(v3Bytes, await File.ReadAllBytesAsync(targetWinExe));
-                Assert.True(File.Exists(targetWinExe + ".old"));
-
-                fallbackBackupPath = $"{targetWinExe}.{Guid.NewGuid():N}.old";
-                await File.WriteAllBytesAsync(fallbackBackupPath, v2Bytes);
-                Assert.True(File.Exists(fallbackBackupPath));
-            }
-        }
-
-        // After lock is released, CleanupStaleBackupBinary removes both haspra.exe.old and haspra.exe.<guid>.old
-        SelfUpdateCommand.CleanupStaleBackupBinary(targetWinExe);
-        Assert.False(File.Exists(targetWinExe + ".old"));
-        Assert.False(File.Exists(fallbackBackupPath));
-        Assert.Empty(Directory.GetFiles(binDir, "haspra.exe.*.old"));
-        Assert.Equal(v3Bytes, await File.ReadAllBytesAsync(targetWinExe));
-    }
-
-    [Fact]
-    public async Task ServiceManager_WindowsDaemonStop_KillsInstallDirOrphansAndOldBinaries_ExcludesSelfAndOtherDirs()
-    {
-        const string installDir = @"C:\Users\dev\AppData\Local\Haspra\bin";
-
-        // Pure binary path matcher (TC-02)
-        Assert.True(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe", installDir));
-        Assert.True(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"c:\users\dev\appdata\local\haspra\bin\HASPRA.EXE.OLD", installDir + @"\"));
-        Assert.True(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"\\?\C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe.0123456789abcdef.old", installDir));
-        Assert.True(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath("C:/Users/dev/AppData/Local/Haspra/bin/haspra.exe", installDir));
-        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"D:\Other\haspra.exe", installDir));
-        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\sub\haspra.exe", installDir));
-        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe.new", installDir));
-        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe..old", installDir));
-        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(@"C:\Users\dev\AppData\Local\Haspra\bin\other.exe", installDir));
-        Assert.False(ServiceManagerCommand.IsMatchingWindowsDaemonBinaryPath(null, installDir));
-
-        var commands = new List<string>();
-        var killedPids = new List<int>();
-        var disposedPids = new List<int>();
-        const int selfPid = 1001;
-
-        ServiceManagerCommand.WindowsProcessHandle MakeHandle(int pid, string? path, Action? onKill = null, Func<string?>? pathFactory = null) =>
-            new(
-                processId: pid,
-                getExecutablePath: pathFactory ?? (() => path),
-                getCommandLine: () => null,
-                killTree: () =>
-                {
-                    onKill?.Invoke();
-                    killedPids.Add(pid);
-                },
-                waitForExitAsync: _ => Task.CompletedTask,
-                disposeAction: () => disposedPids.Add(pid));
-
-        var handles = new[]
-        {
-            MakeHandle(selfPid, $@"{installDir}\haspra.exe"),
-            MakeHandle(2001, $@"{installDir}\haspra.exe"),
-            MakeHandle(2002, $@"{installDir}\haspra.exe.old"),
-            MakeHandle(2003, $@"{installDir}\haspra.exe.deadbeef1234.old"),
-            MakeHandle(2004, @"D:\OtherTools\haspra.exe"),
-            MakeHandle(2005, null, pathFactory: () => throw new InvalidOperationException("Process has exited")),
-            MakeHandle(2006, $@"{installDir}\haspra.exe", onKill: () => throw new InvalidOperationException("Already exited"))
-        };
-
-        using var stderr = new StringWriter();
-        var stopped = await ServiceManagerCommand.StopWindowsDaemonTaskAndProcessesAsync(
-            installDir,
-            stderr,
+        // Inject a failure midway through moving staged files -> must roll back completely
+        var swapRes = await SelfUpdateCommand.AtomicSwapDirectoryBundleAsync(
+            stagedDir,
+            binDir,
             CancellationToken.None,
-            runProcessAsync: (file, args, _) =>
+            beforeMoveStagedFile: rel =>
             {
-                commands.Add($"{file} {string.Join(' ', args)}");
-                return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty));
-            },
-            enumerateCandidates: () => handles,
-            currentProcessId: selfPid,
-            killExitTimeout: TimeSpan.FromSeconds(1),
-            settleDelay: TimeSpan.Zero);
-
-        Assert.True(stopped);
-        Assert.Equal(string.Empty, stderr.ToString());
-        Assert.Contains("schtasks.exe /End /TN HaspraDaemon", commands);
-        Assert.Equal([2001, 2002, 2003], killedPids);
-        Assert.DoesNotContain(selfPid, killedPids);
-        Assert.DoesNotContain(2004, killedPids);
-        Assert.Equal(handles.Length, disposedPids.Count);
-    }
-
-    [Fact]
-    public async Task ServiceManager_WindowsDaemonStop_AccessDeniedAndTimeout_EmitDiagnosticsAndFailCleanly()
-    {
-        const string installDir = @"C:\Users\dev\AppData\Local\Haspra\bin";
-
-        // Case 1: Win32Exception (AccessDenied) during path inspection (TC-03)
-        {
-            using var stderr = new StringWriter();
-            var handle = new ServiceManagerCommand.WindowsProcessHandle(
-                processId: 3001,
-                getExecutablePath: () => throw new Win32Exception(5, "Access is denied"),
-                getCommandLine: () => null,
-                killTree: () => throw new Xunit.Sdk.XunitException("Must not kill uninspected handle"),
-                waitForExitAsync: _ => Task.CompletedTask);
-
-            var stopped = await ServiceManagerCommand.StopWindowsDaemonTaskAndProcessesAsync(
-                installDir,
-                stderr,
-                CancellationToken.None,
-                runProcessAsync: (_, _, _) => Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
-                enumerateCandidates: () => [handle],
-                currentProcessId: 9999,
-                settleDelay: TimeSpan.Zero);
-
-            Assert.False(stopped);
-            var err = stderr.ToString();
-            Assert.Contains("PID 3001", err, StringComparison.Ordinal);
-            Assert.Contains("Win32 error 5", err, StringComparison.Ordinal);
-        }
-
-        // Case 2: Win32Exception (AccessDenied) during KillTree
-        {
-            using var stderr = new StringWriter();
-            var handle = new ServiceManagerCommand.WindowsProcessHandle(
-                processId: 3002,
-                getExecutablePath: () => $@"{installDir}\haspra.exe.old",
-                getCommandLine: () => null,
-                killTree: () => throw new Win32Exception(5, "Access is denied"),
-                waitForExitAsync: _ => Task.CompletedTask);
-
-            var stopped = await ServiceManagerCommand.StopWindowsDaemonTaskAndProcessesAsync(
-                installDir,
-                stderr,
-                CancellationToken.None,
-                runProcessAsync: (_, _, _) => Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
-                enumerateCandidates: () => [handle],
-                currentProcessId: 9999,
-                settleDelay: TimeSpan.Zero);
-
-            Assert.False(stopped);
-            var err = stderr.ToString();
-            Assert.Contains("PID 3002", err, StringComparison.Ordinal);
-            Assert.Contains("haspra.exe.old", err, StringComparison.Ordinal);
-            Assert.Contains("Win32 error 5", err, StringComparison.Ordinal);
-        }
-
-        // Case 3: Timeout waiting for process exit
-        {
-            using var stderr = new StringWriter();
-            var handle = new ServiceManagerCommand.WindowsProcessHandle(
-                processId: 3003,
-                getExecutablePath: () => $@"{installDir}\haspra.exe",
-                getCommandLine: () => null,
-                killTree: () => { },
-                waitForExitAsync: token => Task.Delay(TimeSpan.FromSeconds(10), token));
-
-            var stopped = await ServiceManagerCommand.StopWindowsDaemonTaskAndProcessesAsync(
-                installDir,
-                stderr,
-                CancellationToken.None,
-                runProcessAsync: (_, _, _) => Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
-                enumerateCandidates: () => [handle],
-                currentProcessId: 9999,
-                killExitTimeout: TimeSpan.FromMilliseconds(60),
-                settleDelay: TimeSpan.Zero);
-
-            Assert.False(stopped);
-            var err = stderr.ToString();
-            Assert.Contains("Timed out", err, StringComparison.Ordinal);
-            Assert.Contains("PID 3003", err, StringComparison.Ordinal);
-        }
-    }
-
-    [Fact]
-    public async Task ServiceManager_WindowsTunnelStop_TargetsExactTunnelCommandLineOnly_AndHandlesAccessDenied()
-    {
-        // 1. XML tunnel identifier extraction (hidden conhost wrapper & direct exec) (TC-04)
-        var hiddenTunnelXml = ServiceManagerCommand.BuildWindowsTaskXml(
-            @"C:\Program Files\cloudflared\cloudflared.exe",
-            "tunnel run haspra-prod-01",
-            "Haspra Cloudflare Tunnel (haspra-prod-01)",
-            userId: @"WORKSTATION\dev",
-            hiddenConsole: true);
-        Assert.True(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier(hiddenTunnelXml, out var extractedHidden));
-        Assert.Equal("haspra-prod-01", extractedHidden);
-
-        const string tunnelUuid = "11111111-2222-3333-4444-555555555555";
-        var directTunnelXml = ServiceManagerCommand.BuildWindowsTaskXml(
-            @"C:\Program Files\cloudflared\cloudflared.exe",
-            $"tunnel run {tunnelUuid}",
-            "Haspra Cloudflare Tunnel",
-            userId: @"WORKSTATION\dev",
-            hiddenConsole: false);
-        Assert.True(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier(directTunnelXml, out var extractedDirect));
-        Assert.Equal(tunnelUuid, extractedDirect);
-
-        // Reject invalid / token-flag / non-cloudflared / malformed XML
-        var daemonXml = ServiceManagerCommand.BuildWindowsTaskXml(
-            @"C:\Haspra\haspra.exe",
-            string.Empty,
-            "Daemon",
-            userId: @"WORKSTATION\dev");
-        Assert.False(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier(daemonXml, out _));
-        Assert.False(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier("<not-valid-xml", out _));
-        var tokenFlagXml = ServiceManagerCommand.BuildWindowsTaskXml(
-            @"C:\Program Files\cloudflared\cloudflared.exe",
-            "tunnel run --token secret-jwt",
-            "Token Tunnel",
-            userId: @"WORKSTATION\dev");
-        Assert.False(ServiceManagerCommand.TryExtractWindowsTaskTunnelIdentifier(tokenFlagXml, out _));
-
-        // 2. Exact token-aware command-line matching (must NOT match prefix-similar IDs)
-        Assert.True(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
-            @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run my-tunnel",
-            "my-tunnel"));
-        Assert.True(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
-            @"cloudflared.exe tunnel --config ""C:\Users\dev\.cloudflared\config.yml"" run my-tunnel --protocol http2",
-            "my-tunnel"));
-        Assert.False(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
-            @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run my-tunnel-2",
-            "my-tunnel"));
-        Assert.False(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
-            @"cloudflared.exe tunnel --config ""C:\my-tunnel\config.yml"" run other-tunnel",
-            "my-tunnel"));
-        Assert.False(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
-            @"cloudflared.exe access tcp --hostname my-tunnel",
-            "my-tunnel"));
-        Assert.False(ServiceManagerCommand.IsMatchingCloudflaredCommandLine(
-            @"notepad.exe tunnel run my-tunnel",
-            "my-tunnel"));
-
-        // 3. Targeted stop kills ONLY matching cloudflared process, leaving unrelated & prefix-similar ones untouched
-        var killedPids = new List<int>();
-        var handles = new[]
-        {
-            new ServiceManagerCommand.WindowsProcessHandle(
-                4001,
-                () => @"C:\Program Files\cloudflared\cloudflared.exe",
-                () => @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run haspra-prod-01",
-                () => killedPids.Add(4001),
-                _ => Task.CompletedTask),
-            new ServiceManagerCommand.WindowsProcessHandle(
-                4002,
-                () => @"C:\Program Files\cloudflared\cloudflared.exe",
-                () => @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run haspra-prod-01-staging",
-                () => killedPids.Add(4002),
-                _ => Task.CompletedTask),
-            new ServiceManagerCommand.WindowsProcessHandle(
-                4003,
-                () => @"C:\Program Files\cloudflared\cloudflared.exe",
-                () => @"""C:\Program Files\cloudflared\cloudflared.exe"" tunnel run unrelated-app",
-                () => killedPids.Add(4003),
-                _ => Task.CompletedTask)
-        };
-
-        using (var stderr = new StringWriter())
-        {
-            var stopped = await ServiceManagerCommand.StopWindowsTunnelTaskAndProcessesAsync(
-                stderr,
-                CancellationToken.None,
-                runProcessAsync: (_, args, _) =>
+                if (string.Equals(rel, "shared.dll", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (args.Contains("/XML"))
-                    {
-                        return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, hiddenTunnelXml, string.Empty));
-                    }
+                    throw new IOException("Simulated disk fault mid-swap");
+                }
+            });
 
-                    return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty));
-                },
-                enumerateCandidates: () => handles,
-                currentProcessId: 9999,
-                settleDelay: TimeSpan.Zero);
+        Assert.False(swapRes.Success);
+        Assert.Contains("rolled back", swapRes.Error ?? string.Empty, StringComparison.OrdinalIgnoreCase);
 
-            Assert.True(stopped);
-            Assert.Equal(string.Empty, stderr.ToString());
-            Assert.Equal([4001], killedPids);
-        }
+        // All v1 files + user file must be intact, and v2-only file must not remain
+        Assert.Equal(v1Cli, await File.ReadAllBytesAsync(targetWinExe));
+        Assert.Equal(v1Daemon, await File.ReadAllBytesAsync(targetDaemonExe));
+        Assert.Equal(v1Dll, await File.ReadAllBytesAsync(targetSharedDll));
+        Assert.Equal("DO_NOT_TOUCH", await File.ReadAllTextAsync(userKeepFile));
+        Assert.False(File.Exists(Path.Combine(binDir, "new-only.dll")));
 
-        // 4. AccessDenied when querying cloudflared command line reports explicit diagnostic and fails cleanly
-        using (var stderr = new StringWriter())
+        // Seed legacy .old files and .old-<guid> / .staging-<guid> directories to verify CleanupStaleBackupBinary
+        var legacyOld = targetWinExe + ".old";
+        var legacyGuidOld = $"{targetWinExe}.{Guid.NewGuid():N}.old";
+        var staleOldDir = Path.Combine(binDir, ".old-abc123def456");
+        var staleStagingDir = Path.Combine(binDir, ".staging-999888777666");
+        await File.WriteAllBytesAsync(legacyOld, v1Cli);
+        await File.WriteAllBytesAsync(legacyGuidOld, v1Cli);
+        Directory.CreateDirectory(staleOldDir);
+        await File.WriteAllBytesAsync(Path.Combine(staleOldDir, "haspra.exe"), v1Cli);
+        Directory.CreateDirectory(staleStagingDir);
+        await File.WriteAllBytesAsync(Path.Combine(staleStagingDir, "haspraw.exe"), v2Daemon);
+
+        SelfUpdateCommand.CleanupStaleBackupBinary(targetWinExe);
+
+        Assert.False(File.Exists(legacyOld));
+        Assert.False(File.Exists(legacyGuidOld));
+        Assert.False(Directory.Exists(staleOldDir));
+        Assert.False(Directory.Exists(staleStagingDir));
+        Assert.Equal(v1Cli, await File.ReadAllBytesAsync(targetWinExe));
+        Assert.Equal("DO_NOT_TOUCH", await File.ReadAllTextAsync(userKeepFile));
+
+        // Guardrail 1: CleanupStaleBackupBinary must skip .old-*/.staging-* sweep when target directory is unsafe
+        var unsafeSweepTestDir = Path.Combine(binDir, ".old-must-not-sweep");
+        Directory.CreateDirectory(unsafeSweepTestDir);
+        await File.WriteAllTextAsync(Path.Combine(unsafeSweepTestDir, "keep.txt"), "SAFE");
+        SelfUpdateCommand.CleanupStaleBackupBinary(targetWinExe, isUnsafeBundleTargetDirectory: _ => true);
+        Assert.True(Directory.Exists(unsafeSweepTestDir), "Unsafe directory guard must skip .old-* sweep.");
+        SelfUpdateCommand.CleanupStaleBackupBinary(@"C:\Windows\haspra.exe");
+        // Verify normal safe directory sweep removes it
+        SelfUpdateCommand.CleanupStaleBackupBinary(targetWinExe);
+        Assert.False(Directory.Exists(unsafeSweepTestDir));
+
+        // Guardrail 2: ReparsePoint safety (deterministic seams across all environments + real NTFS junction when permitted)
         {
-            var deniedHandle = new ServiceManagerCommand.WindowsProcessHandle(
-                4009,
-                () => @"C:\Program Files\cloudflared\cloudflared.exe",
-                () => throw new Win32Exception(5, "Access is denied"),
-                () => throw new Xunit.Sdk.XunitException("Must not kill uninspected cloudflared process"),
-                _ => Task.CompletedTask);
+            var simRoot = Path.Combine(binDir, ".old-sim-reparse");
+            var simNestedJunction = Path.Combine(simRoot, "linked-sub");
+            var simVictimInsideJunction = Path.Combine(simNestedJunction, "precious-inside-junction.txt");
+            var simRegularFile = Path.Combine(simRoot, "regular-old.dll");
+            Directory.CreateDirectory(simNestedJunction);
+            await File.WriteAllTextAsync(simVictimInsideJunction, "NEVER_DELETE_VIA_REPARSE");
+            await File.WriteAllTextAsync(simRegularFile, "DELETE_ME");
 
-            var stopped = await ServiceManagerCommand.StopWindowsTunnelTaskAndProcessesAsync(
-                stderr,
-                CancellationToken.None,
-                runProcessAsync: (_, args, _) =>
-                    args.Contains("/XML")
-                        ? Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, hiddenTunnelXml, string.Empty))
-                        : Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
-                enumerateCandidates: () => [deniedHandle],
-                currentProcessId: 9999,
-                settleDelay: TimeSpan.Zero);
+            var dirDeletes = new List<(string Path, bool Recursive)>();
+            var deletedFiles = new List<string>();
+            var enumeratedDirs = new List<string>();
 
-            Assert.False(stopped);
-            var err = stderr.ToString();
-            Assert.Contains("PID 4009", err, StringComparison.Ordinal);
-            Assert.Contains("Win32 error 5", err, StringComparison.Ordinal);
-        }
-
-        // 5. Missing/unparseable task XML never blanket-kills any cloudflared process
-        {
-            var enumerated = false;
-            using var stderr = new StringWriter();
-            var stopped = await ServiceManagerCommand.StopWindowsTunnelTaskAndProcessesAsync(
-                stderr,
-                CancellationToken.None,
-                runProcessAsync: (_, args, _) =>
-                    args.Contains("/XML")
-                        ? Task.FromResult(new ServiceManagerCommand.ProcessRunResult(1, string.Empty, "not found"))
-                        : Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
-                enumerateCandidates: () =>
+            // Case 2a: Root itself is a ReparsePoint -> unlinks non-recursively, NEVER enumerates or deletes children
+            SelfUpdateCommand.DeleteDirectoryNoFollow(
+                simRoot,
+                getAttributes: p => string.Equals(p, simRoot, StringComparison.OrdinalIgnoreCase)
+                    ? FileAttributes.Directory | FileAttributes.ReparsePoint
+                    : File.GetAttributes(p),
+                deleteDirectory: (p, rec) => dirDeletes.Add((p, rec)),
+                deleteFile: p => deletedFiles.Add(p),
+                enumerateEntries: p =>
                 {
-                    enumerated = true;
-                    return [];
-                },
-                currentProcessId: 9999,
-                settleDelay: TimeSpan.Zero);
+                    enumeratedDirs.Add(p);
+                    return Directory.EnumerateFileSystemEntries(p);
+                });
 
-            Assert.True(stopped);
-            Assert.False(enumerated);
+            Assert.Equal([(simRoot, false)], dirDeletes);
+            Assert.Empty(deletedFiles);
+            Assert.Empty(enumeratedDirs);
+            Assert.True(File.Exists(simVictimInsideJunction));
+            Assert.True(File.Exists(simRegularFile));
+
+            // Case 2b: Nested child dir is a ReparsePoint -> deletes regular sibling file, unlinks junction non-recursively, NEVER enumerates junction target
+            dirDeletes.Clear();
+            deletedFiles.Clear();
+            enumeratedDirs.Clear();
+            SelfUpdateCommand.DeleteDirectoryNoFollow(
+                simRoot,
+                getAttributes: p => string.Equals(p, simNestedJunction, StringComparison.OrdinalIgnoreCase)
+                    ? FileAttributes.Directory | FileAttributes.ReparsePoint
+                    : File.GetAttributes(p),
+                deleteDirectory: (p, rec) => dirDeletes.Add((p, rec)),
+                deleteFile: p => deletedFiles.Add(p),
+                enumerateEntries: p =>
+                {
+                    enumeratedDirs.Add(p);
+                    return Directory.EnumerateFileSystemEntries(p);
+                });
+
+            Assert.Contains(simRegularFile, deletedFiles);
+            Assert.DoesNotContain(simVictimInsideJunction, deletedFiles);
+            Assert.Contains((simNestedJunction, false), dirDeletes);
+            Assert.DoesNotContain(simNestedJunction, enumeratedDirs);
+            Assert.All(dirDeletes, d => Assert.False(d.Recursive));
+            Assert.True(File.Exists(simVictimInsideJunction));
+
+            // Real cleanup removes the simulated folder cleanly
+            SelfUpdateCommand.DeleteDirectoryNoFollow(simRoot);
+            Assert.False(Directory.Exists(simRoot));
         }
 
-        // 6. On Windows, verify native NtQueryInformationProcess(ProcessCommandLineInformation) works read-only on current process
+        // Case 2c: Opportunistic real NTFS junction test when host environment allows creating junctions
         if (OperatingSystem.IsWindows())
         {
-            var selfCmdLine = ServiceManagerCommand.TryGetWindowsProcessCommandLine(Environment.ProcessId);
-            Assert.False(string.IsNullOrWhiteSpace(selfCmdLine));
+            var victimDir = Path.Combine(_tempRoot, "junction-victim-live");
+            Directory.CreateDirectory(victimDir);
+            var victimFile = Path.Combine(victimDir, "precious-live.txt");
+            await File.WriteAllTextAsync(victimFile, "KEEP_LIVE_VICTIM");
+
+            var liveJunction = Path.Combine(binDir, ".old-junction-live");
+            if (TryCreateWindowsJunction(liveJunction, victimDir))
+            {
+                SelfUpdateCommand.CleanupStaleBackupBinary(targetWinExe);
+                Assert.False(Directory.Exists(liveJunction));
+                Assert.True(File.Exists(victimFile), "Real NTFS junction target file must NEVER be deleted.");
+                Assert.Equal("KEEP_LIVE_VICTIM", await File.ReadAllTextAsync(victimFile));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AvHygiene_StaticGuard_ServiceManagerAndInstallPs1_ContainZeroEdrTriggers()
+    {
+        // TC-01: Static AV-hygiene guard ensuring zero EDR-flagged P/Invokes, LoLBin wrappers, or cross-process kills
+        var repoRoot = FindRepoRoot();
+        var serviceManagerPath = Path.Combine(repoRoot, "src", "Haspra.Host", "Cli", "ServiceManagerCommand.cs");
+        var installPs1Path = Path.Combine(repoRoot, "scripts", "install.ps1");
+
+        var serviceManagerSource = await File.ReadAllTextAsync(serviceManagerPath);
+        string[] forbiddenInServiceManager =
+        [
+            "ntdll",
+            "NtQueryInformationProcess",
+            "OpenProcess",
+            "QueryFullProcessImageName",
+            "conhost.exe",
+            "conhost",
+            "Process.Kill",
+            "GetProcessesByName",
+            "Process.GetProcesses"
+        ];
+        foreach (var token in forbiddenInServiceManager)
+        {
+            Assert.DoesNotContain(token, serviceManagerSource, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var installPs1Source = await File.ReadAllTextAsync(installPs1Path);
+        string[] forbiddenInInstallPs1 =
+        [
+            "get_MainModule",
+            "Stop-Process",
+            "conhost.exe",
+            "conhost",
+            "ntdll",
+            "NtQueryInformationProcess",
+            "OpenProcess",
+            "QueryFullProcessImageName"
+        ];
+        foreach (var token in forbiddenInInstallPs1)
+        {
+            Assert.DoesNotContain(token, installPs1Source, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task PackagingAndMetadata_DirectoryBuildProps_WinHostProject_AndDaemonPathResolution()
+    {
+        // TC-02: Verify PE metadata in Directory.Build.props, platform-split csproj settings, and haspraw.exe resolution
+        var repoRoot = FindRepoRoot();
+
+        var propsText = await File.ReadAllTextAsync(Path.Combine(repoRoot, "Directory.Build.props"));
+        Assert.Contains("<Product>Haspra</Product>", propsText, StringComparison.Ordinal);
+        Assert.Contains("<Company>Haspra Project</Company>", propsText, StringComparison.Ordinal);
+        Assert.Contains("<Authors>kevinap29</Authors>", propsText, StringComparison.Ordinal);
+        Assert.Contains("<Copyright>Copyright (c) 2026 Haspra Project</Copyright>", propsText, StringComparison.Ordinal);
+        Assert.Contains("<AssemblyTitle>Haspra Local Workspace MCP &amp; Admin Daemon</AssemblyTitle>", propsText, StringComparison.Ordinal);
+        Assert.Contains("<RepositoryUrl>https://github.com/kevinap29/haspra</RepositoryUrl>", propsText, StringComparison.Ordinal);
+        Assert.Contains("<RepositoryType>git</RepositoryType>", propsText, StringComparison.Ordinal);
+
+        var winHostCsproj = await File.ReadAllTextAsync(Path.Combine(repoRoot, "src", "Haspra.WinHost", "Haspra.WinHost.csproj"));
+        Assert.Contains("<TargetFramework>net10.0</TargetFramework>", winHostCsproj, StringComparison.Ordinal);
+        Assert.Contains("<OutputType>WinExe</OutputType>", winHostCsproj, StringComparison.Ordinal);
+        Assert.Contains("<AssemblyName>haspraw</AssemblyName>", winHostCsproj, StringComparison.Ordinal);
+        Assert.Contains("<AssemblyTitle>Haspra Local Workspace MCP &amp; Admin Daemon (Background Host)</AssemblyTitle>", winHostCsproj, StringComparison.Ordinal);
+        Assert.Contains("<IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>", winHostCsproj, StringComparison.Ordinal);
+        Assert.Contains("<PublishSingleFile>false</PublishSingleFile>", winHostCsproj, StringComparison.Ordinal);
+        Assert.Contains("<IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>", winHostCsproj, StringComparison.Ordinal);
+        Assert.Contains("<EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>", winHostCsproj, StringComparison.Ordinal);
+        Assert.Contains(@"..\Haspra.Host\Haspra.Host.csproj", winHostCsproj, StringComparison.Ordinal);
+
+        var hostCsproj = await File.ReadAllTextAsync(Path.Combine(repoRoot, "src", "Haspra.Host", "Haspra.Host.csproj"));
+        Assert.Contains("<IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>", hostCsproj, StringComparison.Ordinal);
+        Assert.Contains("<PublishSingleFile>false</PublishSingleFile>", hostCsproj, StringComparison.Ordinal);
+        Assert.Contains("<PublishSingleFile>true</PublishSingleFile>", hostCsproj, StringComparison.Ordinal);
+
+        var slnx = await File.ReadAllTextAsync(Path.Combine(repoRoot, "Haspra.slnx"));
+        Assert.Contains("src/Haspra.WinHost/Haspra.WinHost.csproj", slnx, StringComparison.Ordinal);
+
+        // Asset info contract: win-x64 is directory bundle, Linux/macOS remain single-file .tar.gz
+        Assert.True(SelfUpdateCommand.TryGetAssetInfo("win-x64", out var winAsset, out var winBin, out var winZip, out var winBundle));
+        Assert.Equal("haspra-win-x64-bundle.zip", winAsset);
+        Assert.Equal("haspra.exe", winBin);
+        Assert.True(winZip);
+        Assert.True(winBundle);
+
+        Assert.True(SelfUpdateCommand.TryGetAssetInfo("linux-x64", out var linAsset, out var linBin, out var linZip, out var linBundle));
+        Assert.Equal("haspra-linux-x64.tar.gz", linAsset);
+        Assert.Equal("haspra", linBin);
+        Assert.False(linZip);
+        Assert.False(linBundle);
+
+        // ResolveWindowsDaemonExecutablePath tests
+        Assert.Equal(@"C:\Haspra\haspraw.exe", ServiceManagerCommand.ResolveWindowsDaemonExecutablePath(@"C:\Haspra\haspra.exe"));
+        Assert.Equal(@"C:\Haspra\haspraw.exe", ServiceManagerCommand.ResolveWindowsDaemonExecutablePath(@"C:\Haspra\HASPRA.EXE"));
+        Assert.Equal(@"C:\Haspra\haspraw.exe", ServiceManagerCommand.ResolveWindowsDaemonExecutablePath(@"C:\Haspra\haspraw.exe"));
+
+        using (var err = new StringWriter())
+        {
+            var fallback = ServiceManagerCommand.ResolveWindowsDaemonExecutablePath(
+                @"C:\Haspra\haspra.exe",
+                requireExistingSibling: true,
+                stderr: err,
+                fileExists: _ => false);
+            Assert.Equal(@"C:\Haspra\haspra.exe", fallback);
+            Assert.Contains("haspraw.exe", err.ToString(), StringComparison.Ordinal);
+        }
+
+        using (var err = new StringWriter())
+        {
+            var resolved = ServiceManagerCommand.ResolveWindowsDaemonExecutablePath(
+                @"C:\Haspra\haspra.exe",
+                requireExistingSibling: true,
+                stderr: err,
+                fileExists: p => string.Equals(p, @"C:\Haspra\haspraw.exe", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(@"C:\Haspra\haspraw.exe", resolved);
+            Assert.Equal(string.Empty, err.ToString());
+        }
+
+        // IsLegacyWindowsDaemonTaskXml detection
+        var cleanTaskXml = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Haspra\haspraw.exe",
+            string.Empty,
+            "Haspra Daemon",
+            @"C:\Haspra",
+            userId: @"WORKSTATION\dev");
+        Assert.False(ServiceManagerCommand.IsLegacyWindowsDaemonTaskXml(cleanTaskXml, @"C:\Haspra\haspraw.exe"));
+
+        var legacyDirectCliXml = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Haspra\haspra.exe",
+            string.Empty,
+            "Haspra Daemon",
+            @"C:\Haspra",
+            userId: @"WORKSTATION\dev");
+        Assert.True(ServiceManagerCommand.IsLegacyWindowsDaemonTaskXml(legacyDirectCliXml, @"C:\Haspra\haspraw.exe"));
+
+        var legacyHiddenXml = cleanTaskXml.Replace("<Hidden>false</Hidden>", "<Hidden>true</Hidden>", StringComparison.Ordinal);
+        Assert.True(ServiceManagerCommand.IsLegacyWindowsDaemonTaskXml(legacyHiddenXml, @"C:\Haspra\haspraw.exe"));
+
+        // Real Windows schtasks /Query /XML prepends leading \r\n and/or BOM \uFEFF
+        Assert.True(ServiceManagerCommand.IsLegacyWindowsDaemonTaskXml("\r\n" + legacyDirectCliXml, @"C:\Haspra\haspraw.exe"));
+        Assert.True(ServiceManagerCommand.IsLegacyWindowsDaemonTaskXml("\uFEFF\r\n" + legacyDirectCliXml, @"C:\Haspra\haspraw.exe"));
+        Assert.True(ServiceManagerCommand.IsLegacyWindowsDaemonTaskXml("\r\n\uFEFF" + legacyDirectCliXml, @"C:\Haspra\haspraw.exe"));
+        Assert.False(ServiceManagerCommand.IsLegacyWindowsDaemonTaskXml("\uFEFF\r\n" + cleanTaskXml, @"C:\Haspra\haspraw.exe"));
+    }
+
+    [Fact]
+    public async Task CooperativeShutdown_HostedService_GracefulStop_AndWindowsRestartDiagnostics()
+    {
+        // TC-04: Deterministic shutdown event naming (case-insensitive & trailing-separator invariant)
+        var eventName1 = WindowsShutdownSignalHostedService.BuildShutdownEventName(_dataDir);
+        var eventName2 = WindowsShutdownSignalHostedService.BuildShutdownEventName(_dataDir + Path.DirectorySeparatorChar);
+        var eventName3 = WindowsShutdownSignalHostedService.BuildShutdownEventName(_dataDir.ToUpperInvariant());
+        Assert.StartsWith(@"Local\Haspra.Daemon.Shutdown.", eventName1, StringComparison.Ordinal);
+        Assert.Equal(@"Local\Haspra.Daemon.Shutdown.".Length + 16, eventName1.Length);
+        Assert.Equal(eventName1, eventName2);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(eventName1, eventName3);
+        }
+
+        // Live Windows EventWaitHandle hosted service test (unique temp _dataDir)
+        if (OperatingSystem.IsWindows())
+        {
+            var fakeLifetime = new FakeHostApplicationLifetime();
+            using var hostedSvc = new WindowsShutdownSignalHostedService(
+                _paths,
+                fakeLifetime,
+                NullLogger<WindowsShutdownSignalHostedService>.Instance);
+
+            Assert.Equal(eventName1, hostedSvc.EventName);
+            await hostedSvc.StartAsync(CancellationToken.None);
+
+            Assert.True(EventWaitHandle.TryOpenExisting(hostedSvc.EventName, out var externalHandle));
+            using (externalHandle)
+            {
+                externalHandle.Set();
+            }
+
+            var stopTriggered = await fakeLifetime.WaitForStopAsync(TimeSpan.FromSeconds(3));
+            Assert.True(stopTriggered, "Signaling named shutdown EventWaitHandle must invoke IHostApplicationLifetime.StopApplication().");
+
+            await hostedSvc.StopAsync(CancellationToken.None);
+            Assert.False(
+                EventWaitHandle.TryOpenExisting(hostedSvc.EventName, out var lingering),
+                "StopAsync must dispose the shutdown EventWaitHandle so external callers observe handle closure.");
+            lingering?.Dispose();
+        }
+
+        // StopWindowsDaemonGracefullyAsync waits until BOTH handle closed AND admin probe down before running schtasks /End
+        {
+            var commands = new List<string>();
+            var signalObservedName = string.Empty;
+            var pollStep = 0;
+
+            using var stderr = new StringWriter();
+            var ok = await ServiceManagerCommand.StopWindowsDaemonGracefullyAsync(
+                stderr,
+                CancellationToken.None,
+                dataDirOverride: _dataDir,
+                trySignalEvent: name =>
+                {
+                    signalObservedName = name;
+                    return true;
+                },
+                isEventHandleOpen: _ =>
+                {
+                    pollStep++;
+                    // First poll: handle still open; second poll: handle closed but probe still up; third: both down
+                    return pollStep == 1;
+                },
+                isAdminEndpointUnreachableAsync: (_, _) => Task.FromResult(pollStep >= 3),
+                runProcessAsync: (file, args, _) =>
+                {
+                    commands.Add($"{file} {string.Join(' ', args)}");
+                    return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty));
+                },
+                gracefulTimeout: TimeSpan.FromSeconds(2),
+                pollInterval: TimeSpan.FromMilliseconds(15),
+                settleDelay: TimeSpan.Zero);
+
+            Assert.True(ok);
+            Assert.Equal(eventName1, signalObservedName);
+            Assert.Equal(3, pollStep);
+            Assert.Equal(["schtasks.exe /End /TN HaspraDaemon"], commands);
+        }
+
+        // StopWindowsDaemonGracefullyAsync when daemon isn't listening (legacy or stopped) still calls schtasks /End cleanly
+        {
+            var commands = new List<string>();
+            using var stderr = new StringWriter();
+            var ok = await ServiceManagerCommand.StopWindowsDaemonGracefullyAsync(
+                stderr,
+                CancellationToken.None,
+                dataDirOverride: _dataDir,
+                trySignalEvent: _ => false,
+                isEventHandleOpen: _ => throw new Xunit.Sdk.XunitException("Must not poll handle when signal was not opened"),
+                isAdminEndpointUnreachableAsync: (_, _) => throw new Xunit.Sdk.XunitException("Must not poll endpoint when signal was not opened"),
+                runProcessAsync: (file, args, _) =>
+                {
+                    commands.Add($"{file} {string.Join(' ', args)}");
+                    return Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty));
+                },
+                settleDelay: TimeSpan.Zero);
+
+            Assert.True(ok);
+            Assert.Equal(["schtasks.exe /End /TN HaspraDaemon"], commands);
+        }
+
+        // RestartWindowsTaskAsync: legacy XML emits non-fatal migration hint; stale version failure appends actionable stop hint to stderr
+        {
+            var legacyTaskXml = ServiceManagerCommand.BuildWindowsTaskXml(
+                @"C:\Haspra\haspra.exe",
+                string.Empty,
+                "Legacy Haspra",
+                @"C:\Haspra",
+                userId: @"WORKSTATION\dev");
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var status = await ServiceManagerCommand.RestartWindowsTaskAsync(
+                stdout,
+                stderr,
+                CancellationToken.None,
+                quietWhenMissing: false,
+                expectedVersion: "0.4.9",
+                expectedDaemonExePath: @"C:\Haspra\haspraw.exe",
+                runProcessAsync: (_, args, _) =>
+                    args.Contains("/XML")
+                        ? Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, legacyTaskXml, string.Empty))
+                        : Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
+                stopDaemonAsync: (_, _) => Task.FromResult(true),
+                verifyVersionAsync: (_, _) => Task.FromResult(new DaemonVersionVerificationResult(
+                    Verified: false,
+                    ObservedVersion: "v0.4.7",
+                    ErrorMessage: "Daemon version mismatch on http://127.0.0.1:5101: running v0.4.7, expected v0.4.9.")));
+
+            Assert.Equal(ServiceRestartStatus.Failed, status);
+            Assert.Contains("haspra service install", stdout.ToString(), StringComparison.Ordinal);
+            Assert.Contains("haspraw.exe", stdout.ToString(), StringComparison.Ordinal);
+            Assert.Contains("If an older Haspra version is still running, stop it once and re-run 'haspra service install'.", stderr.ToString(), StringComparison.Ordinal);
+        }
+
+        // RestartWindowsTaskAsync: clean haspraw.exe task succeeds with no migration hint
+        {
+            var cleanTaskXml = ServiceManagerCommand.BuildWindowsTaskXml(
+                @"C:\Haspra\haspraw.exe",
+                string.Empty,
+                "Clean Haspra",
+                @"C:\Haspra",
+                userId: @"WORKSTATION\dev");
+
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            var status = await ServiceManagerCommand.RestartWindowsTaskAsync(
+                stdout,
+                stderr,
+                CancellationToken.None,
+                quietWhenMissing: false,
+                expectedVersion: "0.4.9",
+                expectedDaemonExePath: @"C:\Haspra\haspraw.exe",
+                runProcessAsync: (_, args, _) =>
+                    args.Contains("/XML")
+                        ? Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, cleanTaskXml, string.Empty))
+                        : Task.FromResult(new ServiceManagerCommand.ProcessRunResult(0, string.Empty, string.Empty)),
+                stopDaemonAsync: (_, _) => Task.FromResult(true),
+                verifyVersionAsync: (_, _) => Task.FromResult(new DaemonVersionVerificationResult(
+                    Verified: true,
+                    ObservedVersion: "v0.4.9",
+                    ErrorMessage: null)));
+
+            Assert.Equal(ServiceRestartStatus.Restarted, status);
+            Assert.Contains("running v0.4.9", stdout.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("legacy configuration", stdout.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(string.Empty, stderr.ToString());
         }
     }
 
@@ -2692,18 +2874,19 @@ public sealed class CliDxAndUpdateTests : IDisposable
     {
         var oldBytes = Encoding.UTF8.GetBytes("OLD_BINARY");
         var newBytes = Encoding.UTF8.GetBytes("NEW_BINARY");
-        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newBytes));
+        var newDaemonBytes = Encoding.UTF8.GetBytes("NEW_DAEMON_BINARY");
+        var zipBytes = CreateZipArchiveBytes(("haspra.exe", newBytes), ("haspraw.exe", newDaemonBytes));
         var zipSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
         var targetWinExe = Path.Combine(_tempRoot, "status-matrix", "haspra.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(targetWinExe)!);
 
         using var handler = BuildReleaseMockHandler(
             "v0.9.0",
-            assetName: "haspra-win-x64.zip",
-            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64.zip",
+            assetName: "haspra-win-x64-bundle.zip",
+            assetUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/haspra-win-x64-bundle.zip",
             assetBytes: zipBytes,
             sumsUrl: "https://github.com/kevinap29/haspra/releases/download/v0.9.0/SHA256SUMS.txt",
-            sumsText: $"{zipSha}  haspra-win-x64.zip\n");
+            sumsText: $"{zipSha}  haspra-win-x64-bundle.zip\n");
 
         // Matrix: (args, currentVersion, restartStatus, expectedExitCode, expectedQuietWhenMissing, expectedVersionArg) (TC-08)
         var cases = new (string[] Args, string CurrentVersion, ServiceRestartStatus Status, int ExpectedExit, bool ExpectedQuiet, string ExpectedVer)[]
@@ -2751,36 +2934,132 @@ public sealed class CliDxAndUpdateTests : IDisposable
     }
 
     [Fact]
-    public async Task InstallPs1_ValidPowerShellSyntax_AndContractVerification()
+    public async Task InstallPs1_ValidPowerShellSyntax_ContractVerification_AndShutdownHashParity()
     {
-        // TC-09: Verify scripts/install.ps1 contracts & PowerShell Parser syntax validation
+        // TC-07: Verify scripts/install.ps1 AV-clean multi-file contracts, PS 5.1 AST syntax, and C#/PS hash parity
         var repoRoot = FindRepoRoot();
         var scriptPath = Path.Combine(repoRoot, "scripts", "install.ps1");
         Assert.True(File.Exists(scriptPath), $"Expected installer script at '{scriptPath}'.");
 
         var scriptText = await File.ReadAllTextAsync(scriptPath);
-        Assert.Contains("Test-HaspraInstallDirBinaryPath", scriptText, StringComparison.Ordinal);
-        Assert.Contains("Get-RunningHaspraInstallDirProcesses", scriptText, StringComparison.Ordinal);
-        Assert.Contains("Stop-HaspraInstallDirProcesses", scriptText, StringComparison.Ordinal);
+        Assert.Contains("haspra-win-x64-bundle.zip", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Get-HaspraShutdownEventName", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Stop-HaspraDaemonGracefully", scriptText, StringComparison.Ordinal);
+        Assert.Contains("EventWaitHandle", scriptText, StringComparison.Ordinal);
+        Assert.Contains("TryOpenExisting", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Expand-HaspraBundleZipSafe", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Invoke-AtomicBundleSwap", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Remove-DirectoryNoFollow", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Remove-EmptyParentDirectories", scriptText, StringComparison.Ordinal);
+        Assert.Contains("Test-NeedsLegacyDaemonTaskMigration", scriptText, StringComparison.Ordinal);
+        Assert.Contains(".haspra-bundle-manifest.json", scriptText, StringComparison.Ordinal);
+        Assert.Contains("haspraw.exe", scriptText, StringComparison.Ordinal);
         Assert.Contains("Resolve-HaspraAdminProbeUrl", scriptText, StringComparison.Ordinal);
         Assert.Contains("Wait-HaspraDaemonVersion", scriptText, StringComparison.Ordinal);
         Assert.Contains("/admin/api/health", scriptText, StringComparison.Ordinal);
         Assert.Contains("/admin/api/state", scriptText, StringComparison.Ordinal);
-        Assert.Contains("haspra.exe.old", scriptText, StringComparison.Ordinal);
         Assert.Contains("HASPRA_DATA_DIR", scriptText, StringComparison.Ordinal);
-        Assert.Contains("get_MainModule()", scriptText, StringComparison.Ordinal);
         Assert.Contains("1048576", scriptText, StringComparison.Ordinal);
-        Assert.DoesNotContain("Stop-Process -Name cloudflared", scriptText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("get_MainModule", scriptText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Stop-Process", scriptText, StringComparison.OrdinalIgnoreCase);
 
         if (!OperatingSystem.IsWindows())
         {
             return;
         }
 
+        // Verify PS 5.1 AST parse (0 errors) + byte-for-byte shutdown event name parity with C# + legacy migration helper
+        var parityPaths = new[]
+        {
+            _dataDir,
+            _dataDir + @"\",
+            Path.Combine(_tempRoot, "Mixed Case Data Dir", "Sub Folder")
+        };
+        var expectedEvents = parityPaths.Select(WindowsShutdownSignalHostedService.BuildShutdownEventName).ToArray();
+
         var escapedScriptPath = scriptPath.Replace("'", "''", StringComparison.Ordinal);
-        var parseCommand =
-            $"$t=$null; $e=$null; [void][System.Management.Automation.Language.Parser]::ParseFile('{escapedScriptPath}', [ref]$t, [ref]$e); " +
-            "if ($e.Count -gt 0) { $e | ForEach-Object { [Console]::Error.WriteLine($_.ToString()) }; exit 1 }; Write-Output 'PS_PARSE_OK'";
+        var escapedP0 = parityPaths[0].Replace("'", "''", StringComparison.Ordinal);
+        var escapedP1 = parityPaths[1].Replace("'", "''", StringComparison.Ordinal);
+        var escapedP2 = parityPaths[2].Replace("'", "''", StringComparison.Ordinal);
+
+        var cleanXmlSample = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Users\dev\AppData\Local\Haspra\bin\haspraw.exe",
+            string.Empty,
+            "Clean",
+            @"C:\Users\dev\AppData\Local\Haspra\bin",
+            userId: @"WORKSTATION\dev").Replace("'", "''", StringComparison.Ordinal);
+        var legacyXmlSample = ServiceManagerCommand.BuildWindowsTaskXml(
+            @"C:\Users\dev\AppData\Local\Haspra\bin\haspra.exe",
+            string.Empty,
+            "Legacy",
+            @"C:\Users\dev\AppData\Local\Haspra\bin",
+            userId: @"WORKSTATION\dev").Replace("'", "''", StringComparison.Ordinal);
+
+        // Prepare ZIP archives with Unix ExternalAttributes (negative Int32 when high bit set: 0x81ED << 16 & 0xA1FF << 16)
+        var unixRegularZipPath = Path.Combine(_tempRoot, "ps-unix-regular.zip");
+        var unixSymlinkZipPath = Path.Combine(_tempRoot, "ps-unix-symlink.zip");
+        var psExtractDir = Path.Combine(_tempRoot, "ps-extract-out");
+        await File.WriteAllBytesAsync(
+            unixRegularZipPath,
+            CreateZipArchiveBytesWithExternalAttributes(
+                unchecked((int)(0x81EDu << 16)),
+                ("haspra.exe", Encoding.UTF8.GetBytes("CLI_UNIX_ATTR")),
+                ("haspraw.exe", Encoding.UTF8.GetBytes("DAEMON_UNIX_ATTR")),
+                ("Haspra.Core.dll", Encoding.UTF8.GetBytes("CORE_UNIX_ATTR"))));
+        await File.WriteAllBytesAsync(
+            unixSymlinkZipPath,
+            CreateZipArchiveBytesWithSymlink(
+                "bad-link.dll",
+                ("haspra.exe", Encoding.UTF8.GetBytes("CLI")),
+                ("haspraw.exe", Encoding.UTF8.GetBytes("DAEMON"))));
+
+        // Prepare nested directory (plus optional real NTFS junction when permitted by host) for PowerShell Remove-DirectoryNoFollow check
+        var psDeleteTreeDir = Path.Combine(_tempRoot, "ps-delete-tree");
+        var psNestedDir = Path.Combine(psDeleteTreeDir, "nested", "leaf");
+        Directory.CreateDirectory(psNestedDir);
+        var psReadOnlyFile = Path.Combine(psNestedDir, "readonly.dll");
+        await File.WriteAllTextAsync(psReadOnlyFile, "RO_CONTENT");
+        File.SetAttributes(psReadOnlyFile, FileAttributes.ReadOnly);
+
+        var psVictimDir = Path.Combine(_tempRoot, "ps-junction-victim");
+        Directory.CreateDirectory(psVictimDir);
+        var psVictimFile = Path.Combine(psVictimDir, "keep-ps.txt");
+        await File.WriteAllTextAsync(psVictimFile, "PS_VICTIM_SAFE");
+        var psJunctionDir = Path.Combine(_tempRoot, "ps-old-junction");
+        var createdLivePsJunction = TryCreateWindowsJunction(psJunctionDir, psVictimDir);
+
+        var escapedUnixRegZip = unixRegularZipPath.Replace("'", "''", StringComparison.Ordinal);
+        var escapedUnixSymZip = unixSymlinkZipPath.Replace("'", "''", StringComparison.Ordinal);
+        var escapedPsExtractDir = psExtractDir.Replace("'", "''", StringComparison.Ordinal);
+        var escapedPsDeleteTreeDir = psDeleteTreeDir.Replace("'", "''", StringComparison.Ordinal);
+        var escapedPsJunctionDir = psJunctionDir.Replace("'", "''", StringComparison.Ordinal);
+
+        var psScript =
+            $"$t=$null; $e=$null; $ast=[System.Management.Automation.Language.Parser]::ParseFile('{escapedScriptPath}', [ref]$t, [ref]$e); " +
+            "if ($e.Count -gt 0) { $e | ForEach-Object { [Console]::Error.WriteLine($_.ToString()) }; exit 1 }; " +
+            "Write-Output 'PS_PARSE_OK'; " +
+            "$fns = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Resolve-HaspraDataDirectory','Get-HaspraShutdownEventName','Test-NeedsLegacyDaemonTaskMigration','Test-UnsafeArchiveEntryName','Expand-HaspraBundleZipSafe','Remove-DirectoryNoFollow') }, $true); " +
+            "foreach ($fn in $fns) { Invoke-Expression $fn.Extent.Text }; " +
+            $"Write-Output ('EV0=' + (Get-HaspraShutdownEventName -DataDir '{escapedP0}')); " +
+            $"Write-Output ('EV1=' + (Get-HaspraShutdownEventName -DataDir '{escapedP1}')); " +
+            $"Write-Output ('EV2=' + (Get-HaspraShutdownEventName -DataDir '{escapedP2}')); " +
+            $"$cleanXml = ([char]0xFEFF) + \"`r`n\" + '{cleanXmlSample}'; " +
+            $"$legacyXml = \"`r`n\" + ([char]0xFEFF) + \"`r`n\" + '{legacyXmlSample}'; " +
+            "Write-Output ('MIG_CLEAN=' + (Test-NeedsLegacyDaemonTaskMigration -TaskXml $cleanXml -ExpectedDaemonExe 'C:\\Users\\dev\\AppData\\Local\\Haspra\\bin\\haspraw.exe')); " +
+            "Write-Output ('MIG_LEGACY=' + (Test-NeedsLegacyDaemonTaskMigration -TaskXml $legacyXml -ExpectedDaemonExe 'C:\\Users\\dev\\AppData\\Local\\Haspra\\bin\\haspraw.exe')); " +
+            $"$extracted = Expand-HaspraBundleZipSafe -ZipPath '{escapedUnixRegZip}' -DestinationDir '{escapedPsExtractDir}'; " +
+            "Write-Output ('UNIX_REG_COUNT=' + $extracted.Count); " +
+            "try { " +
+            $"  $null = Expand-HaspraBundleZipSafe -ZipPath '{escapedUnixSymZip}' -DestinationDir '{escapedPsExtractDir}-sym'; " +
+            "  Write-Output 'SYMLINK_RESULT=UNEXPECTED_PASS'; " +
+            "} catch { " +
+            "  Write-Output ('SYMLINK_RESULT=' + $_.Exception.Message); " +
+            "} " +
+            $"Remove-DirectoryNoFollow -Path '{escapedPsDeleteTreeDir}'; " +
+            $"Write-Output ('TREE_REMOVED=' + (-not [System.IO.Directory]::Exists('{escapedPsDeleteTreeDir}'))); " +
+            (createdLivePsJunction
+                ? $"Remove-DirectoryNoFollow -Path '{escapedPsJunctionDir}'; Write-Output ('JUNCTION_REMOVED=' + (-not [System.IO.Directory]::Exists('{escapedPsJunctionDir}')));"
+                : string.Empty);
 
         var psi = new ProcessStartInfo
         {
@@ -2793,7 +3072,7 @@ public sealed class CliDxAndUpdateTests : IDisposable
         psi.ArgumentList.Add("-NoProfile");
         psi.ArgumentList.Add("-NonInteractive");
         psi.ArgumentList.Add("-Command");
-        psi.ArgumentList.Add(parseCommand);
+        psi.ArgumentList.Add(psScript);
 
         using var proc = Process.Start(psi);
         Assert.NotNull(proc);
@@ -2804,8 +3083,30 @@ public sealed class CliDxAndUpdateTests : IDisposable
         var psOut = await stdoutTask;
         var psErr = await stderrTask;
 
-        Assert.True(proc.ExitCode == 0, $"PowerShell syntax validation failed (exit {proc.ExitCode}): {psErr}\n{psOut}");
+        Assert.True(proc.ExitCode == 0, $"PowerShell syntax/parity validation failed (exit {proc.ExitCode}): {psErr}\n{psOut}");
         Assert.Contains("PS_PARSE_OK", psOut, StringComparison.Ordinal);
+        Assert.Contains($"EV0={expectedEvents[0]}", psOut, StringComparison.Ordinal);
+        Assert.Contains($"EV1={expectedEvents[1]}", psOut, StringComparison.Ordinal);
+        Assert.Contains($"EV2={expectedEvents[2]}", psOut, StringComparison.Ordinal);
+        Assert.Contains("MIG_CLEAN=False", psOut, StringComparison.Ordinal);
+        Assert.Contains("MIG_LEGACY=True", psOut, StringComparison.Ordinal);
+        Assert.Contains("UNIX_REG_COUNT=3", psOut, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(psExtractDir, "haspra.exe")));
+        Assert.True(File.Exists(Path.Combine(psExtractDir, "haspraw.exe")));
+        Assert.True(File.Exists(Path.Combine(psExtractDir, SelfUpdateCommand.BundleManifestFileName)));
+        Assert.Contains("symbolic link", psOut, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("OverflowException", psOut, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("TREE_REMOVED=True", psOut, StringComparison.Ordinal);
+        Assert.Contains("[System.IO.FileAttributes]::ReparsePoint", scriptText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Remove-Item -Path $_.FullName -Recurse", scriptText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Remove-Item -Path $localStagingDir -Recurse", scriptText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Remove-Item -Path $backupDir -Recurse", scriptText, StringComparison.OrdinalIgnoreCase);
+        if (createdLivePsJunction)
+        {
+            Assert.Contains("JUNCTION_REMOVED=True", psOut, StringComparison.Ordinal);
+            Assert.True(File.Exists(psVictimFile), "PowerShell Remove-DirectoryNoFollow must NEVER delete junction target files.");
+            Assert.Equal("PS_VICTIM_SAFE", await File.ReadAllTextAsync(psVictimFile));
+        }
     }
 
     private static string FindRepoRoot()
@@ -2840,6 +3141,89 @@ public sealed class CliDxAndUpdateTests : IDisposable
             }
         }
         return ms.ToArray();
+    }
+
+    private static byte[] CreateZipArchiveBytesWithExternalAttributes(
+        int externalAttributes,
+        params (string Name, byte[] Data)[] entries)
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, data) in entries)
+            {
+                var entry = archive.CreateEntry(name, CompressionLevel.Fastest);
+                entry.ExternalAttributes = externalAttributes;
+                using var stream = entry.Open();
+                stream.Write(data, 0, data.Length);
+            }
+        }
+        return ms.ToArray();
+    }
+
+    private static bool TryCreateWindowsJunction(string linkPath, string targetPath)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = "cmd.exe",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add("/c");
+        psi.ArgumentList.Add("mklink");
+        psi.ArgumentList.Add("/J");
+        psi.ArgumentList.Add(linkPath);
+        psi.ArgumentList.Add(targetPath);
+
+        using var proc = Process.Start(psi);
+        if (proc is null) return false;
+        proc.WaitForExit(10_000);
+        return proc.ExitCode == 0 && Directory.Exists(linkPath);
+    }
+
+    private static byte[] CreateZipArchiveBytesWithSymlink(string symlinkEntryName, params (string Name, byte[] Data)[] entries)
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (name, data) in entries)
+            {
+                var entry = archive.CreateEntry(name, CompressionLevel.Fastest);
+                using var stream = entry.Open();
+                stream.Write(data, 0, data.Length);
+            }
+
+            var symlinkEntry = archive.CreateEntry(symlinkEntryName, CompressionLevel.Fastest);
+            symlinkEntry.ExternalAttributes = unchecked((int)(0xA1FFu << 16));
+            using var linkStream = symlinkEntry.Open();
+            var targetBytes = Encoding.UTF8.GetBytes("/etc/passwd");
+            linkStream.Write(targetBytes, 0, targetBytes.Length);
+        }
+        return ms.ToArray();
+    }
+
+    private sealed class FakeHostApplicationLifetime : IHostApplicationLifetime
+    {
+        private readonly CancellationTokenSource _stoppingCts = new();
+        private readonly TaskCompletionSource<bool> _stoppedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => _stoppingCts.Token;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+
+        public void StopApplication()
+        {
+            _stoppingCts.Cancel();
+            _stoppedTcs.TrySetResult(true);
+        }
+
+        public async Task<bool> WaitForStopAsync(TimeSpan timeout)
+        {
+            var completed = await Task.WhenAny(_stoppedTcs.Task, Task.Delay(timeout));
+            return completed == _stoppedTcs.Task;
+        }
     }
 
     private static byte[] CreateTarGzArchiveBytes(params (string Name, byte[] Data)[] entries)

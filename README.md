@@ -1,6 +1,6 @@
 # Haspra
 
-**Haspra** (*hasp* + *-ra*) is a self-contained `.NET 10` cross-OS local workspace MCP daemon (`haspra.exe` on Windows, `haspra` on Linux/macOS) that connects Cloud AI clients (such as **Gemini Web** via Remote MCP + OAuth 2.1, or CLI/Cursor/Antigravity via Static Bearer PAT) to explicitly allowlisted local repositories under strict local approval and 5-gate security guardrails.
+**Haspra** (*hasp* + *-ra*) is a self-contained `.NET 10` cross-OS local workspace MCP daemon (`haspra.exe` CLI + `haspraw.exe` background host on Windows, `haspra` single-file binary on Linux/macOS) that connects Cloud AI clients (such as **Gemini Web** via Remote MCP + OAuth 2.1, or CLI/Cursor/Antigravity via Static Bearer PAT) to explicitly allowlisted local repositories under strict local approval and 5-gate security guardrails.
 
 > **Full Step-by-Step Guide (Bahasa Indonesia):** Lihat [docs/Haspra Installation & Usage Guide.md](docs/Haspra%20Installation%20&%20Usage%20Guide.md) untuk panduan 3-langkah instalasi, setup Cloudflare Tunnel, pemakaian Dashboard `:5101` (+ Desktop Alerts), referensi 8 MCP tools, self-update, dan troubleshooting.
 
@@ -55,10 +55,10 @@ Configures your public HTTPS domain (`PublicMcpUrl`, `AllowedHosts`), proxy/tunn
 ### 3. Start as Background Service
 
 ```bash
-# Windows (truly hidden logon task via %SystemRoot%\System32\conhost.exe --headless — no Admin/UAC required) or macOS (LaunchAgent)
+# Windows (native WinExe 'haspraw.exe' logon task — zero console window, no conhost.exe, no Admin/UAC required) or macOS (LaunchAgent)
 haspra service install
 
-# Optional: also manage Cloudflare Named Tunnel in the background
+# Optional: also manage Cloudflare Named Tunnel (on Windows, prefer Cloudflare's official 'cloudflared service install' for headless tunnel operation)
 haspra service install --with-tunnel <tunnel-name-or-uuid>
 
 # Restart or inspect installed daemon service (Windows / Linux systemd / macOS launchd)
@@ -97,7 +97,7 @@ haspra update --restart
 
 ## Features & Architecture
 
-- **Single-File Cross-OS Native Binary:** Non-AOT self-contained binary (`win-x64`, `linux-x64`, `osx-arm64`, `osx-x64`) with embedded Admin UI (`EmbeddedResource`) and bundled native SQLite (`e_sqlite3`).
+- **Cross-OS Self-Contained Native Packaging:** Non-AOT self-contained `.NET 10` releases (`win-x64` unpacked multi-file bundle `haspra-win-x64-bundle.zip` with PE VersionInfo metadata + `haspra.exe` CLI + `haspraw.exe` WinExe daemon and zero `%TEMP%` self-extraction; `linux-x64`, `osx-arm64`, `osx-x64` single-file `.tar.gz`), all with embedded Admin UI (`EmbeddedResource`) and bundled native SQLite (`e_sqlite3`).
 - **Dual-Port Kestrel Isolation:**
   - **`:5100` (Public MCP & OAuth 2.1 via Tunnel/Reverse Proxy):** Explicit route allowlist (`/mcp`, `/healthz`, `/.well-known/oauth-*`, `/oauth/*`), Dual-Auth Bearer (`haspra_at_*` OAuth 2.1 + `haspra_live_*` Static PAT), RFC 9728 `401` discovery header, `AllowedHosts`/`Origin` validation, `2 MiB` body cap, and IP-based auth failure rate-limiting (`429`). Never exposes `/` or `/admin/*`.
   - **`:5101` (Localhost-Only Admin Dashboard & API):** Strict loopback `Host` allowlist (`127.0.0.1:5101`, `localhost:5101`, `[::1]:5101`), zero CORS, `Sec-Fetch-Site` check, per-boot 256-bit `X-Haspra-Csrf` nonce, strict CSP with per-boot `<script nonce>`, Desktop Notification + `(N)` Tab Badge, live `SDLC Guardrail Bundle` configuration modal (persisted atomically to `config.json` with `host_updated` SSE), and zero external CDN dependencies.
@@ -201,8 +201,9 @@ Requires the [.NET 10 SDK](https://dotnet.microsoft.com/):
 dotnet build Haspra.slnx
 dotnet test Haspra.slnx
 
-dotnet publish src/Haspra.Host -c Release -r win-x64   -o dist/win-x64
-dotnet publish src/Haspra.Host -c Release -r linux-x64 -o dist/linux-x64
-dotnet publish src/Haspra.Host -c Release -r osx-arm64 -o dist/osx-arm64
-dotnet publish src/Haspra.Host -c Release -r osx-x64   -o dist/osx-x64
+dotnet publish src/Haspra.Host    -c Release -r win-x64   -o dist/win-x64
+dotnet publish src/Haspra.WinHost -c Release -r win-x64   -o dist/win-x64
+dotnet publish src/Haspra.Host    -c Release -r linux-x64 -o dist/linux-x64
+dotnet publish src/Haspra.Host    -c Release -r osx-arm64 -o dist/osx-arm64
+dotnet publish src/Haspra.Host    -c Release -r osx-x64   -o dist/osx-x64
 ```
