@@ -15,8 +15,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Content Remove="wwwroot\index.html" />
+    <Content Remove="wwwroot\**" />
     <EmbeddedResource Include="wwwroot\index.html" />
+    <EmbeddedResource Include="wwwroot\css\*.css" />
+    <EmbeddedResource Include="wwwroot\js\**\*.js" />
   </ItemGroup>
 
   <ItemGroup>

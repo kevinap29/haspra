@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Haspra.Core.Common;
+using Haspra.Host.Endpoints;
 using Haspra.Host.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -73,6 +74,7 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         Assert.Equal("nosniff", res.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.True(res.Headers.CacheControl?.NoStore);
         Assert.Equal("no-referrer", res.Headers.GetValues("Referrer-Policy").Single());
+        Assert.Equal("same-origin", res.Headers.GetValues("Cross-Origin-Resource-Policy").Single());
         Assert.False(res.Headers.Contains("Access-Control-Allow-Origin"));
 
         var csp = res.Headers.GetValues("Content-Security-Policy").Single();
@@ -82,7 +84,7 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         Assert.Equal(nonceProvider.CspScriptNonce, cspNonce);
 
         var html = await res.Content.ReadAsStringAsync();
-        Assert.Contains($"""<script nonce="{cspNonce}">""", html, StringComparison.Ordinal);
+        Assert.Contains($"""<script type="module" src="/admin/assets/js/main.js" nonce="{cspNonce}"></script>""", html, StringComparison.Ordinal);
         Assert.Contains("""<meta name="haspra-mode" content="live" />""", html, StringComparison.Ordinal);
 
         var csrfMatch = CsrfMetaRegex().Match(html);
@@ -141,8 +143,9 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         Assert.DoesNotContain("content=\"mock\"", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("proto-csrf-nonce-20261215", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("<script>", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("""<script type="module" src="/admin/assets/js/main.js"></script>""", html, StringComparison.OrdinalIgnoreCase);
 
-        // Zero mock / AV-triggering strings
+        // Zero mock / AV-triggering strings across HTML and every embedded CSS/JS asset
         string[] forbiddenTokens =
         [
             "MockHaspraClient",
@@ -155,28 +158,55 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
             "Sievra",
             "OldHelper"
         ];
-        foreach (var token in forbiddenTokens)
+
+        var assetBodies = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (assetPath, expectedContentType) in AdminApiEndpoints.EmbeddedAdminAssetCatalog)
         {
-            Assert.DoesNotContain(token, html, StringComparison.OrdinalIgnoreCase);
+            using var assetRes = await client.GetAsync($"http://127.0.0.1:5101/admin/assets/{assetPath}");
+            Assert.Equal(HttpStatusCode.OK, assetRes.StatusCode);
+            Assert.Equal(expectedContentType, assetRes.Content.Headers.ContentType?.ToString());
+            Assert.Equal("nosniff", assetRes.Headers.GetValues("X-Content-Type-Options").Single());
+            Assert.True(assetRes.Headers.CacheControl?.NoStore);
+            Assert.Equal("no-referrer", assetRes.Headers.GetValues("Referrer-Policy").Single());
+            Assert.Equal("same-origin", assetRes.Headers.GetValues("Cross-Origin-Resource-Policy").Single());
+            Assert.False(assetRes.Headers.Contains("Access-Control-Allow-Origin"));
+
+            var body = await assetRes.Content.ReadAsStringAsync();
+            Assert.False(string.IsNullOrWhiteSpace(body), $"Embedded asset '{assetPath}' must not be empty.");
+            assetBodies[assetPath] = body;
         }
 
-        // Zero external CDN / script / stylesheet / HTTP(S) URLs — only W3C SVG XML namespace permitted
-        var urlMatches = HttpUrlRegex().Matches(html);
-        Assert.NotEmpty(urlMatches);
-        foreach (Match match in urlMatches)
+        foreach (var (label, content) in assetBodies.Prepend(new KeyValuePair<string, string>("index.html", html)))
         {
-            Assert.Equal("http://www.w3.org/2000/svg", match.Value);
+            foreach (var token in forbiddenTokens)
+            {
+                Assert.DoesNotContain(token, content, StringComparison.OrdinalIgnoreCase);
+            }
+
+            // Zero external CDN / script / stylesheet / HTTP(S) URLs — only W3C SVG XML namespace permitted
+            foreach (Match match in HttpUrlRegex().Matches(content))
+            {
+                Assert.Equal("http://www.w3.org/2000/svg", match.Value);
+            }
         }
 
-        // Required structural markers retained
+        Assert.NotEmpty(HttpUrlRegex().Matches(html));
+        Assert.NotEmpty(HttpUrlRegex().Matches(assetBodies["js/utils.js"]));
+
+        // Required structural markers retained in HTML
         Assert.Contains("<html lang=\"en\"", html, StringComparison.Ordinal);
         Assert.Contains("data:image/svg+xml", html, StringComparison.Ordinal);
         Assert.Contains("id=\"banner-csrf-expired\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/assets/css/tokens.css\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/assets/css/layout.css\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/assets/css/console.css\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/assets/css/workspaces.css\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/assets/css/overlays.css\"", html, StringComparison.Ordinal);
 
         // Desktop approval notification controls & persistence markers
         Assert.Contains("id=\"btn-notify\"", html, StringComparison.Ordinal);
-        Assert.Contains("Notification", html, StringComparison.Ordinal);
-        Assert.Contains("haspra_notify_enabled", html, StringComparison.Ordinal);
+        Assert.Contains("Notification", assetBodies["js/notifications.js"], StringComparison.Ordinal);
+        Assert.Contains("haspra_notify_enabled", assetBodies["js/notifications.js"], StringComparison.Ordinal);
 
         // SDLC Bundle runtime settings modal markers
         Assert.Contains("id=\"btn-configure-sdlc\"", html, StringComparison.Ordinal);
@@ -200,6 +230,8 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         string[] blockedMcpPaths =
         [
             "/admin/api/state",
+            "/admin/assets/js/main.js",
+            "/admin/assets/css/tokens.css",
             "/unknown",
             "/mcp-evil",
             "/healthz-evil"
@@ -208,6 +240,38 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         {
             using var blockedRes = await client.GetAsync($"http://127.0.0.1:5100{path}");
             Assert.Equal(HttpStatusCode.NotFound, blockedRes.StatusCode);
+        }
+
+        // Unlisted / empty / traversal asset paths blocked on :5101 (404)
+        string[] blockedAdminAssetPaths =
+        [
+            "/admin/assets",
+            "/admin/assets/",
+            "/admin/assets/index.html",
+            "/admin/assets/js/nonexistent.js",
+            "/admin/assets/..%2Findex.html",
+            "/admin/assets/js/../../Program.cs"
+        ];
+        foreach (var path in blockedAdminAssetPaths)
+        {
+            using var blockedAssetRes = await client.GetAsync($"http://127.0.0.1:5101{path}");
+            Assert.Equal(HttpStatusCode.NotFound, blockedAssetRes.StatusCode);
+        }
+
+        // Cross-site subresource requests to /admin/assets/* blocked on :5101 (403), while direct navigation to / stays allowed (200)
+        foreach (var assetPath in new[] { "/admin/assets/css/tokens.css", "/admin/assets/js/main.js" })
+        {
+            using var crossSiteAssetReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:5101{assetPath}");
+            crossSiteAssetReq.Headers.Add("Sec-Fetch-Site", "cross-site");
+            using var crossSiteAssetRes = await client.SendAsync(crossSiteAssetReq);
+            Assert.Equal(HttpStatusCode.Forbidden, crossSiteAssetRes.StatusCode);
+        }
+
+        using (var crossSiteRootReq = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:5101/"))
+        {
+            crossSiteRootReq.Headers.Add("Sec-Fetch-Site", "cross-site");
+            using var crossSiteRootRes = await client.SendAsync(crossSiteRootReq);
+            Assert.Equal(HttpStatusCode.OK, crossSiteRootRes.StatusCode);
         }
 
         // Allowed on :5100
@@ -230,13 +294,16 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
             Assert.Equal(HttpStatusCode.OK, discoveryRes.StatusCode);
         }
 
-        // Disallowed Host header on :5101 GET / -> 403 Forbidden
-        using var evilHostReq = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:5101/");
-        evilHostReq.Headers.Host = "evil.example.com:5101";
-        using var evilHostRes = await client.SendAsync(evilHostReq);
-        Assert.Equal(HttpStatusCode.Forbidden, evilHostRes.StatusCode);
-        var evilBody = await evilHostRes.Content.ReadAsStringAsync();
-        Assert.DoesNotContain("haspra-csrf", evilBody, StringComparison.OrdinalIgnoreCase);
+        // Disallowed Host header on :5101 GET / and GET /admin/assets/* -> 403 Forbidden
+        foreach (var adminPath in new[] { "/", "/admin/assets/js/main.js" })
+        {
+            using var evilHostReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:5101{adminPath}");
+            evilHostReq.Headers.Host = "evil.example.com:5101";
+            using var evilHostRes = await client.SendAsync(evilHostReq);
+            Assert.Equal(HttpStatusCode.Forbidden, evilHostRes.StatusCode);
+            var evilBody = await evilHostRes.Content.ReadAsStringAsync();
+            Assert.DoesNotContain("haspra-csrf", evilBody, StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     [Fact]
@@ -373,6 +440,33 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
 
         var outcome = await waitTask;
         Assert.True(outcome.IsFailure);
+    }
+
+    [Fact]
+    public void EmbeddedAdminAssetCatalog_ManifestMapping_HandlesHyphenatedFolders_AndMatchesAllEmbeddedAssets()
+    {
+        Assert.Equal("css.tokens.css", AdminApiEndpoints.ToEmbeddedResourceDotPath("css/tokens.css"));
+        Assert.Equal("js.api-client.js", AdminApiEndpoints.ToEmbeddedResourceDotPath("js/api-client.js"));
+        Assert.Equal("js.ui.header-banners.js", AdminApiEndpoints.ToEmbeddedResourceDotPath("js/ui/header-banners.js"));
+        Assert.Equal("js.ui_modals.audit-drawer.js", AdminApiEndpoints.ToEmbeddedResourceDotPath("js/ui-modals/audit-drawer.js"));
+        Assert.Equal("js.ui_modals.audit-drawer.js", AdminApiEndpoints.ToEmbeddedResourceDotPath("/js/ui-modals/audit-drawer.js"));
+
+        var assembly = typeof(AdminApiEndpoints).Assembly;
+        var actualCssJsResources = assembly
+            .GetManifestResourceNames()
+            .Where(name =>
+                name.EndsWith(".css", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+
+        var expectedResources = AdminApiEndpoints.EmbeddedAdminAssetCatalog
+            .Select(entry => $"Haspra.Host.wwwroot.{AdminApiEndpoints.ToEmbeddedResourceDotPath(entry.AssetPath)}")
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.NotEmpty(actualCssJsResources);
+        Assert.Equal(expectedResources, actualCssJsResources);
     }
 
     public void Dispose()

@@ -1,6 +1,6 @@
 # Spesifikasi Prototype UI/UX: Haspra Local Admin Dashboard (`127.0.0.1:5101`)
 
-Prototype ini dirancang sebagai **satu file HTML mandiri (`_prototypes/haspra-dashboard-v2.html`)** yang interaktif penuh menggunakan mock event engine, sekaligus siap dipindahkan langsung menjadi file produksi `src/Haspra.Host/wwwroot/index.html` di `.NET 10` tanpa *build step* Node/Vite dan tanpa ketergantungan jaringan eksternal.
+Prototype ini dirancang sebagai **satu file HTML mandiri (`_prototypes/haspra-dashboard-v2.html`)** yang interaktif penuh menggunakan mock event engine, sekaligus menjadi acuan implementasi UI produksi tertanam (`src/Haspra.Host/wwwroot/index.html` + modular `css/*.css` & native ES modules `js/**/*.js`) di `.NET 10` tanpa *build step* Node/Vite dan tanpa ketergantungan jaringan eksternal.
 
 > **Referensi Arsitektur & Kontrak API:** Seluruh tipe DTO (`camelCase`), rute `/admin/api/*`, dan aturan 5 Gerbang Keamanan pada dokumen ini tersinkronisasi 1:1 dengan [Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md).
 
@@ -257,7 +257,7 @@ Struktur JavaScript di dalam file HTML prototype memisahkan **lapisan transport 
 * **`rotateToken(mode)` / `revokePreviousToken()`** → `POST /admin/api/security/token/rotate` & `/revoke-previous`
 * **`exportAuditJsonl()`** → `GET /admin/api/audit/export` (atau client-side Blob `.jsonl` di mode mock)
 
-Di prototype, objek `MockHaspraClient` mengimplementasikan seluruh kontrak di atas terhadap state in-memory + mock timer/process runner berdasarkan `<meta name="haspra-mode" content="mock" />`. Saat di-embed sebagai `EmbeddedResource` ke `src/Haspra.Host/wwwroot/index.html`, server `.NET 10` cukup menyuntikkan 3 placeholder (`haspra-mode="live"`, `haspra-csrf="<boot-nonce>"`, dan `<script nonce="<boot-nonce>">`) — UI otomatis beralih ke `LiveHaspraClient` dan menyembunyikan Simulator Strip tanpa mengubah satu baris pun HTML/CSS/JS.
+Di prototype, objek `MockHaspraClient` mengimplementasikan seluruh kontrak di atas terhadap state in-memory + mock timer/process runner berdasarkan `<meta name="haspra-mode" content="mock" />`. Pada implementasi produksi (`src/Haspra.Host/wwwroot/index.html` bersama modul embedded `css/*.css` & `js/**/*.js` yang dilayani via `/admin/assets/{**assetPath}`), `MockHaspraClient` dan Simulator Strip dihapus total, lalu server `.NET 10` menyuntikkan 3 placeholder (`haspra-mode="live"`, `haspra-csrf="<boot-nonce>"`, dan `<script type="module" src="/admin/assets/js/main.js" nonce="<boot-nonce>"></script>`) ke `index.html` di memori.
 
 ---
 

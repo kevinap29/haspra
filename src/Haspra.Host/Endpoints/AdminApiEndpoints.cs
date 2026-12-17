@@ -21,10 +21,32 @@ public static class AdminApiEndpoints
     private const string ModePlaceholder = """<meta name="haspra-mode" content="mock" />""";
     private const string ModeLiveReplacement = """<meta name="haspra-mode" content="live" />""";
     private const string CsrfPlaceholder = """<meta name="haspra-csrf" content="proto-csrf-nonce-20261215" />""";
-    private const string ScriptPlaceholder = "<script>";
+    private const string ScriptPlaceholder = """<script type="module" src="/admin/assets/js/main.js"></script>""";
+
+    public static readonly IReadOnlyList<(string AssetPath, string ContentType)> EmbeddedAdminAssetCatalog =
+        Array.AsReadOnly<(string AssetPath, string ContentType)>(
+        [
+            ("css/tokens.css", "text/css; charset=utf-8"),
+            ("css/layout.css", "text/css; charset=utf-8"),
+            ("css/console.css", "text/css; charset=utf-8"),
+            ("css/workspaces.css", "text/css; charset=utf-8"),
+            ("css/overlays.css", "text/css; charset=utf-8"),
+            ("js/utils.js", "text/javascript; charset=utf-8"),
+            ("js/api-client.js", "text/javascript; charset=utf-8"),
+            ("js/notifications.js", "text/javascript; charset=utf-8"),
+            ("js/main.js", "text/javascript; charset=utf-8"),
+            ("js/ui/header-banners.js", "text/javascript; charset=utf-8"),
+            ("js/ui/approvals.js", "text/javascript; charset=utf-8"),
+            ("js/ui/processes.js", "text/javascript; charset=utf-8"),
+            ("js/ui/audit-terminal.js", "text/javascript; charset=utf-8"),
+            ("js/ui/workspaces.js", "text/javascript; charset=utf-8"),
+            ("js/ui/credentials.js", "text/javascript; charset=utf-8"),
+            ("js/ui/session-drawer.js", "text/javascript; charset=utf-8")
+        ]);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly Lazy<string> EmbeddedAdminHtmlTemplate = new(LoadEmbeddedAdminHtmlTemplate);
+    private static readonly Lazy<IReadOnlyDictionary<string, EmbeddedAdminAsset>> EmbeddedAdminAssets = new(LoadEmbeddedAdminAssets);
 
     public static IEndpointRouteBuilder MapHaspraAdminEndpoints(this IEndpointRouteBuilder app)
     {
@@ -41,6 +63,26 @@ public static class AdminApiEndpoints
 
             var renderedHtml = RenderEmbeddedAdminHtml(EmbeddedAdminHtmlTemplate.Value, nonceProvider);
             return Results.Content(renderedHtml, "text/html; charset=utf-8");
+        }).AllowAnonymous();
+
+        // 0b. Embedded Admin UI Static Assets (GET /admin/assets/{**assetPath} — Admin Port :5101 ONLY, explicit allowlist)
+        app.MapGet("/admin/assets/{**assetPath}", (
+            string? assetPath,
+            HttpContext context,
+            IOptions<HaspraOptions> options) =>
+        {
+            if (!DualPortSecurityMiddleware.IsAdminPortRequest(context, options.Value))
+            {
+                return Results.NotFound();
+            }
+
+            if (string.IsNullOrEmpty(assetPath) ||
+                !EmbeddedAdminAssets.Value.TryGetValue(assetPath, out var asset))
+            {
+                return Results.NotFound();
+            }
+
+            return Results.Bytes(asset.Bytes, asset.ContentType);
         }).AllowAnonymous();
 
         var api = app.MapGroup("/admin/api").AllowAnonymous();
@@ -369,6 +411,51 @@ public static class AdminApiEndpoints
         return reader.ReadToEnd();
     }
 
+    public static string ToEmbeddedResourceDotPath(string assetPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(assetPath);
+
+        var segments = assetPath.TrimStart('/').Split('/');
+        for (var i = 0; i < segments.Length - 1; i++)
+        {
+            segments[i] = segments[i].Replace('-', '_');
+        }
+
+        return string.Join('.', segments);
+    }
+
+    private static IReadOnlyDictionary<string, EmbeddedAdminAsset> LoadEmbeddedAdminAssets()
+    {
+        var assembly = typeof(AdminApiEndpoints).Assembly;
+        var allResources = assembly.GetManifestResourceNames();
+        var map = new Dictionary<string, EmbeddedAdminAsset>(EmbeddedAdminAssetCatalog.Count, StringComparer.Ordinal);
+
+        foreach (var (assetPath, contentType) in EmbeddedAdminAssetCatalog)
+        {
+            var dotPath = ToEmbeddedResourceDotPath(assetPath);
+            var exactName = $"Haspra.Host.wwwroot.{dotPath}";
+            var suffix = $"wwwroot.{dotPath}";
+
+            var resourceName = assembly.GetManifestResourceInfo(exactName) is not null
+                ? exactName
+                : allResources.SingleOrDefault(name => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+
+            if (string.IsNullOrEmpty(resourceName))
+            {
+                throw new InvalidOperationException(
+                    $"Embedded Admin UI asset '{exactName}' was not found in assembly '{assembly.GetName().Name}'.");
+            }
+
+            using var stream = assembly.GetManifestResourceStream(resourceName)
+                ?? throw new InvalidOperationException($"Failed to open embedded Admin UI asset '{resourceName}'.");
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            map[assetPath] = new EmbeddedAdminAsset(ms.ToArray(), contentType);
+        }
+
+        return map;
+    }
+
     internal static string RenderEmbeddedAdminHtml(string template, AdminNonceProvider nonceProvider)
     {
         var html = ReplaceExactlyOnce(template, ModePlaceholder, ModeLiveReplacement, "haspra-mode");
@@ -380,10 +467,12 @@ public static class AdminApiEndpoints
         html = ReplaceExactlyOnce(
             html,
             ScriptPlaceholder,
-            $"""<script nonce="{nonceProvider.CspScriptNonce}">""",
+            $"""<script type="module" src="/admin/assets/js/main.js" nonce="{nonceProvider.CspScriptNonce}"></script>""",
             "script");
         return html;
     }
+
+    private sealed record EmbeddedAdminAsset(byte[] Bytes, string ContentType);
 
     private static string ReplaceExactlyOnce(string source, string placeholder, string replacement, string label)
     {
