@@ -295,7 +295,8 @@ public static partial class SelfUpdateCommand
         string? targetExecutablePathOverride = null,
         string? targetRidOverride = null,
         string? githubTokenOverride = null,
-        Func<TextWriter, TextWriter, bool, CancellationToken, Task<bool>>? restartServiceOverride = null)
+        Func<TextWriter, TextWriter, bool, CancellationToken, Task<bool>>? restartServiceOverride = null,
+        Func<TextWriter, TextWriter, bool, string?, CancellationToken, Task<ServiceRestartStatus>>? restartServiceStatusOverride = null)
     {
         var outWriter = stdout ?? Console.Out;
         var errWriter = stderr ?? Console.Error;
@@ -475,13 +476,16 @@ public static partial class SelfUpdateCommand
             outWriter.WriteLine($"Haspra is already up to date (v{currentSemVer}).");
             if (parsed.RestartService)
             {
-                await TryRestartDaemonAfterUpdateAsync(
+                var restartStatus = await TryRestartDaemonAfterUpdateAsync(
                     outWriter,
                     errWriter,
                     quietWhenMissing: false,
+                    expectedVersion: currentSemVer.ToString(),
                     targetExecutablePathOverride,
                     restartServiceOverride,
+                    restartServiceStatusOverride,
                     ct).ConfigureAwait(false);
+                return restartStatus == ServiceRestartStatus.Restarted ? 0 : 1;
             }
 
             return 0;
@@ -607,13 +611,21 @@ public static partial class SelfUpdateCommand
 
             if (!parsed.NoRestart)
             {
-                await TryRestartDaemonAfterUpdateAsync(
+                var restartStatus = await TryRestartDaemonAfterUpdateAsync(
                     outWriter,
                     errWriter,
                     quietWhenMissing: !parsed.RestartService,
+                    expectedVersion: latestSemVer.ToString(),
                     targetExecutablePathOverride,
                     restartServiceOverride,
+                    restartServiceStatusOverride,
                     ct).ConfigureAwait(false);
+
+                if (restartStatus == ServiceRestartStatus.Failed ||
+                    (parsed.RestartService && restartStatus != ServiceRestartStatus.Restarted))
+                {
+                    return 1;
+                }
             }
 
             return 0;
@@ -639,26 +651,41 @@ public static partial class SelfUpdateCommand
         }
     }
 
-    private static Task<bool> TryRestartDaemonAfterUpdateAsync(
+    private static async Task<ServiceRestartStatus> TryRestartDaemonAfterUpdateAsync(
         TextWriter outWriter,
         TextWriter errWriter,
         bool quietWhenMissing,
+        string expectedVersion,
         string? targetExecutablePathOverride,
         Func<TextWriter, TextWriter, bool, CancellationToken, Task<bool>>? restartServiceOverride,
+        Func<TextWriter, TextWriter, bool, string?, CancellationToken, Task<ServiceRestartStatus>>? restartServiceStatusOverride,
         CancellationToken ct)
     {
+        if (restartServiceStatusOverride is not null)
+        {
+            return await restartServiceStatusOverride(outWriter, errWriter, quietWhenMissing, expectedVersion, ct)
+                .ConfigureAwait(false);
+        }
+
         if (restartServiceOverride is not null)
         {
-            return restartServiceOverride(outWriter, errWriter, quietWhenMissing, ct);
+            var restarted = await restartServiceOverride(outWriter, errWriter, quietWhenMissing, ct)
+                .ConfigureAwait(false);
+            return restarted ? ServiceRestartStatus.Restarted : ServiceRestartStatus.NotInstalled;
         }
 
         if (targetExecutablePathOverride is null)
         {
-            return ServiceManagerCommand.TryRestartInstalledServiceAsync(outWriter, errWriter, ct, quietWhenMissing);
+            return await ServiceManagerCommand.RestartInstalledServiceAsync(
+                outWriter,
+                errWriter,
+                ct,
+                quietWhenMissing: quietWhenMissing,
+                expectedVersion: expectedVersion).ConfigureAwait(false);
         }
 
         // Never touch a live OS service when targetExecutablePathOverride is set (unit tests) unless explicitly overridden.
-        return Task.FromResult(false);
+        return ServiceRestartStatus.NotInstalled;
     }
 
     private static void WriteGitHubAuthHintIfApplicable(

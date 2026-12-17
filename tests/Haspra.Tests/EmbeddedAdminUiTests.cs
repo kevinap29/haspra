@@ -312,7 +312,7 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         var client = _factory.CreateClient();
         var csrf = _factory.Services.GetRequiredService<AdminNonceProvider>().CsrfNonce;
 
-        // 1. GET /admin/api/health -> phase == 3
+        // 1. GET /admin/api/health -> phase == 3 and version == HaspraVersion.DisplayVersion
         using (var healthRes = await client.GetAsync("http://127.0.0.1:5101/admin/api/health"))
         {
             Assert.Equal(HttpStatusCode.OK, healthRes.StatusCode);
@@ -320,7 +320,11 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
             Assert.Equal("ok", healthDoc.RootElement.GetProperty("status").GetString());
             Assert.Equal(3, healthDoc.RootElement.GetProperty("phase").GetInt32());
             Assert.Equal("X-Haspra-Csrf", healthDoc.RootElement.GetProperty("csrfHeader").GetString());
+            Assert.Equal(HaspraVersion.DisplayVersion, healthDoc.RootElement.GetProperty("version").GetString());
         }
+
+        // 1b. ResolveAdminProbeEndpoint honors HASPRA_DATA_DIR environment variable when override is omitted
+        Assert.Equal(new Uri("http://127.0.0.1:5101"), Haspra.Host.Cli.ServiceManagerCommand.ResolveAdminProbeEndpoint());
 
         // 2. GET /admin/api/state -> verify all expected top-level contract keys
         using (var stateRes = await client.GetAsync("http://127.0.0.1:5101/admin/api/state"))
