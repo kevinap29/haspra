@@ -1,8 +1,17 @@
 # Haspra
 
+**English** · [Bahasa Indonesia](README.id.md)
+
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
+[![Website & Docs](https://img.shields.io/badge/Docs-EN%20%7C%20ID-14b8a6)](https://kevinap29.github.io/haspra/)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Interactive-0d9488)](https://kevinap29.github.io/haspra/demo/)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/kevinap29)
+[![Trakteer](https://img.shields.io/badge/Trakteer-Support%20Indonesia-BE1E2D)](https://trakteer.id/kevinap29)
+
 **Haspra** (*hasp* + *-ra*) is a self-contained `.NET 10` cross-OS local workspace MCP daemon (`haspra.exe` CLI + `haspraw.exe` background host on Windows, `haspra` single-file binary on Linux/macOS) that connects Cloud AI clients (such as **Gemini Web** via Remote MCP + OAuth 2.1, or CLI/Cursor/Antigravity via Static Bearer PAT) to explicitly allowlisted local repositories under strict local approval and 5-gate security guardrails.
 
-> **Full Step-by-Step Guide (Bahasa Indonesia):** Lihat [docs/Haspra Installation & Usage Guide.md](docs/Haspra%20Installation%20&%20Usage%20Guide.md) untuk panduan 3-langkah instalasi, setup Cloudflare Tunnel, pemakaian Dashboard `:5101` (+ Desktop Alerts), referensi 8 MCP tools, self-update, dan troubleshooting.
+> **Documentation & Live Demo:** Browse the [Online Docs (EN / ID)](https://kevinap29.github.io/haspra/) or try the [Interactive Dashboard Demo](https://kevinap29.github.io/haspra/demo/) directly in your browser. In-repo step-by-step guides: **[English](docs/en/installation-and-usage.md)** · **[Bahasa Indonesia](docs/id/installation-and-usage.md)**.
 
 ---
 
@@ -21,36 +30,12 @@ curl -fsSL https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/insta
 ```
 *(No `.NET Runtime` required; automatically verifies `SHA256SUMS.txt`, installs to `PATH`, and runs `xattr` + ad-hoc `codesign` on macOS.)*
 
-<details>
-<summary><strong>Private Repository Access (Fine-Grained PAT: <code>Contents: Read-only</code>)</strong></summary>
-
-Each collaborator with **Read** access to `kevinap29/haspra` can install and update using their own Fine-Grained PAT scoped strictly to `kevinap29/haspra` with **`Contents: Read-only`** via environment variables (`HASPRA_GITHUB_TOKEN` → `GITHUB_TOKEN` → `GH_TOKEN`):
-
-**Windows (PowerShell):**
-```powershell
-$env:GITHUB_TOKEN = "github_pat_..."
-irm https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.ps1 -Headers @{ Authorization = "Bearer $env:GITHUB_TOKEN" } | iex
-```
-
-**Linux / macOS:**
-```bash
-export GITHUB_TOKEN="github_pat_..."
-printf 'header = "Authorization: Bearer %s"\n' "$GITHUB_TOKEN" | curl -fsSL --proto '=https' --tlsv1.2 -K - https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.sh | bash
-```
-
-**Updating later (uses the same env var; `Authorization` is automatically stripped on CDN redirects):**
-```bash
-haspra update --check
-haspra update          # Auto-restarts installed daemon (use --no-restart to skip, or --restart to force even when up to date)
-```
-</details>
-
 ### 2. Interactive Setup Wizard
 
 ```bash
 haspra setup
 ```
-Configures your public HTTPS domain (`PublicMcpUrl`, `AllowedHosts`), proxy/tunnel mode (auto-detects `~/.cloudflared/<uuid>.json` and generates `~/.cloudflared/config.yml`), optional initial workspace, optional local Antigravity SDLC bundle (auto-detects portable `"~/.gemini"` cross-OS or accepts a custom clone path via `--sdlc-bundle`), and prints your one-time `OAuth Client ID`, `OAuth Client Secret`, and `Static Bearer PAT`.
+Configures your public HTTPS domain (`PublicMcpUrl`, `AllowedHosts`), proxy/tunnel mode (auto-detects `~/.cloudflared/<uuid>.json` and generates `~/.cloudflared/config.yml`), optional initial workspace, optional local SDLC Guardrail Bundle (supports the companion [antigravity-custom-agents](https://github.com/kevinap29/antigravity-custom-agents) repo via auto-detected `"~/.gemini"`, a custom clone/folder via `--sdlc-bundle`, or `SilentSkip`), and prints your one-time `OAuth Client ID`, `OAuth Client Secret`, and `Static Bearer PAT`.
 
 ### 3. Start as Background Service
 
@@ -170,8 +155,12 @@ haspra.example.com {
 ### Nginx
 ```nginx
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
     server_name haspra.example.com;
+
+    # ssl_certificate     /etc/letsencrypt/live/haspra.example.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/haspra.example.com/privkey.pem;
 
     client_max_body_size 2m;
 
@@ -207,3 +196,18 @@ dotnet publish src/Haspra.Host    -c Release -r linux-x64 -o dist/linux-x64
 dotnet publish src/Haspra.Host    -c Release -r osx-arm64 -o dist/osx-arm64
 dotnet publish src/Haspra.Host    -c Release -r osx-x64   -o dist/osx-x64
 ```
+
+---
+
+## Support
+
+Haspra is free and open-source under the Apache License 2.0. If Haspra saves you time or helps keep your local AI workflows secure, consider supporting ongoing development — donations help fund **Windows Code Signing**, **Apple Developer Notarization**, and continued maintenance across my open-source projects:
+
+- **Global (PayPal / Cards):** [Support on Ko-fi](https://ko-fi.com/kevinap29)
+- **Indonesia (QRIS / GoPay / OVO / DANA):** [Traktir Kopi di Trakteer](https://trakteer.id/kevinap29)
+
+---
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

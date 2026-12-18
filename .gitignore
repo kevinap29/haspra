@@ -1,6 +1,7 @@
 # Local AI / SDLC planning artifacts
 .gemini/plans/
 graphify-out/
+_prototypes/haspra-website-v1.html
 
 # .NET build outputs
 bin/
@@ -15,6 +16,7 @@ TestResults/
 node_modules/
 dist/
 build/
+.svelte-kit/
 
 # Secrets & local runtime data
 secrets.dat

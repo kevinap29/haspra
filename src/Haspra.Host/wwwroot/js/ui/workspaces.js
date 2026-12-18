@@ -208,8 +208,8 @@ export function createWorkspacesController(ctx) {
 
         return el('article', { className: 'ws-card' }, [
           el('div', { className: 'ws-card-hdr' }, [
-            el('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
-              el('strong', { className: 'mono', style: 'font-size:14px;', textContent: ws.alias }),
+            el('div', { style: 'display:flex;align-items:center;gap:8px;min-width:0;' }, [
+              el('strong', { className: 'mono truncate', style: 'font-size:14px;', title: ws.alias, textContent: ws.alias }),
               el('span', { className: 'badge ' + (ws.enabled ? 'badge-emerald' : 'badge-neutral'), textContent: ws.enabled ? 'Enabled' : 'Disabled' })
             ]),
             switchBtn

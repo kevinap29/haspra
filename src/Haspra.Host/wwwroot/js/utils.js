@@ -101,6 +101,14 @@ export function formatElapsed(ms) {
   return String(m).padStart(2, '0') + ':' + rem;
 }
 
+export function formatHeartbeatText(iso) {
+  if (!iso) return 'Heartbeat sent (10s)';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Heartbeat sent (10s)';
+  const pad = (n) => String(n).padStart(2, '0');
+  return 'Heartbeat OK (' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()) + ')';
+}
+
 export function isValidAlias(alias) {
   return /^[a-z0-9][a-z0-9-]{1,31}$/.test(alias || '');
 }

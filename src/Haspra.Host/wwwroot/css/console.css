@@ -14,6 +14,7 @@
   gap: 12px;
   overflow-y: auto;
   padding-right: 2px;
+  padding-bottom: 12px;
 }
 
 .col-scroll > * {

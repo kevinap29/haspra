@@ -7,6 +7,7 @@ import {
   buildApprovalNotificationBody,
   formatCountdown,
   formatElapsed,
+  formatHeartbeatText,
   getOAuthStatus,
   createToast,
   createCopyText,
@@ -97,6 +98,7 @@ function queryDom() {
     tokenLastUsed: document.getElementById('token-last-used'),
     tokenGraceBox: document.getElementById('token-grace-box'),
     tokenGraceTimer: document.getElementById('token-grace-timer'),
+    statusAdminPort: document.getElementById('status-admin-port'),
     statusGuardrail: document.getElementById('status-guardrail'),
     statusWsCount: document.getElementById('status-ws-count'),
     statusAuditCount: document.getElementById('status-audit-count'),
@@ -134,6 +136,8 @@ function queryDom() {
     tokenRevealAck: document.getElementById('token-reveal-ack'),
     btnTokenRevealClose: document.getElementById('btn-token-reveal-close'),
     drawerBackdrop: document.getElementById('session-drawer-backdrop'),
+    drawerPanel: document.getElementById('session-drawer'),
+    btnCloseDrawer: document.getElementById('btn-close-drawer'),
     sessionRulesList: document.getElementById('session-rules-list'),
     sessionRulesEmpty: document.getElementById('session-rules-empty'),
     toastStack: document.getElementById('toast-stack')
@@ -147,6 +151,7 @@ function initApp() {
   const ui = {
     activeTab: 'console',
     activeFileIndexByApproval: new Map(),
+    approvalDrafts: new Map(),
     expandedAuditIds: new Set(),
     auditSearch: '',
     auditFilter: 'ALL',
@@ -177,7 +182,8 @@ function initApp() {
     renderAll: null,
     updateDocumentTitle: null,
     renderNotifyButton: null,
-    syncNotificationsWithSnapshot: null
+    syncNotificationsWithSnapshot: null,
+    ensureStreamConnected: null
   };
 
   const headerBanners = createHeaderBannersController(ctx);
@@ -218,9 +224,10 @@ function initApp() {
   /* Keyboard Shortcuts (A / S / R + Escape) */
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !dom.drawerBackdrop.hidden) {
-      dom.drawerBackdrop.hidden = true;
+      sessionDrawer.closeDrawer();
       return;
     }
+    if (e.repeat) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = document.activeElement ? document.activeElement.tagName : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (document.activeElement && document.activeElement.isContentEditable)) return;
@@ -285,16 +292,22 @@ function initApp() {
   }, 250);
 
   /* Subscribe to Live SSE Stream */
-  auditTerminal.renderAuditFilterPills();
-  const unsubscribeSse = ctx.client.subscribe((eventType, payload) => {
+  function setSseStatus(text, statusClass) {
+    dom.statusSse.textContent = text;
+    dom.statusSse.className = statusClass;
+  }
+
+  function handleSseEvent(eventType, payload) {
     if (eventType === '_stream_open') {
-      dom.statusSse.textContent = 'SSE Stream: Connected';
-      dom.statusSse.style.color = 'var(--emerald-400)';
+      setSseStatus('SSE Stream: Connected', 'status-ok');
+      return;
+    }
+    if (eventType === '_stream_closed') {
+      setSseStatus('SSE Stream: Disconnected \u2014 click Sync', 'status-err');
       return;
     }
     if (eventType === '_stream_error') {
-      dom.statusSse.textContent = 'SSE Stream: Reconnecting...';
-      dom.statusSse.style.color = 'var(--amber-400)';
+      setSseStatus('SSE Stream: Reconnecting...', 'status-warn');
       return;
     }
     if (eventType === 'snapshot') {
@@ -302,8 +315,7 @@ function initApp() {
       notifications.syncNotificationsWithSnapshot(payload && payload.pendingApprovals);
       dom.approvalsSkeleton.hidden = true;
       dom.workspacesSkeleton.hidden = true;
-      dom.statusSse.textContent = 'SSE Stream: Connected';
-      dom.statusSse.style.color = 'var(--emerald-400)';
+      setSseStatus('SSE Stream: Connected', 'status-ok');
       ctx.renderAll();
       return;
     }
@@ -321,11 +333,16 @@ function initApp() {
         notifications.notifyPendingApproval(payload);
       }
     } else if (eventType === 'approval_heartbeat') {
-      const item = (ui.state.pendingApprovals || []).find((a) => a.id === payload.id);
-      if (item) item.lastHeartbeatUtc = payload.lastHeartbeatUtc;
+      if (payload && payload.id) {
+        const item = (ui.state.pendingApprovals || []).find((a) => a.id === payload.id);
+        if (item) item.lastHeartbeatUtc = payload.lastHeartbeatUtc;
+        const hbEl = document.querySelector('[data-heartbeat-text="' + escapeAttrValue(payload.id) + '"]');
+        if (hbEl) hbEl.textContent = formatHeartbeatText(payload.lastHeartbeatUtc);
+      }
     } else if (eventType === 'approval_resolved') {
       ui.state.pendingApprovals = (ui.state.pendingApprovals || []).filter((a) => a.id !== payload.id);
       ui.activeFileIndexByApproval.delete(payload.id);
+      ui.approvalDrafts.delete(payload.id);
       if (payload && payload.id) {
         ui.notifiedApprovalIds.delete(payload.id);
         notifications.closeApprovalNotification(payload.id);
@@ -371,11 +388,23 @@ function initApp() {
       workspaces.renderWorkspaces();
       credentials.renderCredentials();
     }
-  });
+  }
+
+  auditTerminal.renderAuditFilterPills();
+  let unsubscribeSse = ctx.client.subscribe(handleSseEvent);
+  ctx.ensureStreamConnected = () => {
+    const closedState = typeof EventSource !== 'undefined' && typeof EventSource.CLOSED === 'number'
+      ? EventSource.CLOSED
+      : 2;
+    if (!ctx.client.eventSource || ctx.client.eventSource.readyState === closedState) {
+      setSseStatus('SSE Stream: Connecting...', 'status-warn');
+      unsubscribeSse = ctx.client.subscribe(handleSseEvent);
+    }
+  };
 
   window.addEventListener('beforeunload', () => {
     clearInterval(timerIntervalId);
-    unsubscribeSse();
+    if (unsubscribeSse) unsubscribeSse();
     notifications.closeAllNotifications();
   });
 }

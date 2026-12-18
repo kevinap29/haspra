@@ -1,8 +1,8 @@
 # Fase 0 — Architecture Spec Lock, OAuth 2.1 Design & Interactive UI Prototype
 
 - **Status:** **Selesai — Approved**
-- **Dokumen Induk:** [Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md) · [Haspra Prototype Documentation.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Prototype%20Documentation.md)
-- **Artefak Prototype Final:** [haspra-dashboard-v2.html](file:///d:/Kevin/www/haspra/_prototypes/haspra-dashboard-v2.html)
+- **Dokumen Induk:** [Haspra Specification.md](../Haspra%20Specification.md) · [Haspra Prototype Documentation.md](../Haspra%20Prototype%20Documentation.md)
+- **Artefak Prototype Final:** [haspra-dashboard-v2.html](../../_prototypes/haspra-dashboard-v2.html)
 
 ---
 
@@ -23,16 +23,16 @@ Mengunci seluruh keputusan arsitektur *high-blast-radius*, kontrak API/DTO/SSE, 
    - Bahasa default UI **English (`<html lang="en">`)**.
    - Logo mekanis **Opsi B — Hinged Hasp & Staple** (header, favicon `data:image/svg+xml`, empty state).
    - 100% offline & strict-CSP ready (`<meta name="haspra-mode">`, `<meta name="haspra-csrf">`, zero CDN).
-3. **Interactive Prototype ([haspra-dashboard-v2.html](file:///d:/Kevin/www/haspra/_prototypes/haspra-dashboard-v2.html)):**
+3. **Interactive Prototype ([haspra-dashboard-v2.html](../../_prototypes/haspra-dashboard-v2.html)):**
    - 18 method parity (`LiveHaspraClient` ↔ `MockHaspraClient`) + 10 SSE events.
    - 8 skenario simulator (`+ Read-Only Burst`, `+ Queue Edit Diff`, `+ Queue CLI Check`, `+ Queue Delete File`, `+ Trigger Guardrail Block`, `+ Trigger Loop Breaker`, `+ OAuth Connect`, `Fast-Forward Timer (5s)`) + OS toggle (`win-x64` ↔ `linux-x64`).
    - Sliding-window Loop Breaker 60s (`> 10` mutasi memutus Auto-Approve ke `OFF` & melempar request ke antrean manual).
    - Bebas false-positive AV (`FORBIDDEN_LITERALS=0`), `EXTERNAL_HTTP_TAGS=0`, `INNERHTML_ASSIGNMENTS=0`, `NODE_CHECK=0`.
-4. **Repo Hygiene:** [.gitignore](file:///d:/Kevin/www/haspra/.gitignore) & [.antigravityignore](file:///d:/Kevin/www/haspra/.antigravityignore).
+4. **Repo Hygiene:** [.gitignore](../../.gitignore) & [.antigravityignore](../../.antigravityignore).
 
 ---
 
 ## 3. Definition of Done (Terpenuhi)
 - [x] Prototype diverifikasi langsung di browser (Dark/Light toggle, banner & dismissal, Auto-Approve `OFF`/`Safe`/`Full`, Loop Breaker `> 10/60s`, OAuth 2.1 local approval, Workspace CRUD, Token/Secret Rotation).
 - [x] Seluruh kontrak API, DTO, SSE, dan error codes tersinkronisasi 1:1 antara spec, prototype docs, dan prototype HTML.
-- [x] Siap lanjut ke [Fase 1 — Foundation, Security Boundary & Read-Only Tools](file:///d:/Kevin/www/haspra/docs/phases/phase-1-foundation-security-readonly.md).
+- [x] Siap lanjut ke [Fase 1 — Foundation, Security Boundary & Read-Only Tools](phase-1-foundation-security-readonly.md).

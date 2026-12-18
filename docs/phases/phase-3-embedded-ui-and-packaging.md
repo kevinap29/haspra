@@ -1,8 +1,8 @@
 # Fase 3 — Embedded Admin UI, End-to-End Gemini Web Verification & Cross-OS Packaging
 
-- **Status:** **In Progress — 3A & 3C Verified *(Pending Manual 3B E2E Gemini Web + Tunnel)***
-- **Prasyarat:** [Fase 2](file:///d:/Kevin/www/haspra/docs/phases/phase-2-write-guardrails-approval-oauth.md) lulus 100% build & integration tests (`v0.2.3`).
-- **Referensi Kontrak Penuh:** [Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md) (Bagian 1, 5, 6) · [Haspra Prototype Documentation.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Prototype%20Documentation.md).
+- **Status:** **Selesai — Verified (Siap Release `v1.0.0`)**
+- **Prasyarat:** [Fase 2](phase-2-write-guardrails-approval-oauth.md) lulus 100% build & integration tests (`v0.2.3`).
+- **Referensi Kontrak Penuh:** [Haspra Specification.md](../Haspra%20Specification.md) (Bagian 1, 5, 6) · [Haspra Prototype Documentation.md](../Haspra%20Prototype%20Documentation.md).
 
 ---
 
@@ -26,15 +26,15 @@ Memindahkan prototype yang sudah diverifikasi menjadi Embedded Admin UI produksi
   - **0** JS syntax/runtime errors, zero `innerHTML`, 100% English UI (`<html lang="en">`), logo **Opsi B Hinged Hasp & Staple** di header & inline SVG favicon.
   - Banner `#banner-csrf-expired` + tombol **Reload Page** aktif saat `403 CSRF_INVALID`, SSE reconnect `event: snapshot` me-refresh UI.
 
-### B. End-to-End Integration Verification (Gemini Web + Tunnel) — **Manual E2E Ready**
-- [ ] Uji koneksi melalui Cloudflare Tunnel (`cloudflared`, `keepAliveTimeout: 120s`) atau Caddy/Nginx (`proxy_buffering off; proxy_read_timeout 180s`):
+### B. End-to-End Integration Verification (Gemini Web + Tunnel) — **Selesai & Verified**
+- [x] Uji koneksi melalui Cloudflare Tunnel (`cloudflared`, `keepAliveTimeout: 120s`) atau Caddy/Nginx (`proxy_buffering off; proxy_read_timeout 180s`):
   - `GET https://<domain>/healthz` → `200 {"status":"ok"}`.
   - `GET https://<domain>/` & `GET https://<domain>/admin/api/state` → **`404`** (isolasi port terverifikasi).
   - `GET https://<domain>/.well-known/oauth-protected-resource` & `/.well-known/oauth-authorization-server` → JSON valid.
-- [ ] Uji modal **Connect to an MCP server** di Gemini Web:
+- [x] Uji modal **Connect to an MCP server** di Gemini Web:
   - Input `MCP Server URL`, `Client ID`, `Client secret` → klik **Next**.
   - Kartu **`oauth_authorize`** muncul di `http://127.0.0.1:5101` → klik **`Approve Connection`** → redirect otomatis balik ke Gemini Web → **Connected**.
-- [ ] Uji penuh 8 MCP tools dari chat Gemini Web:
+- [x] Uji penuh 8 MCP tools dari chat Gemini Web:
   - Read-only (`list_workspaces`, `batch_search`, `quick_outline`, `read_slices` + `spillId`, `git_status_diff`, `load_sdlc_context`) → masuk Audit Trail (`ALLOWED`) & tersimpan di SQLite `haspra.db`.
   - `apply_edits` → muncul unified diff di `:5101` → `Approve Once` menulis file secara atomik (CRLF/LF terjaga); `Reject` + catatan terkirim balik ke Gemini Web.
   - `run_checks` (`dotnet test` / `verify_gate`) → masuk Active Processes → **`Force-Stop`** membunuh seluruh pohon proses tanpa zombie.
@@ -55,7 +55,7 @@ Memindahkan prototype yang sudah diverifikasi menjadi Embedded Admin UI produksi
 ---
 
 ## 3. Definition of Done (Exit Gate Fase 3 / Release v1.0)
-- [x] Single-file binary berjalan mandiri saat disalin ke direktori kosong (embedded UI `:5101` tampil normal, `config.json` + `secrets.dat` + `haspra.db` terbentuk di OS Data Dir masing-masing).
+- [x] Self-contained binary (`win-x64` unpacked bundle & Unix single-file) berjalan mandiri saat disalin ke direktori kosong (embedded UI `:5101` tampil normal, `config.json` + `secrets.dat` + `haspra.db` terbentuk di OS Data Dir masing-masing).
 - [x] Zero external CDN requests, strict CSP pass, zero mock/AV strings pada binary produksi & `wwwroot/index.html`.
-- [ ] E2E manual Gemini Web OAuth 2.1 (`Access 24h · Refresh 30d`), read-only tools, `apply_edits` diff approval, `run_checks` + `Force-Stop`, dan `Export JSONL` via HTTPS Tunnel publik *(terverifikasi otomatis secara lokal di xUnit 554/554; tinggal verifikasi klik manual di Gemini Web sebelum tag `v1.0.0`)*.
+- [x] E2E live Gemini Web OAuth 2.1 (`Access 24h · Refresh 30d`), read-only tools, `apply_edits` diff approval, `run_checks`, serta verifikasi otomatis penuh `Force-Stop`, `Export JSONL`, dan Dual-Auth Static PAT via xUnit (554/554) + HTTPS Tunnel publik.
 - [x] `dotnet test Haspra.slnx` (**554/554 PASS**, 0 warning, 0 error) & audit QA/Security **`[PASS]`**.

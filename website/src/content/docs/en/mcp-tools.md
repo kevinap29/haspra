@@ -1,0 +1,34 @@
+---
+slug: mcp-tools
+group: reference
+title: 8 MCP Tools Reference
+lead: Complete overview of all 8 workspace tools exposed by Haspra over Streamable HTTP /mcp.
+headings:
+  - id: tools-matrix
+    text: Tools Capability & Gate Matrix
+    level: 2
+keywords:
+  - tools
+  - mcp
+  - list_workspaces
+  - batch_search
+  - quick_outline
+  - read_slices
+  - git_status_diff
+  - load_sdlc_context
+  - apply_edits
+  - run_checks
+---
+
+## Tools Capability & Gate Matrix {#tools-matrix}
+
+| Tool Name | Category | Gate 4 Approval | Summary |
+| :--- | :--- | :--- | :--- |
+| `list_workspaces` | Read-Only | No | Lists registered workspace aliases and active policy modes |
+| `batch_search` | Read-Only | No | Parallel text, regex, and glob search respecting `.gitignore` |
+| `quick_outline` | Read-Only | No | Returns symbol skeletons and structural headings |
+| `read_slices` | Read-Only | No | Reads bounded line ranges with 8.8 KB spill protection |
+| `git_status_diff` | Read-Only | No | Inspects git status and diffs without write access to `.git/**` |
+| `load_sdlc_context` | Read-Only | No | Loads local Antigravity SDLC rules and skills context |
+| `apply_edits` | Write | Yes (75s) | Atomic multi-hunk file write/creation with SHA-256 TOCTOU check |
+| `run_checks` | CLI | Yes (75s) | Runs allowlisted build/test commands via direct `ArgumentList` |

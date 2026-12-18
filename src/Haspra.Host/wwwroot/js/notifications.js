@@ -3,6 +3,10 @@ import { buildApprovalNotificationBody } from './utils.js';
 export function createNotificationController(ctx) {
   const { ui, dom, toast } = ctx;
 
+  function getAdminHost() {
+    return (typeof window !== 'undefined' && window.location && window.location.host) || '127.0.0.1:5101';
+  }
+
   function readInitialNotifyEnabled() {
     const granted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
     let saved = null;
@@ -28,7 +32,7 @@ export function createNotificationController(ctx) {
       dom.btnNotify.className = 'btn';
       dom.btnNotify.disabled = false;
       dom.btnNotify.setAttribute('aria-pressed', 'false');
-      dom.btnNotify.title = 'Notifications are blocked \u2014 allow notifications for 127.0.0.1:5101 in browser site settings';
+      dom.btnNotify.title = 'Notifications are blocked \u2014 allow notifications for ' + getAdminHost() + ' in browser site settings';
       return;
     }
     if (perm === 'granted' && ui.notificationsEnabled) {
@@ -145,7 +149,7 @@ export function createNotificationController(ctx) {
         if (typeof Notification === 'undefined') return;
         if (Notification.permission === 'denied') {
           renderNotifyButton();
-          toast('Browser blocked notifications \u2014 enable them for 127.0.0.1:5101 in site settings', 'warn');
+          toast('Browser blocked notifications \u2014 enable them for ' + getAdminHost() + ' in site settings', 'warn');
           return;
         }
         if (Notification.permission === 'granted') {

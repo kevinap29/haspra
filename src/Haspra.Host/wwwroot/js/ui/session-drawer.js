@@ -44,14 +44,57 @@ export function createSessionDrawerController(ctx) {
     dom.sessionRulesList.replaceChildren(...rows);
   }
 
+  function getFocusableElements(container) {
+    if (!container) return [];
+    const nodes = container.querySelectorAll(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    return Array.from(nodes).filter((node) => !node.hidden && !node.closest('[hidden]'));
+  }
+
+  function openDrawer() {
+    dom.drawerBackdrop.hidden = false;
+    renderSessionDrawer();
+    const closeBtn = dom.btnCloseDrawer || document.getElementById('btn-close-drawer');
+    if (closeBtn && typeof closeBtn.focus === 'function') {
+      closeBtn.focus();
+    }
+  }
+
+  function closeDrawer() {
+    if (dom.drawerBackdrop.hidden) return;
+    dom.drawerBackdrop.hidden = true;
+    if (dom.btnSessionRules && typeof dom.btnSessionRules.focus === 'function') {
+      dom.btnSessionRules.focus();
+    }
+  }
+
   function bind() {
-    dom.btnSessionRules.addEventListener('click', () => {
-      dom.drawerBackdrop.hidden = false;
-      renderSessionDrawer();
-    });
-    document.getElementById('btn-close-drawer').addEventListener('click', () => { dom.drawerBackdrop.hidden = true; });
+    dom.btnSessionRules.addEventListener('click', openDrawer);
+    const closeBtn = dom.btnCloseDrawer || document.getElementById('btn-close-drawer');
+    if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
     dom.drawerBackdrop.addEventListener('click', (e) => {
-      if (e.target === dom.drawerBackdrop) dom.drawerBackdrop.hidden = true;
+      if (e.target === dom.drawerBackdrop) closeDrawer();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (dom.drawerBackdrop.hidden || e.key !== 'Tab') return;
+      const drawer = dom.drawerPanel || document.getElementById('session-drawer');
+      const focusables = getFocusableElements(drawer);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !drawer.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !drawer.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
     });
     document.getElementById('btn-reset-session-rules').addEventListener('click', async () => {
       try {
@@ -68,6 +111,8 @@ export function createSessionDrawerController(ctx) {
 
   return {
     renderSessionDrawer,
+    openDrawer,
+    closeDrawer,
     bind
   };
 }

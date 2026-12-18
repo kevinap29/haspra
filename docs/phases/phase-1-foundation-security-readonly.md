@@ -1,8 +1,8 @@
 # Fase 1 — Foundation VSA/CQRS, SQLite WAL (DB-First), Security Boundary & 6 Read-Only MCP Tools
 
 - **Status:** **Selesai — Verified**
-- **Prasyarat:** [Fase 0](file:///d:/Kevin/www/haspra/docs/phases/phase-0-prototype-and-contracts.md) selesai.
-- **Referensi Kontrak Penuh:** [Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md) (Bagian 1–5).
+- **Prasyarat:** [Fase 0](phase-0-prototype-and-contracts.md) selesai.
+- **Referensi Kontrak Penuh:** [Haspra Specification.md](../Haspra%20Specification.md) (Bagian 1–5).
 
 ---
 
@@ -86,4 +86,4 @@ Membangun pondasi penuh `.NET 10` (`Haspra.slnx`), custom CQRS Mediator + pipeli
 - [x] `dotnet build Haspra.slnx` & `dotnet test Haspra.slnx` **100% PASS** tanpa warning kritis.
 - [x] Nol EF Core Code-First migrations; nol circular project references.
 - [x] Seluruh 6 read-only MCP tools dapat dipanggil lewat Streamable HTTP `POST http://127.0.0.1:5100/mcp` dengan Bearer Token, tercatat di SQLite `haspra.db`, dan respons error terstruktur via `CallToolResult.IsError = true`.
-- [x] Lanjut ke [Fase 2 — Write Engine, Guardrails, Approval Gate & OAuth 2.1 Consent](file:///d:/Kevin/www/haspra/docs/phases/phase-2-write-guardrails-approval-oauth.md).
+- [x] Lanjut ke [Fase 2 — Write Engine, Guardrails, Approval Gate & OAuth 2.1 Consent](phase-2-write-guardrails-approval-oauth.md).
