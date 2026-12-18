@@ -48,7 +48,7 @@
 			<a href="{base}/" class="brand-link" aria-label="Haspra Home">
 				<BrandLogo />
 				<span>Haspra</span>
-				<span class="pill pill-teal mono">{APP_VERSION}</span>
+				<span class="pill pill-teal mono nav-version-pill">{APP_VERSION}</span>
 			</a>
 
 			<nav class="nav-tabs" aria-label="Primary Views">
@@ -71,8 +71,23 @@
 				aria-label="Search Documentation"
 				onclick={() => (appState.searchOpen = true)}
 			>
-				<span>{t.searchBtn}</span>
-				<span class="kbd">Ctrl K</span>
+				<svg
+					class="search-trigger-icon"
+					width="15"
+					height="15"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<circle cx="11" cy="11" r="7" />
+					<path d="m20 20-3.5-3.5" />
+				</svg>
+				<span class="search-trigger-label">{t.searchBtn}</span>
+				<span class="kbd search-kbd">Ctrl K</span>
 			</button>
 
 			<div class="segmented" role="group" aria-label="Language Switcher">
@@ -138,6 +153,13 @@
 
 {#if appState.mobileMenuOpen}
 	<div class="mobile-drawer" role="dialog" aria-label="Mobile Navigation">
+		<div class="mobile-drawer-head">
+			<span class="brand-link">
+				<BrandLogo />
+				<span>Haspra</span>
+			</span>
+			<span class="pill pill-teal mono">{APP_VERSION}</span>
+		</div>
 		<div style="display:flex; flex-direction:column; gap:8px;">
 			<a href="{base}/" class="btn" onclick={() => (appState.mobileMenuOpen = false)}>
 				{t.navHome}

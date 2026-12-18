@@ -125,7 +125,7 @@
                 <span>Pending Approvals</span>
                 <span id="queue-count-badge" class="badge badge-amber tabular">0</span>
               </h2>
-              <span class="hint-text">Shortcuts: <kbd>A</kbd> Once · <kbd>S</kbd> Session · <kbd>R</kbd> Reject (top card)</span>
+              <span class="hint-text shortcuts-hint">Shortcuts: <kbd>A</kbd> Once · <kbd>S</kbd> Session · <kbd>R</kbd> Reject (top card)</span>
             </div>
 
             <div id="approvals-skeleton" class="skeleton-box">
@@ -214,7 +214,7 @@
                 <div class="field-label">Hard Secret Denylist (Case-Insensitive Read/Write Lock)</div>
                 <div id="guardrail-denylist-chips" class="chips-wrap"></div>
               </div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
+              <div class="guardrail-grid">
                 <div class="kv-row">
                   <span style="color:var(--text-secondary);">SDLC Guardrail Bundle</span>
                   <div style="display:flex;align-items:center;gap:8px;min-width:0;">
@@ -364,7 +364,7 @@
           <label class="field-label" for="ws-root-path">Local Root Path</label>
           <input id="ws-root-path" type="text" class="input mono" style="width:100%;" placeholder="e.g. C:\Projects\my-app" required />
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div class="dlg-grid-2">
           <div>
             <label class="field-label" for="ws-policy">Policy</label>
             <select id="ws-policy" class="select" style="width:100%;">

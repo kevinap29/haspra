@@ -2,6 +2,7 @@
 	import { browser } from '$app/environment';
 	import { goto } from '$app/navigation';
 	import { base } from '$app/paths';
+	import SeoHead from '$lib/components/SeoHead.svelte';
 	import { DEFAULT_DOC_SLUG } from '$lib/constants';
 	import { appState } from '$lib/state.svelte';
 
@@ -13,8 +14,14 @@
 	});
 </script>
 
+<SeoHead
+	title="Haspra Documentation"
+	description="Redirecting to Haspra Documentation — Self-contained .NET 10 local workspace MCP daemon."
+	canonicalPath={`/en/docs/${DEFAULT_DOC_SLUG}/`}
+	noindex={true}
+/>
+
 <svelte:head>
-	<title>Haspra Documentation</title>
 	<meta http-equiv="refresh" content="0;url={base}/en/docs/{DEFAULT_DOC_SLUG}/" />
 </svelte:head>
 

@@ -1,5 +1,11 @@
 export const APP_VERSION = 'v1.0.0';
 
+export const SITE_ORIGIN = 'https://kevinap29.github.io';
+export const SITE_BASE_URL = 'https://kevinap29.github.io/haspra';
+export const OG_IMAGE_URL = 'https://kevinap29.github.io/haspra/og-image.png';
+export const SITE_NAME = 'Haspra';
+export const AUTHOR_URL = 'https://mainapidev.web.id';
+
 export const EXTERNAL_LINKS = {
 	github: 'https://github.com/kevinap29/haspra',
 	companionAgents: 'https://github.com/kevinap29/antigravity-custom-agents',

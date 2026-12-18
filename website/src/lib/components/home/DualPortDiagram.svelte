@@ -17,19 +17,22 @@
 				<p style="margin:0; font-size:13px; color:var(--text-secondary);">
 					{appState.t.nodeClientDesc}
 				</p>
-				<div class="mono" style="font-size:11.5px; color:var(--text-muted); margin-top:auto;">
+				<div
+					class="mono"
+					style="font-size:11.5px; color:var(--text-muted); margin-top:auto; overflow-wrap:anywhere;"
+				>
 					https://haspra.example.com/mcp
 				</div>
 			</div>
 
 			<div class="arch-connector">
 				<span>HTTPS</span>
-				<span style="font-size:18px;">→</span>
+				<span class="arch-arrow" style="font-size:18px;" aria-hidden="true">→</span>
 				<span class="mono" style="font-size:10px;">Cloudflare / Caddy</span>
 			</div>
 
 			<div class="arch-node public">
-				<div style="display:flex; justify-content:space-between; align-items:center;">
+				<div class="arch-node-head">
 					<span class="pill pill-teal mono">:5100</span>
 					<span class="pill pill-emerald">{appState.t.nodePubBadge}</span>
 				</div>
@@ -48,7 +51,7 @@
 			</div>
 
 			<div class="arch-node isolated">
-				<div style="display:flex; justify-content:space-between; align-items:center;">
+				<div class="arch-node-head">
 					<span class="pill pill-amber mono">127.0.0.1:5101</span>
 					<span class="pill pill-amber">{appState.t.nodeAdminBadge}</span>
 				</div>

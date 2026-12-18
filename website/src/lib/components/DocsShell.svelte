@@ -85,12 +85,13 @@
 				<button
 					type="button"
 					class="btn btn-sm"
+					style="flex-shrink:0;"
 					aria-expanded={mobileSidebarOpen}
 					onclick={() => (mobileSidebarOpen = !mobileSidebarOpen)}
 				>
 					☰ <span>{t.docsMenuBtn}</span>
 				</button>
-				<span class="mono" style="font-size:12px; color:var(--text-muted);">
+				<span class="docs-mobile-title mono">
 					{doc.meta.title}
 				</span>
 			</div>

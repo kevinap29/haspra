@@ -2,13 +2,19 @@
 .console-grid {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: 7fr 5fr;
   gap: 16px;
 }
 
+.console-grid > * {
+  min-width: 0;
+}
+
 .col-scroll {
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -23,6 +29,7 @@
 
 .col-right {
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -36,6 +43,8 @@
   border-radius: var(--radius-lg);
   overflow: hidden;
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .approval-card {
@@ -45,6 +54,8 @@
   border-radius: var(--radius-lg);
   overflow: hidden;
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .countdown-strip-track {
@@ -71,6 +82,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .timer-box {
@@ -106,6 +118,7 @@
   background: rgba(24, 24, 27, 0.85);
   border-bottom: 1px solid #27272a;
   overflow-x: auto;
+  max-width: 100%;
 }
 
 .diff-file-tab {
@@ -119,6 +132,7 @@
   color: #a1a1aa;
   font-size: 11px;
   cursor: pointer;
+  flex-shrink: 0;
 }
 .diff-file-tab.active {
   background: #27272a;
@@ -139,8 +153,23 @@
   color: #a1a1aa;
 }
 
+.diff-file-meta > span:first-child {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-file-meta > div {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .diff-scroll {
   max-height: 320px;
+  max-width: 100%;
   overflow: auto;
   font-family: var(--font-mono);
   font-size: 12px;
@@ -179,6 +208,8 @@
   border-bottom: 1px solid rgba(225, 29, 72, 0.35);
   color: #fecdd3;
   font-size: 12px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .inspect-kv {
@@ -230,6 +261,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   padding: 8px 12px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -237,6 +270,7 @@
   font-size: 12px;
   color: var(--text-secondary);
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .proc-card {
@@ -248,6 +282,14 @@
   flex-direction: column;
   gap: 6px;
   flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.proc-card > div {
+  min-width: 0;
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 
 .proc-tail {
@@ -259,6 +301,7 @@
   font-size: 11px;
   line-height: 1.4;
   overflow-x: auto;
+  max-width: 100%;
   white-space: pre;
 }
 
@@ -276,6 +319,8 @@
 .audit-terminal {
   flex: 1;
   min-height: 320px;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   background: #09090b;
@@ -296,11 +341,19 @@
   border-bottom: 1px solid #27272a;
 }
 
+.audit-toolbar > div {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .audit-toolbar .input {
   background: #09090b;
   border-color: #3f3f46;
   color: #f4f4f5;
-  min-width: 170px;
+  min-width: 0;
+  flex: 1 1 140px;
+  max-width: 100%;
 }
 
 .filter-pills {

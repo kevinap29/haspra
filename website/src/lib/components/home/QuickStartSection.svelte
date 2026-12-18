@@ -26,7 +26,7 @@
 									<div class="step-cmd-label">{item.label[appState.lang]}</div>
 								{/if}
 								<div class="code-snippet">
-									<code class="mono" style="white-space:nowrap;">{item.cmd}</code>
+									<code class="code-snippet-text mono">{item.cmd}</code>
 									<button
 										type="button"
 										class="btn btn-sm"

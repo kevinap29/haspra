@@ -2,6 +2,7 @@
 .ws-scroll {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -12,12 +13,17 @@
 
 .ws-scroll > * {
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .ws-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.ws-grid > * {
+  min-width: 0;
 }
 
 .ws-card {
@@ -28,13 +34,21 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ws-card-hdr {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  row-gap: 6px;
+  column-gap: 8px;
+}
+
+.ws-card-hdr > div {
+  min-width: 0;
 }
 
 .ws-controls-grid {
@@ -86,10 +100,24 @@
   gap: 5px;
 }
 
+.guardrail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 10px;
+}
+
+.guardrail-grid > * {
+  min-width: 0;
+}
+
 .creds-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.creds-grid > * {
+  min-width: 0;
 }
 
 .cred-card {
@@ -100,6 +128,8 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kv-row {
@@ -114,16 +144,29 @@
   background: var(--bg-canvas);
   border: 1px solid var(--border);
   font-size: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .kv-row > span:first-child {
   flex-shrink: 0;
 }
 
+.kv-row > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kv-row > div > .truncate {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
 .grace-box {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 10px;
   border-radius: var(--radius-sm);

@@ -1,18 +1,26 @@
 <script lang="ts">
 	import { base } from '$app/paths';
+	import SeoHead from '$lib/components/SeoHead.svelte';
+	import { buildWebApplicationJsonLd } from '$lib/seo';
 	import { appState } from '$lib/state.svelte';
+
+	const demoJsonLd = buildWebApplicationJsonLd();
 </script>
 
-<svelte:head>
-	<title>{appState.t.pageTitleDemo}</title>
-	<meta name="description" content={appState.t.demoDesc} />
-</svelte:head>
+<SeoHead
+	title={appState.t.pageTitleDemo}
+	description={appState.t.demoDesc}
+	canonicalPath="/demo/"
+	lang={appState.lang}
+	type="website"
+	jsonLd={demoJsonLd}
+/>
 
 <section class="demo-section">
 	<div class="container">
 		<div class="demo-bar">
-			<div>
-				<div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
+			<div class="demo-bar-copy">
+				<div style="display:flex; align-items:center; gap:8px; margin-bottom:4px; flex-wrap:wrap;">
 					<span class="pill pill-teal">{appState.t.demoBadge}</span>
 					<span class="mono" style="font-size:12px; color:var(--text-muted);">demo.html</span>
 				</div>
@@ -25,7 +33,7 @@
 				href="{base}/demo.html"
 				target="_blank"
 				rel="noopener noreferrer"
-				class="btn btn-primary"
+				class="btn btn-primary demo-fullscreen-btn"
 			>
 				{appState.t.demoFullscreen}
 			</a>

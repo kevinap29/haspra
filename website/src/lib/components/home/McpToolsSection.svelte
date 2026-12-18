@@ -59,7 +59,7 @@
 		<div class="tools-grid">
 			{#each filteredTools as tool (tool.name)}
 				<div class="tool-card">
-					<div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+					<div class="tool-card-head">
 						<span class="tool-name">{tool.name}</span>
 						<span class="pill {tool.tone} mono">{tool.badge}</span>
 					</div>

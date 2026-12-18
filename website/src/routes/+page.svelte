@@ -5,13 +5,21 @@
 	import QuickStartSection from '$lib/components/home/QuickStartSection.svelte';
 	import SecurityGatesSection from '$lib/components/home/SecurityGatesSection.svelte';
 	import SupportBanner from '$lib/components/home/SupportBanner.svelte';
+	import SeoHead from '$lib/components/SeoHead.svelte';
+	import { buildSoftwareApplicationJsonLd } from '$lib/seo';
 	import { appState } from '$lib/state.svelte';
+
+	const homeJsonLd = buildSoftwareApplicationJsonLd();
 </script>
 
-<svelte:head>
-	<title>{appState.t.pageTitleHome}</title>
-	<meta name="description" content={appState.t.heroSub} />
-</svelte:head>
+<SeoHead
+	title={appState.t.pageTitleHome}
+	description={appState.t.heroSub}
+	canonicalPath="/"
+	lang={appState.lang}
+	type="website"
+	jsonLd={homeJsonLd}
+/>
 
 <HeroSection />
 <DualPortDiagram />

@@ -55,6 +55,7 @@ html, body {
   margin: 0;
   padding: 0;
   height: 100%;
+  overflow-x: clip;
   font-family: var(--font-sans);
   font-size: 13px;
   line-height: 1.45;
@@ -68,6 +69,8 @@ html, body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
 }
 
 :focus-visible {
@@ -196,6 +199,8 @@ html[data-theme="light"] .btn-rose-outline {
   padding: 5px 9px;
   font-size: 12px;
   color: var(--text-primary);
+  max-width: 100%;
+  min-width: 0;
 }
 
 .input::placeholder {

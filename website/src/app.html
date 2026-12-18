@@ -3,23 +3,8 @@
 	<head>
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<meta
-			name="description"
-			content="Haspra is a self-contained .NET 10 local workspace MCP daemon linking Gemini Web (OAuth 2.1), CLI, Cursor, and Antigravity to allowlisted repositories with 5 non-overridable security gates and local diff approval."
-		/>
-		<meta property="og:type" content="website" />
-		<meta property="og:site_name" content="Haspra" />
-		<meta property="og:title" content="Haspra — Secure Local Workspace MCP Daemon & Documentation" />
-		<meta
-			property="og:description"
-			content="Connect Cloud AI to local repos under your lock & key. Dual-port Kestrel isolation, 5 security gates, local diff approval, and Apache 2.0 open source."
-		/>
-		<meta name="twitter:card" content="summary_large_image" />
-		<meta name="twitter:title" content="Haspra — Secure Local Workspace MCP Daemon" />
-		<meta
-			name="twitter:description"
-			content="Self-contained .NET 10 local workspace MCP daemon with 5 non-overridable security gates and local diff approval."
-		/>
+		<meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
+		<meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)" />
 		<link
 			rel="icon"
 			type="image/svg+xml"
@@ -38,9 +23,14 @@
 					if (t === 'light' || t === 'dark') {
 						document.documentElement.setAttribute('data-theme', t);
 					}
-					var l = localStorage.getItem('haspra-lang');
-					if (l === 'en' || l === 'id') {
-						document.documentElement.lang = l;
+					var isPrefixedDocRoute = /(?:^|\/)(?:en|id)\/docs(?:\/|$)/.test(
+						window.location.pathname
+					);
+					if (!isPrefixedDocRoute) {
+						var l = localStorage.getItem('haspra-lang');
+						if (l === 'en' || l === 'id') {
+							document.documentElement.lang = l;
+						}
 					}
 				} catch (_) {}
 			})();

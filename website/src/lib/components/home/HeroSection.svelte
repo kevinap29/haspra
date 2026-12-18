@@ -30,8 +30,8 @@
 
 <div class="hero-wrap">
 	<div class="container hero-grid">
-		<div>
-			<span class="pill pill-teal">{appState.t.heroEyebrow}</span>
+		<div class="hero-copy">
+			<span class="pill pill-teal pill-wrap">{appState.t.heroEyebrow}</span>
 			<h1 class="hero-title">
 				{appState.t.heroTitlePre}<span class="accent">{appState.t.heroTitleAccent}</span>
 			</h1>
@@ -90,7 +90,7 @@
 					<span class="dot" style="background:var(--rose-400);"></span>
 					<span class="dot" style="background:var(--amber-400);"></span>
 					<span class="dot" style="background:var(--emerald-400);"></span>
-					<span class="mono" style="margin-left:6px; color:var(--text-secondary);">
+					<span class="mono console-title">
 						127.0.0.1:5101 — Gate 4
 					</span>
 				</div>
@@ -99,7 +99,7 @@
 
 			<div class="console-body">
 				<div class="console-meta">
-					<div>
+					<div style="min-width:0; overflow-wrap:anywhere;">
 						<div class="mono" style="font-weight:700; font-size:13px;">apply_edits</div>
 						<div class="mono" style="font-size:11.5px; color:var(--text-muted);">
 							my-app · src/Auth/TokenPolicy.cs
