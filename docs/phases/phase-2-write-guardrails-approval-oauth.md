@@ -1,8 +1,8 @@
 # Fase 2 — Write Engine, Guardrails, Approval Gate, OAuth 2.1 Consent & Admin API
 
 - **Status:** **Selesai — Verified**
-- **Prasyarat:** [Fase 1](file:///d:/Kevin/www/haspra/docs/phases/phase-1-foundation-security-readonly.md) lulus 100% build & xUnit tests.
-- **Referensi Kontrak Penuh:** [Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md) (Bagian 1, 3, 4, 5, 6).
+- **Prasyarat:** [Fase 1](phase-1-foundation-security-readonly.md) lulus 100% build & xUnit tests.
+- **Referensi Kontrak Penuh:** [Haspra Specification.md](../Haspra%20Specification.md) (Bagian 1, 3, 4, 5, 6).
 
 ---
 
@@ -78,4 +78,4 @@ Menghidupkan kemampuan mutasi file atomik (`apply_edits`), eksekusi CLI terkenda
 ## 4. Definition of Done (Exit Gate Fase 2)
 - [x] `dotnet build Haspra.slnx` & `dotnet test Haspra.slnx` **100% PASS** untuk seluruh suite Fase 1 + Fase 2.
 - [x] Seluruh 8 MCP tools + OAuth 2.1 + 18 Admin API + 10 SSE events lulus integration test in-process (`WebApplicationFactory` / dual-port Kestrel test host).
-- [x] Lanjut ke [Fase 3 — Embedded Admin UI, E2E Gemini Web & Cross-OS Packaging](file:///d:/Kevin/www/haspra/docs/phases/phase-3-embedded-ui-and-packaging.md).
+- [x] Lanjut ke [Fase 3 — Embedded Admin UI, E2E Gemini Web & Cross-OS Packaging](phase-3-embedded-ui-and-packaging.md).

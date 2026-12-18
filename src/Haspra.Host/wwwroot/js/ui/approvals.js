@@ -3,6 +3,7 @@ import {
   canApproveForSession,
   formatCountdown,
   formatDiffLineText,
+  formatHeartbeatText,
   getOAuthPayload
 } from '../utils.js';
 
@@ -14,6 +15,7 @@ export function createApprovalsController(ctx) {
     ui.busyActions.add('resolve:' + id);
     try {
       await ctx.client.resolveApproval(id, { decision, sessionScope, reason });
+      if (ui.approvalDrafts) ui.approvalDrafts.delete(id);
       toast(
         decision === 'reject' ? 'Request rejected' : decision === 'session' ? 'Approved and session rule created' : 'Approved once',
         decision === 'reject' ? 'warn' : 'ok'
@@ -29,6 +31,32 @@ export function createApprovalsController(ctx) {
     const st = ui.state;
     if (!st) return;
     const list = Array.isArray(st.pendingApprovals) ? st.pendingApprovals : [];
+    const drafts = ui.approvalDrafts || (ui.approvalDrafts = new Map());
+    const activeIds = new Set(list.map((a) => a.id));
+    for (const key of Array.from(drafts.keys())) {
+      if (!activeIds.has(key)) drafts.delete(key);
+    }
+    for (const key of Array.from(ui.activeFileIndexByApproval.keys())) {
+      if (!activeIds.has(key)) ui.activeFileIndexByApproval.delete(key);
+    }
+
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    let restoreFocus = null;
+    if (activeEl && dom.approvalsList.contains(activeEl)) {
+      const card = activeEl.closest('[data-approval-id]');
+      const approvalId = card ? card.getAttribute('data-approval-id') : null;
+      if (approvalId && activeEl.tagName === 'INPUT') {
+        restoreFocus = {
+          approvalId,
+          tag: 'INPUT',
+          selectionStart: activeEl.selectionStart,
+          selectionEnd: activeEl.selectionEnd
+        };
+      } else if (approvalId && activeEl.tagName === 'SELECT') {
+        restoreFocus = { approvalId, tag: 'SELECT' };
+      }
+    }
+
     dom.queueCountBadge.textContent = String(list.length);
     dom.approvalsEmpty.hidden = list.length > 0;
 
@@ -96,7 +124,7 @@ export function createApprovalsController(ctx) {
         el('div', {
           className: 'timer-hb mono',
           'data-heartbeat-text': item.id,
-          textContent: 'Heartbeat sent (10s)'
+          textContent: formatHeartbeatText(item.lastHeartbeatUtc)
         })
       ]);
 
@@ -127,9 +155,15 @@ export function createApprovalsController(ctx) {
           ]));
 
           const fileTabsBar = el('div', { className: 'diff-file-tabs' }, tabButtons);
+          const metaPathText = (activeFile.path || '-') + ' \u00B7 ' + (activeFile.encoding || 'UTF-8') + ' \u00B7 ' + (activeFile.lineEnding || '-');
           const metaBar = el('div', { className: 'diff-file-meta mono' }, [
-            el('span', { textContent: (activeFile.path || '-') + ' \u00B7 ' + (activeFile.encoding || 'UTF-8') + ' \u00B7 ' + (activeFile.lineEnding || '-') }),
-            el('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
+            el('span', {
+              className: 'truncate',
+              style: 'min-width:0;flex:1 1 160px;',
+              title: metaPathText,
+              textContent: metaPathText
+            }),
+            el('div', { style: 'display:flex;align-items:center;gap:8px;flex-shrink:0;' }, [
               el('span', { textContent: (activeFile.baseFileHash || '-') + ' \u00B7 ' + (activeFile.hunkCount != null ? activeFile.hunkCount : 0) + ' hunk(s)' }),
               el('button', {
                 type: 'button',
@@ -224,15 +258,23 @@ export function createApprovalsController(ctx) {
         ]);
       }
 
+      const draft = drafts.get(item.id) || { reason: '', scope: null };
+
       const reasonInput = el('input', {
         type: 'text',
         className: 'input',
         style: 'width:100%;',
         placeholder: item.tool === 'oauth_authorize'
           ? 'Optional rejection note...'
-          : 'Rejection reason / correction guidance for Gemini Web (optional)...',
-        'aria-label': 'Optional rejection reason'
+          : 'Rejection reason / correction guidance for MCP client (optional)...',
+        'aria-label': 'Optional rejection reason',
+        onInput: (e) => {
+          const cur = drafts.get(item.id) || { reason: '', scope: null };
+          cur.reason = e.target.value;
+          drafts.set(item.id, cur);
+        }
       });
+      reasonInput.value = draft.reason || '';
 
       const btnOnce = el('button', {
         type: 'button',
@@ -244,11 +286,25 @@ export function createApprovalsController(ctx) {
       const btnGroup = [btnOnce];
 
       if (canApproveForSession(item)) {
-        const scopeOpts = item.sessionScopeOptions.map((o) => el('option', { value: o.scope, textContent: o.label }));
+        const validScopes = item.sessionScopeOptions.map((o) => o.scope);
+        const selectedScope = draft.scope && validScopes.includes(draft.scope)
+          ? draft.scope
+          : validScopes[0];
+        const scopeOpts = item.sessionScopeOptions.map((o) => el('option', {
+          value: o.scope,
+          selected: o.scope === selectedScope,
+          textContent: o.label
+        }));
         const scopeSelect = el('select', {
           className: 'select',
-          'aria-label': 'Session approval scope'
+          'aria-label': 'Session approval scope',
+          onChange: (e) => {
+            const cur = drafts.get(item.id) || { reason: '', scope: null };
+            cur.scope = e.target.value;
+            drafts.set(item.id, cur);
+          }
         }, scopeOpts);
+        scopeSelect.value = selectedScope;
 
         const btnSession = el('button', {
           type: 'button',
@@ -281,6 +337,19 @@ export function createApprovalsController(ctx) {
     }
 
     dom.approvalsList.replaceChildren(...cards);
+
+    if (restoreFocus && activeIds.has(restoreFocus.approvalId)) {
+      const targetCard = Array.from(dom.approvalsList.children).find(
+        (node) => node.getAttribute('data-approval-id') === restoreFocus.approvalId
+      );
+      const targetEl = targetCard ? targetCard.querySelector(restoreFocus.tag.toLowerCase()) : null;
+      if (targetEl && typeof targetEl.focus === 'function') {
+        targetEl.focus({ preventScroll: true });
+        if (restoreFocus.tag === 'INPUT' && restoreFocus.selectionStart != null && typeof targetEl.setSelectionRange === 'function') {
+          try { targetEl.setSelectionRange(restoreFocus.selectionStart, restoreFocus.selectionEnd); } catch (_) { /* ignore */ }
+        }
+      }
+    }
   }
 
   return {

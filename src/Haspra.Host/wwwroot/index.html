@@ -190,7 +190,7 @@
             <div class="section-hdr" style="margin-bottom:10px;">
               <div>
                 <h2 class="section-title">Workspace Allowlist</h2>
-                <div class="hint-text">Only registered directories below can be accessed by Gemini Web through logical aliases.</div>
+                <div class="hint-text">Only registered directories below can be accessed by connected MCP clients through logical aliases.</div>
               </div>
               <button id="btn-add-workspace" type="button" class="btn btn-teal">+ Add Workspace</button>
             </div>
@@ -332,7 +332,7 @@
     <!-- Bottom Status Bar -->
     <footer class="bottom-bar">
       <div class="bottom-group">
-        <span>Admin :5101 (Localhost-Only · CSRF Protected)</span>
+        <span id="status-admin-port">Admin :5101 (Localhost-Only · CSRF Protected)</span>
         <span>·</span>
         <span id="status-guardrail">Guardrail: Loading...</span>
         <span>·</span>
@@ -341,8 +341,8 @@
         <span id="status-audit-count" class="tabular">0 Audit Events</span>
       </div>
       <div class="bottom-group">
-        <span id="status-active-proc" class="mono" style="color:var(--teal-400);" hidden>Running CLI: 0</span>
-        <span id="status-sse" style="color:var(--amber-400);">SSE Stream: Connecting...</span>
+        <span id="status-active-proc" class="mono status-active" hidden>Running CLI: 0</span>
+        <span id="status-sse" class="status-warn">SSE Stream: Connecting...</span>
       </div>
     </footer>
   </div>

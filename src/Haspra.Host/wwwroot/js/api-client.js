@@ -55,7 +55,16 @@ export class LiveHaspraClient {
         } catch (_) { /* ignore malformed frame */ }
       });
     }
-    es.onerror = () => onEvent('_stream_error', { connected: false });
+    es.onerror = () => {
+      const closedState = typeof EventSource !== 'undefined' && typeof EventSource.CLOSED === 'number'
+        ? EventSource.CLOSED
+        : 2;
+      if (es.readyState === closedState) {
+        onEvent('_stream_closed', { connected: false, closed: true });
+      } else {
+        onEvent('_stream_error', { connected: false, closed: false });
+      }
+    };
     es.onopen = () => onEvent('_stream_open', { connected: true });
     this.eventSource = es;
     return () => {

@@ -265,9 +265,9 @@
      - Pada `StopAsync` (saat server mulai berhenti): (1) tolak seluruh pending Gate 4 approvals, (2) bunuh seluruh active process trees.
      - Daftarkan callback pada `lifetime.ApplicationStopped` (tepat setelah Kestrel selesai menutup listener & mengeringkan request aktif) — dengan fallback idempotent di `StopAsync` jika `StopAsync` dipanggil langsung dalam unit test! — untuk: (3) `PRAGMA wal_checkpoint(TRUNCATE)` + `SqliteConnection.ClearAllPools()`, dan (4) `spillCacheStore.PurgeAll()`.
   2. **Sinkronisasi Minor:**
-     - Update [DiscoveryAndHealthEndpoints.cs](file:///d:/Kevin/www/haspra/src/Haspra.Host/Endpoints/DiscoveryAndHealthEndpoints.cs#L49): ubah `phase = 1` menjadi `phase = 2`.
-     - Update [docs/Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md#L800): ubah status **Fase 2** dari `Next` menjadi **`Selesai — Verified`** (dan **Fase 3** menjadi `Next`).
-     - Pada [docs/Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md#L352), tambahkan catatan singkat pada baris `PROCESS_KILLED` bahwa `run_checks` mengembalikan hasil terstruktur `RunChecksOutput { killedByUser: true | timedOut: true }` (atau jika gagal di luar runner mengembalikan `PROCESS_KILLED`) agar tidak ada ambigu dengan kontrak `RunChecksOutput`.
+     - Update [DiscoveryAndHealthEndpoints.cs](../../src/Haspra.Host/Endpoints/DiscoveryAndHealthEndpoints.cs#L49): ubah `phase = 1` menjadi `phase = 2`.
+     - Update [docs/Haspra Specification.md](../Haspra%20Specification.md#L800): ubah status **Fase 2** dari `Next` menjadi **`Selesai — Verified`** (dan **Fase 3** menjadi `Next`).
+     - Pada [docs/Haspra Specification.md](../Haspra%20Specification.md#L352), tambahkan catatan singkat pada baris `PROCESS_KILLED` bahwa `run_checks` mengembalikan hasil terstruktur `RunChecksOutput { killedByUser: true | timedOut: true }` (atau jika gagal di luar runner mengembalikan `PROCESS_KILLED`) agar tidak ada ambigu dengan kontrak `RunChecksOutput`.
 
 ---
 
@@ -286,7 +286,7 @@ Tambahkan kasus uji regresi berikut ke `tests/Haspra.Tests/` agar **seluruh cela
 ---
 
 ### Definition of Done (Exit Gate Patch `v0.2.1`)
-- [ ] `dotnet build Haspra.slnx --configuration Release` → **0 Error(s), 0 Warning(s)** kritis.
-- [ ] `dotnet test Haspra.slnx --configuration Release --verbosity normal` → **100% PASS** (seluruh suite Fase 1 + Fase 2 + seluruh test regresi WP-6).
-- [ ] Seluruh invariant `AGENTS.md` tetap terjaga (zero `Migrations/`, zero circular `<ProjectReference>`, zero `UseHttpsRedirection()`, `AGENTS.md <= 4 KB`).
-- [ ] Status Fase 2 di `docs/Haspra Specification.md` tersinkronisasi (`Selesai — Verified`), siap buat tag `v0.2.1-hardened` dan lanjut ke **Fase 3**.
+- [x] `dotnet build Haspra.slnx --configuration Release` → **0 Error(s), 0 Warning(s)** kritis.
+- [x] `dotnet test Haspra.slnx --configuration Release --verbosity normal` → **100% PASS** (seluruh suite Fase 1 + Fase 2 + seluruh test regresi WP-6).
+- [x] Seluruh invariant `AGENTS.md` tetap terjaga (zero `Migrations/`, zero circular `<ProjectReference>`, zero `UseHttpsRedirection()`, `AGENTS.md <= 4 KB`).
+- [x] Status Fase 2 di `docs/Haspra Specification.md` tersinkronisasi (`Selesai — Verified`), siap buat tag `v0.2.1-hardened` dan lanjut ke **Fase 3**.

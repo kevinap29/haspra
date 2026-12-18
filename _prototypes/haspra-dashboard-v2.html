@@ -214,13 +214,16 @@
 
     /* Sticky Top Header */
     .top-header {
-      height: 56px;
+      min-height: 56px;
+      height: auto;
       flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 0 16px;
+      flex-wrap: wrap;
+      row-gap: 8px;
+      column-gap: 12px;
+      padding: 8px 16px;
       background: var(--bg-surface);
       border-bottom: 1px solid var(--border);
       z-index: 20;
@@ -231,6 +234,10 @@
       align-items: center;
       gap: 10px;
       min-width: 0;
+    }
+
+    .hdr-right {
+      flex-wrap: wrap;
     }
 
     .brand-group {
@@ -479,6 +486,11 @@
       gap: 12px;
       overflow-y: auto;
       padding-right: 2px;
+      padding-bottom: 12px;
+    }
+
+    .col-scroll > * {
+      flex-shrink: 0;
     }
 
     .col-right {
@@ -517,6 +529,7 @@
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
       overflow: hidden;
+      flex-shrink: 0;
     }
 
     .approval-card {
@@ -857,6 +870,11 @@
       flex-direction: column;
       gap: 16px;
       padding-right: 4px;
+      padding-bottom: 12px;
+    }
+
+    .ws-scroll > * {
+      flex-shrink: 0;
     }
 
     .ws-grid {
@@ -951,12 +969,18 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      flex-wrap: wrap;
+      row-gap: 4px;
+      column-gap: 8px;
       padding: 6px 8px;
       border-radius: var(--radius-sm);
       background: var(--bg-canvas);
       border: 1px solid var(--border);
       font-size: 12px;
+    }
+
+    .kv-row > span:first-child {
+      flex-shrink: 0;
     }
 
     .grace-box {
@@ -992,13 +1016,16 @@
 
     /* Bottom Status Bar */
     .bottom-bar {
-      height: 28px;
+      min-height: 38px;
+      height: auto;
       flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 0 16px;
+      flex-wrap: wrap;
+      row-gap: 4px;
+      column-gap: 16px;
+      padding: 8px 16px;
       background: var(--bg-surface);
       border-top: 1px solid var(--border);
       font-size: 11px;
@@ -1008,9 +1035,25 @@
     .bottom-group {
       display: flex;
       align-items: center;
-      gap: 10px;
-      overflow: hidden;
+      flex-wrap: wrap;
+      row-gap: 4px;
+      column-gap: 10px;
+      min-width: 0;
     }
+
+    .bottom-group > span {
+      white-space: nowrap;
+    }
+
+    .status-ok { color: var(--emerald-400); }
+    .status-warn { color: var(--amber-400); }
+    .status-err { color: var(--rose-400); }
+    .status-active { color: var(--teal-400); }
+
+    html[data-theme="light"] .status-ok { color: #047857; }
+    html[data-theme="light"] .status-warn { color: #b45309; }
+    html[data-theme="light"] .status-err { color: #be123c; }
+    html[data-theme="light"] .status-active { color: #0f766e; }
 
     /* Native Dialogs */
     dialog {
@@ -1085,7 +1128,7 @@
     .toast-stack {
       position: fixed;
       right: 16px;
-      bottom: 38px;
+      bottom: 48px;
       z-index: 60;
       display: flex;
       flex-direction: column;
@@ -1392,7 +1435,7 @@
               <div class="kv-row">
                 <span style="color:var(--text-secondary);">MCP Server URL</span>
                 <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-                  <span id="oauth-mcp-url" class="mono truncate">https://haspra-laptop.example.invalid/mcp</span>
+                  <span id="oauth-mcp-url" class="mono truncate">https://haspra.example.com/mcp</span>
                   <button id="btn-copy-mcp-url" type="button" class="btn btn-xs">Copy</button>
                 </div>
               </div>
@@ -1475,7 +1518,7 @@
     <!-- Bottom Status Bar -->
     <footer class="bottom-bar">
       <div class="bottom-group">
-        <span>Admin :5101 (Localhost-Only · CSRF Protected)</span>
+        <span id="status-admin-port">Admin :5101 (Localhost-Only · CSRF Protected)</span>
         <span>·</span>
         <span id="status-guardrail">Guardrail: sdlc-guardrails.mjs (Linked)</span>
         <span>·</span>
@@ -1484,8 +1527,8 @@
         <span id="status-audit-count" class="tabular">10 Audit Events</span>
       </div>
       <div class="bottom-group">
-        <span id="status-active-proc" class="mono" style="color:var(--teal-400);" hidden>Running: 0</span>
-        <span id="status-sse" style="color:var(--emerald-400);">SSE Stream: Connected</span>
+        <span id="status-active-proc" class="mono status-active" hidden>Running: 0</span>
+        <span id="status-sse" class="status-ok">SSE Stream: Connected</span>
       </div>
     </footer>
   </div>
@@ -1501,11 +1544,11 @@
         <div id="ws-form-error" class="form-error" hidden></div>
         <div>
           <label class="field-label" for="ws-alias">Logical Alias (^[a-z0-9][a-z0-9-]{1,31}$)</label>
-          <input id="ws-alias" type="text" class="input mono" style="width:100%;" placeholder="e.g. sievra" required />
+          <input id="ws-alias" type="text" class="input mono" style="width:100%;" placeholder="e.g. my-app" required />
         </div>
         <div>
           <label class="field-label" for="ws-root-path">Local Root Path</label>
-          <input id="ws-root-path" type="text" class="input mono" style="width:100%;" placeholder="e.g. D:\Kevin\www\my-project" required />
+          <input id="ws-root-path" type="text" class="input mono" style="width:100%;" placeholder="e.g. C:\Projects\my-app" required />
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
@@ -1906,12 +1949,12 @@
               osRid: 'win-x64',
               mcpPort: 5100,
               adminPort: 5101,
-              mcpPublicUrl: 'https://haspra-laptop.example.invalid/mcp',
-              allowedHosts: ['127.0.0.1', 'localhost', 'haspra-laptop.example.invalid'],
+              mcpPublicUrl: 'https://haspra.example.com/mcp',
+              allowedHosts: ['127.0.0.1', 'localhost', 'haspra.example.com'],
               processGuardKind: 'WindowsJobObject',
               tokenStorageKind: 'Windows DPAPI (CurrentUser)',
               sdlcGuardrailStatus: 'Linked',
-              sdlcBundlePath: 'D:\\Kevin\\www\\antigravity-custom-agents'
+              sdlcBundlePath: '~/.gemini'
             },
             mode: {
               autoApproveMode: 'off',
@@ -1934,26 +1977,26 @@
               {
                 id: 'sr_init_1',
                 tool: 'apply_edits',
-                workspace: 'sievra',
-                pattern: 'dir:src/Sievra.UI/*',
-                label: 'Allow edits under src/Sievra.UI/* in sievra',
+                workspace: 'my-app',
+                pattern: 'dir:src/MyApp.UI/*',
+                label: 'Allow edits under src/MyApp.UI/* in my-app',
                 createdUtc: iso(-420000),
                 hitCount: 4
               },
               {
                 id: 'sr_init_2',
                 tool: 'run_checks',
-                workspace: 'sievra',
+                workspace: 'my-app',
                 pattern: 'cmd:dotnet build',
-                label: 'Allow dotnet build in sievra',
+                label: 'Allow dotnet build in my-app',
                 createdUtc: iso(-300000),
                 hitCount: 2
               }
             ],
             workspaces: [
               {
-                alias: 'sievra',
-                rootPath: 'D:\\Kevin\\www\\Sievra - Syncronize File Management App',
+                alias: 'my-app',
+                rootPath: 'C:\\Projects\\my-app',
                 enabled: true,
                 policy: 'AskApprove',
                 autoApproveOverride: 'FollowGlobal',
@@ -1966,7 +2009,7 @@
               },
               {
                 alias: 'api-users',
-                rootPath: 'D:\\Kevin\\www\\api-users',
+                rootPath: 'C:\\Projects\\api-users',
                 enabled: true,
                 policy: 'ReadOnly',
                 autoApproveOverride: 'AlwaysAsk',
@@ -1979,7 +2022,7 @@
               },
               {
                 alias: 'haspra',
-                rootPath: 'D:\\Kevin\\www\\haspra',
+                rootPath: 'C:\\Projects\\haspra',
                 enabled: false,
                 policy: 'AskApprove',
                 autoApproveOverride: 'Safe',
@@ -2022,15 +2065,15 @@
                 timestampUtc: iso(-12000),
                 requestId: 'req_9010',
                 tool: 'read_slices',
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'ALLOWED',
                 gate: 2,
                 errorCode: null,
                 durationMs: 14,
-                summary: 'Read src/Sievra.Core/SyncEngine.cs (lines 1..140, spilled remainder)',
+                summary: 'Read src/MyApp.Core/SyncEngine.cs (lines 1..140, spilled remainder)',
                 details: {
                   decisionReason: 'Read-only tool auto-allowed after Gate 1 & Gate 2 path/secret checks',
-                  touchedFiles: ['src/Sievra.Core/SyncEngine.cs'],
+                  touchedFiles: ['src/MyApp.Core/SyncEngine.cs'],
                   outputBytes: 8740,
                   outputCapBytes: 8800,
                   spillId: 'sp_20261215_a1b2c3'
@@ -2041,15 +2084,15 @@
                 timestampUtc: iso(-35000),
                 requestId: 'req_9009',
                 tool: 'apply_edits',
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'SESSION',
                 gate: 3,
                 errorCode: null,
                 durationMs: 28,
-                summary: 'EDIT src/Sievra.UI/Toolbar.razor (+6/-2)',
+                summary: 'EDIT src/MyApp.UI/Toolbar.razor (+6/-2)',
                 details: {
-                  decisionReason: 'Matched in-memory SessionRule dir:src/Sievra.UI/*',
-                  touchedFiles: ['src/Sievra.UI/Toolbar.razor']
+                  decisionReason: 'Matched in-memory SessionRule dir:src/MyApp.UI/*',
+                  touchedFiles: ['src/MyApp.UI/Toolbar.razor']
                 }
               },
               {
@@ -2057,15 +2100,15 @@
                 timestampUtc: iso(-64000),
                 requestId: 'req_9008',
                 tool: 'run_checks',
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'APPROVED',
                 gate: 4,
                 errorCode: null,
                 durationMs: 3420,
-                summary: 'dotnet test tests/Sievra.Tests/Sievra.Tests.csproj --filter Category=Unit',
+                summary: 'dotnet test tests/MyApp.Tests/MyApp.Tests.csproj --filter Category=Unit',
                 details: {
                   decisionReason: 'Manually approved once by operator',
-                  command: 'dotnet test tests/Sievra.Tests/Sievra.Tests.csproj --filter Category=Unit',
+                  command: 'dotnet test tests/MyApp.Tests/MyApp.Tests.csproj --filter Category=Unit',
                   outputBytes: 1920,
                   outputCapBytes: 8800
                 }
@@ -2075,7 +2118,7 @@
                 timestampUtc: iso(-95000),
                 requestId: 'req_9007',
                 tool: 'run_checks',
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'BLOCKED',
                 gate: 2,
                 errorCode: 'GUARDRAIL_BLOCKED',
@@ -2091,15 +2134,15 @@
                 timestampUtc: iso(-128000),
                 requestId: 'req_9006',
                 tool: 'apply_edits',
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'AUTO',
                 gate: 3,
                 errorCode: null,
                 durationMs: 19,
-                summary: 'EDIT src/Sievra.Core/Models/JobConfig.cs (+4/-1)',
+                summary: 'EDIT src/MyApp.Core/Models/JobConfig.cs (+4/-1)',
                 details: {
                   decisionReason: 'Auto-approved under Safe policy',
-                  touchedFiles: ['src/Sievra.Core/Models/JobConfig.cs']
+                  touchedFiles: ['src/MyApp.Core/Models/JobConfig.cs']
                 }
               },
               {
@@ -2107,16 +2150,16 @@
                 timestampUtc: iso(-170000),
                 requestId: 'req_9005',
                 tool: 'apply_edits',
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'REJECTED',
                 gate: 4,
                 errorCode: 'APPROVAL_REJECTED',
                 durationMs: 18400,
-                summary: 'DELETE src/Sievra.Core/LegacyMapper.cs',
+                summary: 'DELETE src/MyApp.Core/LegacyMapper.cs',
                 details: {
                   decisionReason: 'Rejected by operator',
                   rejectReason: 'Keep LegacyMapper until Phase 2 migration finishes',
-                  touchedFiles: ['src/Sievra.Core/LegacyMapper.cs']
+                  touchedFiles: ['src/MyApp.Core/LegacyMapper.cs']
                 }
               },
               {
@@ -2141,7 +2184,7 @@
                 timestampUtc: iso(-260000),
                 requestId: 'req_9003',
                 tool: 'read_slices',
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'BLOCKED',
                 gate: 2,
                 errorCode: 'PATH_ESCAPE',
@@ -2157,7 +2200,7 @@
                 timestampUtc: iso(-310000),
                 requestId: 'req_9002',
                 tool: 'git_status_diff',
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'ALLOWED',
                 gate: 2,
                 errorCode: null,
@@ -2196,7 +2239,7 @@
             id,
             requestId: this._nextId('req'),
             tool: 'apply_edits',
-            workspace: 'sievra',
+            workspace: 'my-app',
             branch: 'fix/ui-parity',
             createdUtc: new Date(ts).toISOString(),
             expiresUtc: new Date(ts + 75000).toISOString(),
@@ -2205,8 +2248,8 @@
             highRisk: false,
             highRiskReason: null,
             sessionScopeOptions: [
-              { scope: 'dir:src/Sievra.UI/*', label: 'Allow edits in dir:src/Sievra.UI/* (sievra)' },
-              { scope: 'workspace:*', label: 'Allow all non-delete edits in sievra' }
+              { scope: 'dir:src/MyApp.UI/*', label: 'Allow edits in dir:src/MyApp.UI/* (my-app)' },
+              { scope: 'workspace:*', label: 'Allow all non-delete edits in my-app' }
             ],
             editPayload: {
               dominantOp: 'EDIT',
@@ -2215,7 +2258,7 @@
               atomicPreCheckOk: true,
               files: [
                 {
-                  path: 'src/Sievra.UI/Components/SyncBanner.razor',
+                  path: 'src/MyApp.UI/Components/SyncBanner.razor',
                   op: 'EDIT',
                   encoding: 'UTF-8',
                   lineEnding: 'CRLF',
@@ -2231,7 +2274,7 @@
                   ]
                 },
                 {
-                  path: 'src/Sievra.Core/SyncMetrics.cs',
+                  path: 'src/MyApp.Core/SyncMetrics.cs',
                   op: 'EDIT',
                   encoding: 'UTF-8 BOM',
                   lineEnding: 'CRLF',
@@ -2255,12 +2298,12 @@
 
         _makeCliApproval(nowMs) {
           const ts = nowMs || Date.now();
-          const ws = this.state.workspaces.find((w) => w.alias === 'sievra') || this.state.workspaces[0];
+          const ws = this.state.workspaces.find((w) => w.alias === 'my-app') || this.state.workspaces[0];
           return {
             id: this._nextId('apr'),
             requestId: this._nextId('req'),
             tool: 'run_checks',
-            workspace: ws ? ws.alias : 'sievra',
+            workspace: ws ? ws.alias : 'my-app',
             branch: ws && ws.currentBranch ? ws.currentBranch : 'fix/ui-parity',
             createdUtc: new Date(ts).toISOString(),
             expiresUtc: new Date(ts + 75000).toISOString(),
@@ -2269,13 +2312,13 @@
             highRisk: false,
             highRiskReason: null,
             sessionScopeOptions: [
-              { scope: 'cmd:dotnet test', label: 'Allow dotnet test in sievra for this session' }
+              { scope: 'cmd:dotnet test', label: 'Allow dotnet test in my-app for this session' }
             ],
             checkPayload: {
               preset: null,
               executable: 'dotnet',
-              arguments: ['test', 'tests/Sievra.Tests/Sievra.Tests.csproj', '--filter', 'Category=Security'],
-              workingDir: ws ? ws.rootPath : 'D:\\Kevin\\www\\Sievra - Syncronize File Management App',
+              arguments: ['test', 'tests/MyApp.Tests/MyApp.Tests.csproj', '--filter', 'Category=Security'],
+              workingDir: ws ? ws.rootPath : 'C:\\Projects\\my-app',
               guardrailStatus: 'PASS',
               guardrailRulesChecked: [
                 'Direct ArgumentList without shell wrapper',
@@ -2293,7 +2336,7 @@
             id: this._nextId('apr'),
             requestId: this._nextId('req'),
             tool: 'apply_edits',
-            workspace: 'sievra',
+            workspace: 'my-app',
             branch: 'fix/ui-parity',
             createdUtc: new Date(ts).toISOString(),
             expiresUtc: new Date(ts + 75000).toISOString(),
@@ -2302,7 +2345,7 @@
             highRisk: true,
             highRiskReason: 'High Risk — Manual Only in Safe Mode',
             sessionScopeOptions: [
-              { scope: 'workspace:*', label: 'Allow non-delete edits in sievra (delete remains manual)' }
+              { scope: 'workspace:*', label: 'Allow non-delete edits in my-app (delete remains manual)' }
             ],
             editPayload: {
               dominantOp: 'DELETE',
@@ -2319,7 +2362,7 @@
                   sizeBytes: 1842,
                   hunkCount: 0,
                   deletePreviewLines: [
-                    '1: namespace Sievra.Legacy;',
+                    '1: namespace MyApp.Legacy;',
                     '2: ',
                     '3: // Deprecated helper slated for removal after V2 migration',
                     '4: public static class OldHelper',
@@ -2354,8 +2397,8 @@
             oauthPayload: {
               clientId: this.state.tokenStatus.oauth.clientId,
               clientName: 'Gemini Web (OAuth 2.1)',
-              redirectHost: 'mcp-connector.example.invalid',
-              redirectUri: 'https://mcp-connector.example.invalid/oauth/callback',
+              redirectHost: 'mcp-connector.example.com',
+              redirectUri: 'https://mcp-connector.example.com/oauth/callback',
               scope: 'mcp:tools',
               pkceMethod: 'S256',
               sourceIp: '203.0.113.42',
@@ -2429,7 +2472,7 @@
           this._emit('process_state', proc);
 
           const steps = [
-            'Discovering test cases in Sievra.Tests...',
+            'Discovering test cases in MyApp.Tests...',
             'Running Category=Security (14 tests)...',
             'Passed: PathGuardTests.RejectsEscape (4ms)',
             'Passed: AtomicEditTests.RollbackOnLock (11ms)',
@@ -2905,8 +2948,8 @@
         simReadOnlyBurst() {
           const calls = [
             { tool: 'batch_search', summary: 'Search symbol "SyncSnapshot" across src/ (8 matches)', bytes: 2140, spillId: null },
-            { tool: 'quick_outline', summary: 'Outline src/Sievra.Core/SyncEngine.cs (12 symbols)', bytes: 1680, spillId: null },
-            { tool: 'read_slices', summary: 'Read src/Sievra.Core/SyncEngine.cs [1..180] (truncated to spill)', bytes: 8790, spillId: 'sp_20261215_' + randomTokenHex(6) }
+            { tool: 'quick_outline', summary: 'Outline src/MyApp.Core/SyncEngine.cs (12 symbols)', bytes: 1680, spillId: null },
+            { tool: 'read_slices', summary: 'Read src/MyApp.Core/SyncEngine.cs [1..180] (truncated to spill)', bytes: 8790, spillId: 'sp_20261215_' + randomTokenHex(6) }
           ];
           for (const c of calls) {
             if (this.state.mode.isPaused) {
@@ -2915,7 +2958,7 @@
                 timestampUtc: new Date().toISOString(),
                 requestId: this._nextId('req'),
                 tool: c.tool,
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'BLOCKED',
                 gate: 1,
                 errorCode: 'HASPRA_PAUSED',
@@ -2929,7 +2972,7 @@
                 timestampUtc: new Date().toISOString(),
                 requestId: this._nextId('req'),
                 tool: c.tool,
-                workspace: 'sievra',
+                workspace: 'my-app',
                 decision: 'ALLOWED',
                 gate: 2,
                 errorCode: null,
@@ -2954,7 +2997,7 @@
           const scenarios = [
             {
               tool: 'run_checks',
-              workspace: 'sievra',
+              workspace: 'my-app',
               errorCode: 'GUARDRAIL_BLOCKED',
               summary: 'db-cli-client --target local --action schema-drop',
               reason: 'Blocked by Gate 2: Direct database CLI policy',
@@ -2962,7 +3005,7 @@
             },
             {
               tool: 'run_checks',
-              workspace: 'sievra',
+              workspace: 'my-app',
               errorCode: 'GUARDRAIL_BLOCKED',
               summary: 'git push [force-overwrite] origin main',
               reason: 'Blocked by Gate 2: Destructive git policy on protected branch',
@@ -2970,7 +3013,7 @@
             },
             {
               tool: 'read_slices',
-              workspace: 'sievra',
+              workspace: 'my-app',
               errorCode: 'PATH_ESCAPE',
               summary: '[outside-root]/env-secrets',
               reason: 'Blocked by Gate 2: Path boundary & secret denylist lock',
@@ -3017,7 +3060,7 @@
               timestampUtc: new Date().toISOString(),
               requestId: this._nextId('req'),
               tool: 'run_checks',
-              workspace: 'sievra',
+              workspace: 'my-app',
               decision: 'AUTO',
               gate: 5,
               errorCode: 'CHECK_FAILED',
@@ -3025,14 +3068,14 @@
               summary: 'dotnet test failed (attempt ' + i + '/3)',
               details: {
                 decisionReason: 'Auto-approved execution exited with code 1',
-                command: 'dotnet test tests/Sievra.Tests/Sievra.Tests.csproj'
+                command: 'dotnet test tests/MyApp.Tests/MyApp.Tests.csproj'
               }
             });
           }
           this.state.mode.autoApproveMode = 'off';
           this.state.mode.loopBreaker = {
             triggered: true,
-            reason: 'LOOP BREAKER TRIGGERED: 3 consecutive failures on dotnet test in workspace sievra. Auto-Approve reset to OFF.',
+            reason: 'LOOP BREAKER TRIGGERED: 3 consecutive failures on dotnet test in workspace my-app. Auto-Approve reset to OFF.',
             mutationsInWindow: 5,
             maxMutationsPerMinute: 10,
             consecutiveFailures: 3,
@@ -3068,18 +3111,18 @@
           this.state.host.osRid = toLinux ? 'linux-x64' : 'win-x64';
           this.state.host.processGuardKind = toLinux ? 'LinuxProcessTree' : 'WindowsJobObject';
           this.state.host.tokenStorageKind = toLinux ? 'Linux File Mode 0600' : 'Windows DPAPI (CurrentUser)';
-          this.state.host.sdlcBundlePath = toLinux ? '/opt/antigravity-custom-agents' : 'D:\\Kevin\\www\\antigravity-custom-agents';
+          this.state.host.sdlcBundlePath = toLinux ? '/opt/haspra-sdlc' : '~/.gemini';
           this.state.tokenStatus.storageKind = this.state.host.tokenStorageKind;
 
           for (const ws of this.state.workspaces) {
             if (toLinux) {
-              if (ws.alias === 'sievra') ws.rootPath = '/srv/repos/sievra';
+              if (ws.alias === 'my-app') ws.rootPath = '/srv/repos/my-app';
               else if (ws.alias === 'api-users') ws.rootPath = '/srv/repos/api-users';
               else if (ws.alias === 'haspra') ws.rootPath = '/srv/repos/haspra';
             } else {
-              if (ws.alias === 'sievra') ws.rootPath = 'D:\\Kevin\\www\\Sievra - Syncronize File Management App';
-              else if (ws.alias === 'api-users') ws.rootPath = 'D:\\Kevin\\www\\api-users';
-              else if (ws.alias === 'haspra') ws.rootPath = 'D:\\Kevin\\www\\haspra';
+              if (ws.alias === 'my-app') ws.rootPath = 'C:\\Projects\\my-app';
+              else if (ws.alias === 'api-users') ws.rootPath = 'C:\\Projects\\api-users';
+              else if (ws.alias === 'haspra') ws.rootPath = 'C:\\Projects\\haspra';
             }
           }
           for (const proc of this.state.activeProcesses) {
@@ -3087,7 +3130,7 @@
           }
           for (const apr of this.state.pendingApprovals) {
             if (apr.checkPayload) {
-              apr.checkPayload.workingDir = toLinux ? '/srv/repos/' + apr.workspace : 'D:\\Kevin\\www\\Sievra - Syncronize File Management App';
+              apr.checkPayload.workingDir = toLinux ? '/srv/repos/' + apr.workspace : 'C:\\Projects\\my-app';
             }
           }
           this._emit('snapshot', this.state);
@@ -3343,7 +3386,7 @@
           dom.navWsBadge.textContent = enabledWs + ' active';
 
           dom.statusGuardrail.textContent = 'Guardrail: sdlc-guardrails.mjs (' + st.host.sdlcGuardrailStatus + ')';
-          dom.statusWsCount.textContent = enabledWs + ' Workspaces Enabled';
+          dom.statusWsCount.textContent = enabledWs === 1 ? '1 Workspace Enabled' : enabledWs + ' Workspaces Enabled';
           dom.statusAuditCount.textContent = st.auditLogs.length + ' Audit Events';
           dom.statusActiveProc.hidden = procCount === 0;
           dom.statusActiveProc.textContent = 'Running CLI: ' + procCount;
@@ -4328,12 +4371,12 @@
         client.subscribe((eventType, payload) => {
           if (eventType === '_stream_open') {
             dom.statusSse.textContent = 'SSE Stream: Connected';
-            dom.statusSse.style.color = 'var(--emerald-400)';
+            dom.statusSse.className = 'status-ok';
             return;
           }
           if (eventType === '_stream_error') {
             dom.statusSse.textContent = 'SSE Stream: Reconnecting...';
-            dom.statusSse.style.color = 'var(--amber-400)';
+            dom.statusSse.className = 'status-warn';
             return;
           }
           if (eventType === 'snapshot') {

@@ -97,8 +97,12 @@ export function createHeaderBannersController(ctx) {
     const enabledWs = workspaces.filter((w) => w.enabled).length;
     dom.navWsBadge.textContent = enabledWs + ' active';
 
+    const adminPort = host.adminPort != null ? host.adminPort : 5101;
+    if (dom.statusAdminPort) {
+      dom.statusAdminPort.textContent = 'Admin :' + adminPort + ' (Localhost-Only \u00B7 CSRF Protected)';
+    }
     dom.statusGuardrail.textContent = 'Guardrail: sdlc-guardrails.mjs (' + (host.sdlcGuardrailStatus || 'Unknown') + ')';
-    dom.statusWsCount.textContent = enabledWs + ' Workspaces Enabled';
+    dom.statusWsCount.textContent = enabledWs === 1 ? '1 Workspace Enabled' : enabledWs + ' Workspaces Enabled';
     dom.statusAuditCount.textContent = auditLogs.length + ' Audit Events';
     dom.statusActiveProc.hidden = procCount === 0;
     dom.statusActiveProc.textContent = 'Running CLI: ' + procCount;
@@ -166,6 +170,7 @@ export function createHeaderBannersController(ctx) {
         ui.state = await ctx.client.getState();
         ctx.syncNotificationsWithSnapshot(ui.state && ui.state.pendingApprovals);
         ctx.renderAll();
+        if (ctx.ensureStreamConnected) ctx.ensureStreamConnected();
         toast('State synchronized', 'ok');
       } catch (err) {
         toast((err && err.message) || 'Failed to synchronize state', 'error');

@@ -1,7 +1,7 @@
 # Haspra — Architecture Specification (.NET 10 Cross-OS Local Workspace MCP)
 
-- **Nama Proyek / Binary:** **Haspra** (`haspra.exe` di Windows, `haspra` di Linux/macOS) — dari *hasp* (pengait gembok mekanis) + *-ra*, gerendel lokal terkontrol antara Cloud AI dan disk proyek.
-- **Target Runtime & Packaging:** `.NET 10` (`net10.0`) — Self-Contained Single-File binary non-AOT (`PublishSingleFile=true`, `IncludeNativeLibrariesForSelfExtract=true`) per OS (`win-x64`, `linux-x64`, siap build ke macOS `osx-arm64` & `osx-x64`).
+- **Nama Proyek / Binary:** **Haspra** (`haspra.exe` CLI + `haspraw.exe` WinExe daemon di Windows, `haspra` di Linux/macOS) — dari *hasp* (pengait gembok mekanis) + *-ra*, gerendel lokal terkontrol antara Cloud AI dan disk proyek.
+- **Target Runtime & Packaging:** `.NET 10` (`net10.0`) — Platform-split self-contained non-AOT: `win-x64` unpacked multi-file bundle (`haspra-win-x64-bundle.zip` dengan `PublishSingleFile=false` & PE metadata di `Directory.Build.props`); `linux-x64`, `osx-arm64`, dan `osx-x64` single-file binary (`PublishSingleFile=true`, `IncludeNativeLibrariesForSelfExtract=true`).
 - **Arsitektur Backend:** **Vertical Slice Architecture (VSA)** + **Custom CQRS Mediator** (pipeline behaviors), **Typed `Result<T>` / `HaspraError`**, **FluentValidation**, **`Microsoft.Extensions.Logging`** bawaan, dan **Hybrid SQLite (WAL mode) + EF Core / LINQ (DB-First idempotent SQL, tanpa EF Code-First migrations)**.
 - **Transport:** MCP Streamable HTTP (`POST /mcp`, `GET /mcp` SSE, `DELETE /mcp` — kompatibel dengan Remote MCP Connector Gemini Web).
 - **Prinsip Isolasi:** 1 codebase lintas OS, di-install native per mesin (Windows, Linux, macOS) tanpa jembatan eksekusi lintas host.
@@ -16,7 +16,7 @@ Satu proses **Haspra** membuka dua listener Kestrel yang diisolasi ketat berdasa
 | Listener | Bind Address | Eksposur Jaringan | Aturan Keamanan & Routing |
 | :--- | :--- | :--- | :--- |
 | **MCP Endpoint** | `127.0.0.1:5100` | Publik via Cloudflare Tunnel atau Caddy/Nginx (`https://haspra-<host>.domain/mcp`) | Hanya mengizinkan `/mcp` (`POST`/`GET`/`DELETE`), `/healthz` (`GET`), discovery OAuth (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`), dan endpoint OAuth 2.1 (`/oauth/authorize`, `/oauth/authorize/{reqId}/status`, `/oauth/token`, `/oauth/revoke`). Wajib Dual-Auth Bearer (**OAuth 2.1 `haspra_at_*`** untuk Gemini Web **atau** **Static PAT `haspra_live_*`** untuk CLI/Cursor/curl; `FixedTimeEquals`; respons `401` menyertakan RFC 9728 `WWW-Authenticate: Bearer resource_metadata="https://<PublicHost>/.well-known/oauth-protected-resource"`), validasi `AllowedHosts`, aturan `Origin` sesuai MCP Streamable HTTP (**header `Origin` boleh absen** untuk panggilan server-to-server; **bila `Origin` hadir**, wajib cocok dengan `AllowedOrigins` di `config.json`, default `[]`), `MaxRequestBodySize = 2 MiB`, rate-limit kegagalan `401` per real client IP (**`10` gagal / `60s` / IP → `429 Too Many Requests` + `Retry-After: 60`**, bucket maks **`10.000`** IP; `ForwardedHeaders` `KnownProxies = 127.0.0.1, ::1` + `CF-Connecting-IP`), dan `/healthz` hanya mengembalikan `{"status":"ok"}`. **Dilarang menambahkan `UseHttpsRedirection()`**. Semua rute `/admin/*` dipaksa `404`. |
-| **Admin UI & API** | `127.0.0.1:5101` | **Localhost-only** (VPS diakses lewat Tailscale atau `ssh -L 5101:127.0.0.1:5101 user@vps`) | Tidak pernah diteruskan ke tunnel/reverse proxy publik. Menyajikan Embedded Haspra Admin Dashboard (`wwwroot/index.html`, `wwwroot/css/*.css`, dan `wwwroot/js/**/*.js` sebagai **`EmbeddedResource`** agar portabel dalam single-file binary via `GET /` & explicit allowlist `GET /admin/assets/{**assetPath}`), REST kontrol `/admin/api/*`, dan SSE Live Audit Trail. **Hardening anti-DNS-rebinding & anti-CSRF wajib aktif** (detail di bawah). |
+| **Admin UI & API** | `127.0.0.1:5101` | **Localhost-only** (VPS diakses lewat Tailscale atau `ssh -L 5101:127.0.0.1:5101 user@vps`) | Tidak pernah diteruskan ke tunnel/reverse proxy publik. Menyajikan Embedded Haspra Admin Dashboard (`wwwroot/index.html`, `wwwroot/css/*.css`, dan `wwwroot/js/**/*.js` sebagai **`EmbeddedResource`** agar portabel di single-file Linux/macOS maupun unpacked bundle Windows tanpa folder `wwwroot/` lepas via `GET /` & explicit allowlist `GET /admin/assets/{**assetPath}`), REST kontrol `/admin/api/*`, dan SSE Live Audit Trail. **Hardening anti-DNS-rebinding & anti-CSRF wajib aktif** (detail di bawah). |
 
 ### Integrasi `ModelContextProtocol.AspNetCore`, Built-In OAuth 2.1 + PKCE & `EmbeddedResource` UI
 1. **MCP Streamable HTTP (`:5100`):**
@@ -38,7 +38,7 @@ Satu proses **Haspra** membuka dua listener Kestrel yang diisolasi ketat berdasa
      - `grant_type=authorization_code`: memverifikasi `client_id` + `client_secret` (`client_secret_post` atau HTTP Basic `client_secret_basic`, `FixedTimeEquals`), `code` 60s single-use, exact `redirect_uri`, dan PKCE `S256` (`SHA256(code_verifier) == code_challenge`). Mengembalikan **`access_token`** (`haspra_at_<43-char>`, TTL **24 jam / `86400s`**) dan **`refresh_token`** (`haspra_rt_<43-char>`, TTL **30 hari**, *rotating refresh token*).
      - `grant_type=refresh_token`: memverifikasi `client_id` + `client_secret` + hash `refresh_token`, menerbitkan pasangan `access_token` (24 jam) + `refresh_token` (30 hari) baru secara atomik dan menghanguskan refresh token lama (dengan deteksi replay: replay refresh token lama langsung me-revoke sesi tersebut).
      - `POST /oauth/revoke` (RFC 7009): menghanguskan access/refresh token atas permintaan client.
-3. **Embedded Admin UI (`:5101`) dalam `PublishSingleFile=true`:**
+3. **Embedded Admin UI (`:5101`) *(Zero Loose `wwwroot/`)*:**
    - `src/Haspra.Host/wwwroot/index.html`, `wwwroot/css/*.css` (5 stylesheet modular), dan `wwwroot/js/**/*.js` (11 native ES modules) dibundel sebagai `<EmbeddedResource>` di `Haspra.Host.csproj` dengan `<Content Remove="wwwroot\**" />` (tidak mengandalkan file fisik `./wwwroot/` di sebelah binary dan tanpa build step Node/Vite).
    - Aset CSS/JS dilayani khusus pada `:5101` melalui `GET /admin/assets/{**assetPath}` berbasis *explicit allowlist* in-memory (`AdminApiEndpoints.EmbeddedAdminAssetCatalog`, MIME `text/css; charset=utf-8` & `text/javascript; charset=utf-8`, nol disk I/O).
    - Saat melayani `GET /` pada port `:5101`, endpoint membaca manifest resource dan mengganti 3 placeholder deterministik di memori sebelum mengirim respons:
@@ -58,16 +58,26 @@ Meskipun hanya bind ke loopback, browser lokal bisa membuka tab web eksternal ya
 
 ## 2. Struktur Solution (`Haspra.slnx`) & Arsitektur VSA + CQRS
 
-Haspra mempertahankan batas tanggung jawab **4 project** (`Host`, `Core`, `Security`, `Execution`) + `Haspra.Tests`, dengan **Vertical Slice Architecture (VSA)** & **Custom CQRS Mediator** sebagai tulang punggung orkestrasi fitur.
+Haspra mempertahankan batas tanggung jawab **5 project** (`Host`, `WinHost`, `Core`, `Security`, `Execution`) + `Haspra.Tests`, dengan **Vertical Slice Architecture (VSA)** & **Custom CQRS Mediator** sebagai tulang punggung orkestrasi fitur.
 
 ```text
 haspra/
 ├── Haspra.slnx
-├── README.md
+├── Directory.Build.props
+├── LICENSE                               # Apache License 2.0
+├── README.md / README.id.md              # Dokumentasi ringkas bilingual (EN & ID)
 ├── AGENTS.md
+├── .github/
+│   ├── FUNDING.yml                       # Ko-fi & Trakteer sponsorship links
+│   └── workflows/
+│       ├── release.yml                   # Matrix test (ubuntu/windows) & cross-OS binary release
+│       └── pages.yml                     # Deploy website/ (SvelteKit static) ke GitHub Pages
 ├── _prototypes/
-│   └── haspra-dashboard-v2.html          # Acuan UI/UX mandiri 100% offline (siap port 1:1 ke wwwroot/index.html)
+│   ├── haspra-dashboard-v2.html          # Prototype interaktif Admin Dashboard 100% offline (juga jadi website/static/demo.html)
+│   └── haspra-website-v1.html            # Prototype acuan landing page & portal docs bilingual EN/ID
 ├── docs/
+│   ├── en/installation-and-usage.md      # Panduan instalasi & pemakaian (English)
+│   ├── id/installation-and-usage.md      # Panduan instalasi & pemakaian (Bahasa Indonesia)
 │   ├── Haspra Specification.md           # Arsitektur master, VSA/CQRS, DB-First SQLite, security gates, OAuth 2.1, kontrak MCP & Admin API
 │   ├── Haspra Prototype Documentation.md # Design system, branding Opsi B, simulator & kontrak HaspraClient
 │   └── phases/                           # Pecahan rencana implementasi eksekusi per fase
@@ -75,8 +85,10 @@ haspra/
 │       ├── phase-1-foundation-security-readonly.md
 │       ├── phase-2-write-guardrails-approval-oauth.md
 │       └── phase-3-embedded-ui-and-packaging.md
+├── website/                              # Portal landing & docs bilingual EN/ID terisolasi (SvelteKit 2 + Svelte 5 + Tailwind v4 + MDsveX + adapter-static)
 ├── src/
 │   ├── Haspra.Host/                      # Thin host: Dual-port Kestrel (:5100/:5101), MCP & OAuth 2.1 & Admin Minimal API -> IMediator.Send(...), CSRF/Host/CSP/CORP middleware, SSE hub, EmbeddedResource wwwroot/{index.html,css/*.css,js/**/*.js} + /admin/assets/*, DI composition root
+│   ├── Haspra.WinHost/                   # Thin native WinExe ('haspraw.exe') background host untuk Windows tanpa console/conhost; mereferensikan Haspra.Host saja
 │   ├── Haspra.Core/
 │   │   ├── Common/                       # Result<T>, HaspraError, IHaspraPathProvider, Options Validator (IValidateOptions)
 │   │   ├── Mediator/                     # Custom CQRS Mediator (IMediator, IRequest<T>, IRequestHandler<TReq,TRes>, IPipelineBehavior) + Behaviors (Logging, FluentValidation, SecurityGate, Audit)
@@ -99,7 +111,8 @@ haspra/
 - **`Haspra.Security`** → hanya mereferensikan `Haspra.Core`.
 - **`Haspra.Execution`** → hanya mereferensikan `Haspra.Core` (mengonsumsi `IWorkspacePathGuard` & `IOutputRedactor` lewat DI).
 - **`Haspra.Host`** *(composition root)* → mereferensikan `Haspra.Core`, `Haspra.Security`, dan `Haspra.Execution` untuk registrasi DI & endpoint mapping.
-- **`Haspra.Tests`** → mereferensikan keempat project untuk unit & integration testing.
+- **`Haspra.WinHost`** *(Windows GUI background host)* → hanya mereferensikan `Haspra.Host`.
+- **`Haspra.Tests`** → mereferensikan project core & host untuk unit & integration testing.
 
 ### Pola Arsitektur Inti (`Haspra.Core`)
 1. **Custom CQRS Mediator & Urutan Pipeline Behaviors:**
@@ -423,7 +436,7 @@ Semua penolakan dari `Result<T>.Failure(HaspraError)` **wajib dikembalikan melal
 - Jika timer habis → **Auto-Reject (*fail-closed*, `APPROVAL_TIMEOUT`)**.
 - Pilihan keputusan user di Admin UI:
   1. **Approve Once (`once`):** Izinkan hanya aksi ini.
-  2. **Approve for Session (`session`):** Izinkan pola aksi ini (`sessionScope`, mis. `dir:src/Sievra.UI/*`, `workspace:*`, atau `cmd:dotnet test`) di memori selama sesi runtime server aktif.
+  2. **Approve for Session (`session`):** Izinkan pola aksi ini (`sessionScope`, mis. `dir:src/MyApp.UI/*`, `workspace:*`, atau `cmd:dotnet test`) di memori selama sesi runtime server aktif.
   3. **Reject (`reject` + `reason` opsional):** Batalkan aksi dan kirim alasan penolakan ke Gemini Web sebagai koreksi langsung.
 
 ### Gate 5 — Controlled Execution, Concurrency & Graceful Shutdown
@@ -457,18 +470,18 @@ Seluruh abstraksi OS dipisahkan lewat 3 interface kecil (`IHaspraPathProvider`, 
 | **Proteksi `secrets.dat` (`ISecretProtector`)** | **Windows DPAPI** (`ProtectedData`, `CurrentUser`) | POSIX file mode **`0600`** (`File.SetUnixFileMode`) | POSIX file mode **`0600`** *(ekstensibel ke macOS Keychain via `ISecretProtector`)* |
 | **Process Guard (`IProcessGuard`)** | `WindowsJobObject` (`KILL_ON_JOB_CLOSE`) | `POSIX ProcessTree` (`Process.Kill(entireProcessTree: true)`) | `POSIX ProcessTree` (`Process.Kill(entireProcessTree: true)`) |
 | **Path & Symlink Guard** | Case-insensitive + blokir NTFS ADS (`:`), device names (`CON`, `NUL`, dll.), UNC `\\` | Case-sensitive + resolusi symlink | Case-insensitive default (APFS) + kanonisasi symlink `/var`→`/private/var`, `/tmp`→`/private/tmp` |
-| **Signing / Runtime Notes** | Single-file `haspra.exe` | Single-file `haspra` (`chmod +x`, cocok `systemd`) | Single-file `haspra` (build lokal ad-hoc signed otomatis; distribusi publik perlu `codesign` + Apple notarization atau `xattr -d com.apple.quarantine` untuk dev internal) |
+| **Signing / Runtime Notes** | Unpacked bundle (`haspra.exe` CLI + `haspraw.exe` WinExe + runtime DLL, zero `%TEMP%` self-extract) | Single-file `haspra` (`chmod +x`, cocok `systemd`) | Single-file `haspra` (build lokal ad-hoc signed otomatis; distribusi publik perlu `codesign` + Apple notarization atau `xattr -d com.apple.quarantine` untuk dev internal) |
 
-### Profil Publish Binary `.NET 10` (Self-Contained Single-File, Non-AOT)
-- Properti `Haspra.Host.csproj` saat publish:
-  - `<PublishSingleFile>true</PublishSingleFile>`
-  - `<SelfContained>true</SelfContained>` (nol syarat install `.NET 10 Runtime` di mesin target; kompatibel penuh dengan EF Core, FluentValidation, dan `ModelContextProtocol.AspNetCore`)
-  - `<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>` *(wajib agar native SQLite library `e_sqlite3.dll` / `libe_sqlite3.so` / `libe_sqlite3.dylib` ikut terbundel rapi dalam 1 binary)*
-  - `<EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>`
+### Profil Publish Binary `.NET 10` (Platform-Split Self-Contained, Non-AOT)
+- **Windows (`win-x64` — Unpacked Multi-File Bundle, AV-Clean):**
+  - `<SelfContained>true</SelfContained>`, `<PublishSingleFile>false</PublishSingleFile>`, `<IncludeNativeLibrariesForSelfExtract>false</IncludeNativeLibrariesForSelfExtract>`, `<EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>`, `<IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>` (dilengkapi PE VersionInfo metadata di `Directory.Build.props`).
+  - Mempublish `src/Haspra.Host` (`haspra.exe` CLI) dan `src/Haspra.WinHost` (`haspraw.exe` native `WinExe` background daemon) ke satu direktori rilis (`haspra-win-x64-bundle.zip`) tanpa ekstraksi `%TEMP%` dan tanpa `wwwroot/`/`web.config`.
+- **Linux & macOS (`linux-x64`, `osx-arm64`, `osx-x64` — Self-Contained Single-File):**
+  - `<SelfContained>true</SelfContained>`, `<PublishSingleFile>true</PublishSingleFile>`, `<IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>`, `<EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>` (membundel native `libe_sqlite3` dan seluruh `EmbeddedResource` Admin UI dalam 1 binary).
 - Contoh perintah publish per platform:
-  - `dotnet publish src/Haspra.Host -c Release -r win-x64`
-  - `dotnet publish src/Haspra.Host -c Release -r linux-x64`
-  - `dotnet publish src/Haspra.Host -c Release -r osx-arm64` *(Apple Silicon M-series)* atau `-r osx-x64` *(Intel Mac)*
+  - `dotnet publish src/Haspra.Host -c Release -r win-x64 -o dist/win-x64` & `dotnet publish src/Haspra.WinHost -c Release -r win-x64 -o dist/win-x64`
+  - `dotnet publish src/Haspra.Host -c Release -r linux-x64 -o dist/linux-x64`
+  - `dotnet publish src/Haspra.Host -c Release -r osx-arm64 -o dist/osx-arm64` *(Apple Silicon M-series)* atau `-r osx-x64` *(Intel Mac)*
 
 ### `config.json` *(Bootstrap Config — Fail-Fast via `IValidateOptions` + `ValidateOnStart()`)*
 
@@ -478,11 +491,11 @@ Seluruh abstraksi OS dipisahkan lewat 3 interface kecil (`IHaspraPathProvider`, 
 {
   "McpPort": 5100,
   "AdminPort": 5101,
-  "PublicMcpUrl": "https://haspra-laptop.domainlu.com/mcp",
-  "AllowedHosts": ["127.0.0.1", "localhost", "haspra-laptop.domainlu.com"],
+  "PublicMcpUrl": "https://haspra.example.com/mcp",
+  "AllowedHosts": ["127.0.0.1", "localhost", "haspra.example.com"],
   "AllowedOrigins": [],
   "AllowedAdminHosts": ["127.0.0.1:5101", "localhost:5101", "[::1]:5101"],
-  "SdlcBundlePath": "D:\\Kevin\\www\\antigravity-custom-agents",
+  "SdlcBundlePath": "~/.gemini",
   "ApprovalTimeoutSeconds": 75,
   "MaxPendingApprovals": 20,
   "MaxRequestBodyBytes": 2097152,
@@ -516,8 +529,8 @@ Seluruh abstraksi OS dipisahkan lewat 3 interface kecil (`IHaspraPathProvider`, 
   },
   "Workspaces": [
     {
-      "Alias": "sievra",
-      "RootPath": "D:\\Kevin\\www\\Sievra - Syncronize File Management App",
+      "Alias": "my-app",
+      "RootPath": "C:\\Projects\\my-app",
       "Enabled": true,
       "Policy": "AskApprove",
       "AutoApproveOverride": "FollowGlobal",
@@ -540,9 +553,13 @@ Seluruh abstraksi OS dipisahkan lewat 3 interface kecil (`IHaspraPathProvider`, 
 
 ### First-Run Bootstrap, Single-Instance Guard & Subcommand CLI
 - **Single-Instance Fail-Fast:** Jika port `:5100` atau `:5101` sudah dipakai saat startup, Haspra berhenti *fail-fast* dengan pesan diagnostik jelas (`Port 5100/5101 already in use — another Haspra instance may already be running`) untuk mencegah double-instance.
-- `haspra` — Menjalankan dual-port server (`:5100` & `:5101`). Pada run pertama bila `config.json`/`secrets.dat` belum ada, otomatis membuat config awal (`Workspaces: []`), menghasilkan **OAuth `Client ID` + `Client secret`** (untuk Gemini Web) serta **Static PAT (`haspra_live_...`)**, dan mencetak plaintext secret/token **hanya sekali** ke terminal stdout.
+- `haspra` — Menjalankan dual-port server (`:5100` & `:5101`). Pada run pertama bila `config.json`/`secrets.dat` belum ada, otomatis membuat config awal (`Workspaces: []`), menghasilkan **OAuth `Client ID` + `Client secret`** serta **Static PAT (`haspra_live_...`)**, dan mencetak plaintext secret/token **hanya sekali** ke terminal stdout.
+- `haspra --version` / `haspra --help` — Mencetak versi rilis tertanam (`HaspraVersion.DisplayVersion`) atau daftar subcommand CLI.
+- `haspra setup` — Wizard konfigurasi interaktif untuk `PublicMcpUrl`, `AllowedHosts`, Cloudflare Tunnel / reverse proxy, workspace awal, SDLC bundle (`~/.gemini` / clone repo / `SilentSkip`), dan bootstrap kredensial.
 - `haspra init` — Menyiapkan direktori konfigurasi, `config.json`, dan token awal tanpa langsung membuka listener.
 - `haspra check-config` — Menjalankan `ValidateOnStart()` secara *dry-run* (cek duplikasi alias, validasi path workspace, cek `SdlcBundlePath` & Node runtime).
+- `haspra service install|uninstall|restart|status [--with-tunnel <id>] [--user] [--dry-run]` — Mengelola layanan latar belakang native lintas-OS (Windows Task Scheduler + `haspraw.exe` WinExe & shutdown kooperatif `EventWaitHandle`, Linux `systemd`, macOS `launchd`).
+- `haspra update [--check] [--version vX.Y.Z] [--restart|--no-restart]` — Self-updater eksplisit terverifikasi SHA-256 terhadap `SHA256SUMS.txt` dengan swap atomik manifest-tracked di Windows dan auto-restart daemon.
 - `haspra token rotate --mode grace_10m|revoke_now` — Rotasi token langsung dari terminal (berguna di Linux VPS via SSH).
 
 ---
@@ -550,7 +567,7 @@ Seluruh abstraksi OS dipisahkan lewat 3 interface kecil (`IHaspraPathProvider`, 
 ## 6. Embedded Admin Dashboard & Kontrak REST/SSE API (`127.0.0.1:5101`)
 
 ### Struktur UI (Single-Page Zero-Build + 2 Tab)
-Detail lengkap desain visual, interaksi, dan 7 skenario simulator ada di [Haspra Prototype Documentation.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Prototype%20Documentation.md).
+Detail lengkap desain visual, interaksi, dan 7 skenario simulator ada di [Haspra Prototype Documentation.md](Haspra%20Prototype%20Documentation.md).
 - **Bahasa Default UI:** **English (`<html lang="en">`)** — seluruh copy UI Admin Dashboard (label kontrol, banner status, empty state, pesan validasi, modal, tooltip, toast, dan pesan error user-facing dari Admin API) wajib berbahasa Inggris teknis yang ringkas dan konsisten.
 1. **Header Controls:** Indikator status Haspra (`:5100`), selector `Auto-Approve (OFF / Safe / Full)` (banner amber saat ON + mini counter Loop Breaker), badge `Session Rules (N)` + drawer kontrol/reset, panic button merah **Pause All Calls**, dan Dark/Light theme toggle.
 2. **Tab 1 — `Live Console`:**
@@ -619,8 +636,8 @@ interface HostInfoDto {
   osRid: "win-x64" | "linux-x64" | "osx-arm64" | "osx-x64";
   mcpPort: number;                  // 5100
   adminPort: number;                // 5101
-  mcpPublicUrl: string;             // "https://haspra-laptop.domainlu.com/mcp"
-  allowedHosts: string[];           // ["127.0.0.1", "localhost", "haspra-laptop.domainlu.com"]
+  mcpPublicUrl: string;             // "https://haspra.example.com/mcp"
+  allowedHosts: string[];           // ["127.0.0.1", "localhost", "haspra.example.com"]
   processGuardKind: "WindowsJobObject" | "LinuxProcessTree" | "MacOsProcessTree";
   tokenStorageKind: "Windows DPAPI (CurrentUser)" | "Linux File Mode 0600" | "macOS File Mode 0600";
   sdlcGuardrailStatus: "Linked" | "MissingScript" | "SilentSkip";
@@ -802,7 +819,7 @@ Detail deliverables, checklist komponen, matriks xUnit, dan exit gate tiap fase 
 
 | Fase | Status | Fokus Utama | Dokumen Fase |
 | :--- | :--- | :--- | :--- |
-| **Fase 0** | **Selesai — Approved** | Architecture Spec Lock, OAuth 2.1 Design, Branding Opsi B & Interactive Prototype `v2` (`100%` offline, English-default) | [phase-0-prototype-and-contracts.md](file:///d:/Kevin/www/haspra/docs/phases/phase-0-prototype-and-contracts.md) |
-| **Fase 1** | **Selesai — Verified** | Solution `Haspra.slnx` (VSA + Custom CQRS Mediator), SQLite WAL DB-First (`IDbContextFactory` + PRAGMA Interceptor), OS Abstractions, Dual-Port Kestrel + OAuth Discovery/Dual-Auth, Gate 1–2, & 6 Read-Only MCP Tools | [phase-1-foundation-security-readonly.md](file:///d:/Kevin/www/haspra/docs/phases/phase-1-foundation-security-readonly.md) |
-| **Fase 2** | **Selesai — Verified** | `AtomicEditEngine` (TOCTOU + Rollback), `SdlcGuardrailBridge`, `ControlledProcessRunner` (`WindowsJobObject` / `npm-cli.js` / POSIX), Gate 3–5, `ApprovalGateService` (+ Opsi 1 OAuth 2.1 Consent), `SessionRuleStore`, `LoopBreaker`, & 18 Admin REST/SSE Endpoints | [phase-2-write-guardrails-approval-oauth.md](file:///d:/Kevin/www/haspra/docs/phases/phase-2-write-guardrails-approval-oauth.md) |
-| **Fase 3** | **3A & 3C Verified — Pending Manual 3B E2E** | Embedded Admin UI (`EmbeddedResource` `wwwroot/index.html` + modular CSS/ES modules via `/admin/assets/*`, zero mock strings/AV-clean, `:5100` explicit route allowlist), E2E Gemini Web OAuth 2.1 via Tunnel, Self-Contained Single-File Packaging (`win-x64`, `linux-x64`, `osx-arm64`, `osx-x64`), `.github/workflows/release.yml`, & `README.md` | [phase-3-embedded-ui-and-packaging.md](file:///d:/Kevin/www/haspra/docs/phases/phase-3-embedded-ui-and-packaging.md) |
+| **Fase 0** | **Selesai — Approved** | Architecture Spec Lock, OAuth 2.1 Design, Branding Opsi B & Interactive Prototype `v2` (`100%` offline, English-default) | [phase-0-prototype-and-contracts.md](phases/phase-0-prototype-and-contracts.md) |
+| **Fase 1** | **Selesai — Verified** | Solution `Haspra.slnx` (VSA + Custom CQRS Mediator), SQLite WAL DB-First (`IDbContextFactory` + PRAGMA Interceptor), OS Abstractions, Dual-Port Kestrel + OAuth Discovery/Dual-Auth, Gate 1–2, & 6 Read-Only MCP Tools | [phase-1-foundation-security-readonly.md](phases/phase-1-foundation-security-readonly.md) |
+| **Fase 2** | **Selesai — Verified** | `AtomicEditEngine` (TOCTOU + Rollback), `SdlcGuardrailBridge`, `ControlledProcessRunner` (`WindowsJobObject` / `npm-cli.js` / POSIX), Gate 3–5, `ApprovalGateService` (+ Opsi 1 OAuth 2.1 Consent), `SessionRuleStore`, `LoopBreaker`, & 18 Admin REST/SSE Endpoints | [phase-2-write-guardrails-approval-oauth.md](phases/phase-2-write-guardrails-approval-oauth.md) |
+| **Fase 3** | **Selesai — Verified (`v1.0.0` Ready)** | Embedded Admin UI (`EmbeddedResource` `wwwroot/index.html` + modular CSS/ES modules via `/admin/assets/*`, zero mock strings/AV-clean, `:5100` explicit route allowlist), E2E Gemini Web OAuth 2.1 via Tunnel, Cross-OS Packaging (`win-x64` unpacked bundle, `linux-x64`/`osx-arm64`/`osx-x64` single-file), `.github/workflows/release.yml`, & `README.md` | [phase-3-embedded-ui-and-packaging.md](phases/phase-3-embedded-ui-and-packaging.md) |

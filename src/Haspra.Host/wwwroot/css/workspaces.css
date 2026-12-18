@@ -7,6 +7,7 @@
   flex-direction: column;
   gap: 16px;
   padding-right: 4px;
+  padding-bottom: 12px;
 }
 
 .ws-scroll > * {
@@ -105,12 +106,18 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  column-gap: 8px;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
   border: 1px solid var(--border);
   font-size: 12px;
+}
+
+.kv-row > span:first-child {
+  flex-shrink: 0;
 }
 
 .grace-box {

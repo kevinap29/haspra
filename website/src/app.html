@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta
+			name="description"
+			content="Haspra is a self-contained .NET 10 local workspace MCP daemon linking Gemini Web (OAuth 2.1), CLI, Cursor, and Antigravity to allowlisted repositories with 5 non-overridable security gates and local diff approval."
+		/>
+		<meta property="og:type" content="website" />
+		<meta property="og:site_name" content="Haspra" />
+		<meta property="og:title" content="Haspra — Secure Local Workspace MCP Daemon & Documentation" />
+		<meta
+			property="og:description"
+			content="Connect Cloud AI to local repos under your lock & key. Dual-port Kestrel isolation, 5 security gates, local diff approval, and Apache 2.0 open source."
+		/>
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="twitter:title" content="Haspra — Secure Local Workspace MCP Daemon" />
+		<meta
+			name="twitter:description"
+			content="Self-contained .NET 10 local workspace MCP daemon with 5 non-overridable security gates and local diff approval."
+		/>
+		<link
+			rel="icon"
+			type="image/svg+xml"
+			href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2314b8a6' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='5.5' width='5.5' height='13' rx='1.5'/%3E%3Ccircle cx='4.75' cy='9.25' r='0.9' fill='%2314b8a6' stroke='none'/%3E%3Ccircle cx='4.75' cy='14.75' r='0.9' fill='%2314b8a6' stroke='none'/%3E%3Cpath d='M7.5 8.5h10a3.5 3.5 0 0 1 0 7h-10'/%3E%3Cpath d='M16.5 5.5v3M16.5 15.5v3'/%3E%3Ccircle cx='16.5' cy='12' r='1.65'/%3E%3C/svg%3E"
+		/>
+		<link rel="preconnect" href="https://fonts.googleapis.com" />
+		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+		<link
+			rel="stylesheet"
+			href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+		/>
+		<script>
+			(function () {
+				try {
+					var t = localStorage.getItem('haspra-theme');
+					if (t === 'light' || t === 'dark') {
+						document.documentElement.setAttribute('data-theme', t);
+					}
+					var l = localStorage.getItem('haspra-lang');
+					if (l === 'en' || l === 'id') {
+						document.documentElement.lang = l;
+					}
+				} catch (_) {}
+			})();
+		</script>
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>

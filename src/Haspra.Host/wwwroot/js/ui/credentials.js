@@ -30,6 +30,7 @@ export function createCredentialsController(ctx) {
     } else {
       dom.oauthClientId.textContent = '-';
       dom.oauthSecretFp.textContent = '-';
+      dom.oauthTokenPolicy.textContent = '-';
       dom.oauthSessionsBadge.textContent = 'Active Sessions: 0';
       dom.oauthGraceBox.hidden = true;
     }
@@ -103,7 +104,7 @@ export function createCredentialsController(ctx) {
       openRevokeConfirm(
         'oauth_sessions',
         'Revoke All OAuth 2.1 Sessions',
-        'Immediately invalidates all active OAuth access tokens (24h) and refresh tokens (30d). Gemini Web will need to re-authorize.'
+        'Immediately invalidates all active OAuth access tokens (24h) and refresh tokens (30d). Connected OAuth MCP clients will need to re-authorize.'
       );
     });
     document.getElementById('btn-oauth-revoke-prev').addEventListener('click', async () => {

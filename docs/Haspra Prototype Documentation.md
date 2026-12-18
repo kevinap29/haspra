@@ -2,13 +2,13 @@
 
 Prototype ini dirancang sebagai **satu file HTML mandiri (`_prototypes/haspra-dashboard-v2.html`)** yang interaktif penuh menggunakan mock event engine, sekaligus menjadi acuan implementasi UI produksi tertanam (`src/Haspra.Host/wwwroot/index.html` + modular `css/*.css` & native ES modules `js/**/*.js`) di `.NET 10` tanpa *build step* Node/Vite dan tanpa ketergantungan jaringan eksternal.
 
-> **Referensi Arsitektur & Kontrak API:** Seluruh tipe DTO (`camelCase`), rute `/admin/api/*`, dan aturan 5 Gerbang Keamanan pada dokumen ini tersinkronisasi 1:1 dengan [Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md).
+> **Referensi Arsitektur & Kontrak API:** Seluruh tipe DTO (`camelCase`), rute `/admin/api/*`, dan aturan 5 Gerbang Keamanan pada dokumen ini tersinkronisasi 1:1 dengan [Haspra Specification.md](Haspra%20Specification.md).
 
 ---
 
 ## 1. Identitas Visual & Design System
 
-Bahasa desain dibuat satu keluarga dengan tampilan utilitas developer **Sievra** (*high-density*, bersih, fokus pada keterbacaan log, diff, dan status real-time) dengan gaya *local security console*:
+Bahasa desain dibuat bergaya *local security console* (*high-density*, bersih, fokus pada keterbacaan log, diff, dan status real-time):
 
 * **Bahasa Default UI:** **English (`<html lang="en">`)** — seluruh teks antarmuka Admin Dashboard (header, banner alert, empty state, label form, pesan validasi, tooltip, modal konfirmasi, checkbox, dan toast) wajib menggunakan bahasa Inggris teknis yang ringkas dan konsisten.
 * **Mode Warna:** Default **Dark Mode** dengan toggle instan ke **Light Mode** (disimpan di `localStorage`, mengatur `color-scheme: dark | light` untuk scrollbar & kontrol native).
@@ -65,7 +65,7 @@ Banner ini hanya muncul ketika kondisi tertentu aktif dan tidak boleh mendorong 
    * Tombol kanan: `Switch to OFF`.
 2. **Rose Banner (`Paused` atau `Loop Breaker Triggered`):**
    * Jika `PAUSED`: *"ALL MCP CALLS PAUSED — Gate 1 menolak seluruh panggilan tool baru (`Haspra is paused by user`)."* + tombol `Resume Calls`.
-   * Jika dipicu Loop Breaker: *"LOOP BREAKER TRIGGERED: 3x gagal berturut-turut pada `dotnet test` di workspace `sievra`. Auto-Approve otomatis dimatikan ke OFF."* + tombol `Dismiss`.
+   * Jika dipicu Loop Breaker: *"LOOP BREAKER TRIGGERED: 3x gagal berturut-turut pada `dotnet test` di workspace `my-app`. Auto-Approve otomatis dimatikan ke OFF."* + tombol `Dismiss`.
 
 ### C. Navigation Bar & Prototype Simulator Strip
 * **Baris Navigasi (2 Tab Utama):**
@@ -74,9 +74,10 @@ Banner ini hanya muncul ketika kondisi tertentu aktif dan tidak boleh mendorong 
 * **Prototype Simulator Strip (Khusus Mode Prototype, Collapsible):**
   * Bar tipis bertanda `[PROTOTYPE SIMULATOR]` yang dapat di-collapse/expand, berisi 7 tombol pemicu skenario wajib (detail di Bagian 6) + **OS Context Toggle (`win-x64` ↔ `linux-x64`)** untuk menguji adaptasi label `Process Guard` dan `Token Storage` lintas OS.
 
-### D. Compact Bottom Status Bar (`h-7`, `shrink-0`)
-* **Kiri:** `Admin :5101 (Localhost-Only · CSRF Protected)` · `Guardrail: sdlc-guardrails.mjs (Linked)` · `N Workspaces Enabled` · `N Audit Events`.
-* **Kanan:** Mini progress indicator jika ada proses CLI berjalan (klik fokus/scroll ke panel Active Processes) + status koneksi SSE (`SSE Stream: Connected`).
+### D. Responsive Bottom Status Bar (`min-height: 38px`, `flex-wrap`, `shrink-0`)
+* **Kiri:** `Admin :<adminPort> (Localhost-Only · CSRF Protected)` *(dinamis mengikuti `host.adminPort`)* · `Guardrail: sdlc-guardrails.mjs (Linked)` · `N Workspace(s) Enabled` *(singular/plural)* · `N Audit Events`. Tiap item memakai `white-space: nowrap` agar tidak pecah di tengah frasa atau terpotong vertikal.
+* **Kanan:** Mini progress indicator jika ada proses CLI berjalan + status koneksi SSE (`SSE Stream: Connected` / `Reconnecting...` / `Disconnected — click Sync` saat `EventSource.CLOSED`) menggunakan kelas semantik berkontras tinggi di Dark & Light Mode (`.status-ok`, `.status-warn`, `.status-err`, `.status-active`).
+* **Polish UX & Aksesibilitas Produksi (`v1.0.0`):** Draft catatan reject & pilihan `scopeSelect` disimpan di memori (`approvalDrafts` `Map`) agar tidak hilang saat event SSE baru masuk, Session Rules Drawer menerapkan focus trap & restore focus, shortcut `A`/`S`/`R` memblokir `e.repeat`, dan `.top-header` melakukan wrap bersih pada lebar `961px–1180px`.
 
 ---
 
@@ -93,7 +94,7 @@ Pada layar desktop lebar (`>= 1280px`), area konten dibagi menjadi **2 kolom pro
 * **Struktur Kartu Approval — Varian 1: `apply_edits` (Mutasi File/Folder)**
   1. **Card Header:**
      * Badge tipe tool (`apply_edits`) + badge operasi dominan (`EDIT` biru/teal, `CREATE` emerald, `OVERWRITE` amber, atau `DELETE` **merah tebal** dengan chip `High Risk — Manual Only in Safe Mode`).
-     * Identitas target: Pill workspace `sievra` + pill branch Git `fix/ui-parity`.
+     * Identitas target: Pill workspace `my-app` + pill branch Git `fix/ui-parity`.
      * Ringkasan dampak: `2 files · +18 / -6 lines` + badge `Atomic Pre-Check OK (SHA-256)` + tombol copy diff ringkas.
      * **Countdown Timer + Progress Strip:** Sisa waktu `01:12` (dari `75s`) dengan bar tipis di tepi atas kartu yang menyusut mulus. Warna bar: Teal (`> 20s`) → Amber (`10–20s`) → Rose berkedip (`< 10s`, teks `Auto-Rejecting...`). Di bawah angka tampil indikator kecil `Heartbeat sent (10s)`.
   2. **Diff Viewer Body (Inti Kartu):**
@@ -110,17 +111,17 @@ Pada layar desktop lebar (`>= 1280px`), area konten dibagi menjadi **2 kolom pro
      * Input teks 1 baris opsional: *`Catatan penolakan / arahan koreksi untuk Gemini Web (opsional)...`*
      * Baris tombol aksi (3 pilihan sesuai spesifikasi):
        * **`Approve Once`** (Solid Emerald) — mengeksekusi mutasi ini sekali saja.
-       * **`Approve for Session`** (Split button / scope selector di sebelahnya) — memilih cakupan sesi (mis. `dir:src/Sievra.UI/*` di workspace `sievra`, atau seluruh edit di workspace `sievra` selama sesi ini).
+       * **`Approve for Session`** (Split button / scope selector di sebelahnya) — memilih cakupan sesi (mis. `dir:src/MyApp.UI/*` di workspace `my-app`, atau seluruh edit di workspace `my-app` selama sesi ini).
        * **`Reject`** (Solid/Outline Rose) — menolak mutasi dan mengirim teks input (atau default *"Ditolak oleh user"*) balik ke Gemini Web.
 * **Struktur Kartu Approval — Varian 2: `run_checks` (Eksekusi CLI)**
   1. **Card Header:** Badge `run_checks` (plus chip `verify_gate` jika preset atau chip `High Risk — Non-Standard CLI` jika di luar Safe allowlist), Workspace pill, **Guardrail Verdict Chip** (`sdlc-guardrails.mjs: PASS` berwarna hijau dengan tooltip daftar aturan yang dicek), dan Countdown Timer `75s` + heartbeat.
   2. **Command Inspection Body:**
      * Blok terminal gelap menampilkan:
        * `Executable:` `dotnet` (label `Direct ArgumentList · No Shell · Scrubbed Env`)
-       * `Arguments:` `test tests/Sievra.Tests/Sievra.Tests.csproj --filter Category=Security`
-       * `Working Dir:` `D:\Kevin\www\Sievra - Syncronize File Management App` (atau `/srv/repos/sievra` pada mode `linux-x64`)
+       * `Arguments:` `test tests/MyApp.Tests/MyApp.Tests.csproj --filter Category=Security`
+       * `Working Dir:` `C:\Projects\my-app` (atau `/srv/repos/my-app` pada mode `linux-x64`)
        * `Process Guard:` `WindowsJobObject (KILL_ON_JOB_CLOSE)` (atau `Linux ProcessTree Kill` saat mode OS `linux-x64`).
-  3. **Card Action Footer:** Sama dengan varian edit, dengan opsi scope **Approve for Session** spesifik ke pola command (mis. *"Allow `dotnet test` in workspace `sievra` for this session"*).
+  3. **Card Action Footer:** Sama dengan varian edit, dengan opsi scope **Approve for Session** spesifik ke pola command (mis. *"Allow `dotnet test` in workspace `my-app` for this session"*).
 * **Struktur Kartu Approval — Varian 3: `oauth_authorize` (Opsi 1 — Persetujuan Koneksi Gemini Web OAuth 2.1)**
   1. **Card Header:** Badge `oauth_authorize` (Teal/Sky), chip peringatan **`Manual Approval Required — Never Auto-Approved`**, dan Countdown Timer `120s`.
   2. **Connection Inspection Body:** Blok gelap menampilkan `Client ID` (`haspra_client_...`), `Client` (`Gemini Web · OAuth 2.1`), `Redirect Host` (`gemini.google.com`), `Redirect URI`, `PKCE: S256 Verified`, `Scope: mcp:tools`, `Source IP`, dan `Token TTL: Access 24h · Refresh 30d (Auto-Rotate)`.
@@ -131,7 +132,7 @@ Pada layar desktop lebar (`>= 1280px`), area konten dibagi menjadi **2 kolom pro
 * Jika tidak ada proses aktif: tampil 1 baris status ramping `Active Processes (0) — Idle`.
 * Jika ada proses berjalan (mendukung lebih dari 1 paralel):
   * Setiap proses ditampilkan sebagai kartu berborder teal berisi:
-    * Indikator spinner + alias workspace (`sievra`) + command singkat (`dotnet test ...`).
+    * Indikator spinner + alias workspace (`my-app`) + command singkat (`dotnet test ...`).
     * Metadata monospace: `PID 14820` · `WindowsJobObject` (atau `LinuxProcessTree`) · elapsed live timer `00:18.4`.
     * Mini preview 2 baris terakhir `stdout`/`stderr` (`font-mono text-[11px] bg-zinc-950`).
     * Tombol merah tegas **`Force-Stop`** (ikon kotak stop + teks `Force-Stop`) untuk langsung membunuh seluruh pohon proses.
@@ -143,7 +144,7 @@ Pada layar desktop lebar (`>= 1280px`), area konten dibagi menjadi **2 kolom pro
   * Pill filter status cepat: `All`, `Allowed`, `Approved`, `Session`, `Auto`, `Rejected`, `Blocked`.
   * Toggle `Auto-Scroll` (aktif by default, otomatis pause jika user scroll manual ke atas/bawah menjauh dari puncak log terbaru) + tombol `Export JSONL` (mengunduh file `haspra-audit-YYYY-MM-DD.jsonl` valid) + tombol `Clear`.
 * **Struktur Baris Log (Expandable Row):**
-  * Baris ringkas (`font-mono text-xs`): `22:14:08.412` `[BLOCKED]` `[sievra]` `run_checks` `sqlcmd -S localhost -Q "DROP..."` `2ms`
+  * Baris ringkas (`font-mono text-xs`): `22:14:08.412` `[BLOCKED]` `[my-app]` `run_checks` `db-cli-client --action schema-drop` `2ms`
   * Warna badge status wajib dibedakan tegas:
     * `ALLOWED` (Sky) — tool read-only.
     * `APPROVED` (Emerald) — manual approve once.
@@ -162,7 +163,7 @@ Tab ini disusun dalam **2 bagian utama** yang bersih dan langsung bisa dimodifik
 ### A. Workspace Allowlist Manager
 * **Header:** Judul `Workspace Allowlist`, deskripsi singkat (*"Hanya direktori terdaftar di bawah ini yang dapat diakses Gemini Web melalui alias logis"*), serta tombol primary **`+ Add Workspace`**.
 * **Grid Kartu Workspace (`2 kolom` di desktop, `1 kolom` di layar sempit):**
-  * **Header Kartu:** Alias tebal (`sievra`, `api-users`, `haspra`) + Switch Toggle `Enabled / Disabled` di kanan atas.
+  * **Header Kartu:** Alias tebal (`my-app`, `api-users`, `haspra`) + Switch Toggle `Enabled / Disabled` di kanan atas.
   * **Root Path:** Path lengkap monospace `break-all`.
   * **Git & Guard Status Row:**
     * Pill branch aktif saat ini (misal `branch: fix/ui-parity` warna teal; atau warna merah **`branch: main (WRITE LOCKED)`** jika sedang berada di protected branch).
@@ -202,7 +203,7 @@ Tab `Workspaces & Security` menampilkan dua kartu kredensial terpisah yang jelas
 * **Session Rules Slide-Over Drawer:**
   * Terbuka saat klik badge `Session Rules (N)` di header (bisa ditutup via tombol `×`, klik backdrop, atau `Escape`).
   * Menjelaskan: *"Aturan ini hanya hidup di memori selama sesi runtime Haspra berjalan dan otomatis hilang saat restart."*
-  * Daftar tiap aturan menampilkan: Badge tool (`apply_edits` / `run_checks`), workspace alias (`sievra`), pola yang diizinkan (`dir:src/Sievra.UI/*` atau `cmd:dotnet test`), waktu dibuat, jumlah kali terpakai (`Hit: 4x`), dan tombol hapus satuan (`×`).
+  * Daftar tiap aturan menampilkan: Badge tool (`apply_edits` / `run_checks`), workspace alias (`my-app`), pola yang diizinkan (`dir:src/MyApp.UI/*` atau `cmd:dotnet test`), waktu dibuat, jumlah kali terpakai (`Hit: 4x`), dan tombol hapus satuan (`×`).
   * Footer drawer: Tombol merah outline **`Reset All Session Rules`**.
 * **Toast Stack (Pojok Kanan Bawah, `aria-live="polite"`):**
   * Muncul otomatis selama 4 detik untuk konfirmasi aksi (`Edit applied atomically to 2 files`, `Process PID 14820 killed via WindowsJobObject`, `Token rotated with 10m grace period`, `Auto-Approve disabled by Loop Breaker`, dll.).
@@ -223,13 +224,13 @@ Agar prototype HTML ini benar-benar bisa diuji rasa pemakaiannya (*interactive w
 | **6. `+ Trigger Loop Breaker`** | Mensimulasikan 3x gagal berturut-turut pada `dotnet test` saat `Auto-Approve` sedang ON (jika sedang OFF, otomatis menyalakan `Safe` dulu agar demonstrasi terlihat jelas). UI wajib otomatis mengubah `Auto-Approve` kembali ke `OFF`, memunculkan **Rose Loop Breaker Banner**, dan melempar request berikutnya ke antrean manual. |
 | **7. `+ OAuth Connect`** | Mensimulasikan klik **Next** pada modal *Connect to an MCP server* Gemini Web (`GET /oauth/authorize`). Memunculkan kartu **`oauth_authorize`** di Pending Approvals (countdown `120s`, **tetap manual meski `Auto-Approve (Full)` ON**). Saat **`Approve Connection`** diklik, menambah `Active OAuth Sessions` dan mencatat `APPROVED` di Audit Trail. |
 | **8. `Fast-Forward Timer (5s)`** | Mempercepat sisa waktu kartu approval teratas menjadi `5s` agar penguji bisa melihat transisi warna timer ke merah berkedip (`Auto-Rejecting...`) dan proses **Auto-Reject** (`APPROVAL_TIMEOUT`) otomatis masuk ke Audit Trail tanpa menunggu 75/120 detik. |
-| **Toggle `OS: win-x64 / linux-x64`** | Mengubah konteks OS simulasi secara live (`WindowsJobObject` + `Windows DPAPI` + path `D:\...` ↔ `LinuxProcessTree` + `Linux File Mode 0600` + path `/srv/repos/...`). |
+| **Toggle `OS: win-x64 / linux-x64`** | Mengubah konteks OS simulasi secara live (`WindowsJobObject` + `Windows DPAPI` + path `C:\Projects\...` ↔ `LinuxProcessTree` + `Linux File Mode 0600` + path `/srv/repos/...`). |
 
 ---
 
 ## 7. Arsitektur State JS agar Siap Dipakai Ulang di `.NET 10` (Zero Rework)
 
-Struktur JavaScript di dalam file HTML prototype memisahkan **lapisan transport (`HaspraClient`)** dari **lapisan render UI**, dan menggunakan nama field JSON (`camelCase`) serta tipe event yang **1:1 identik** dengan kontrak API di [Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md):
+Struktur JavaScript di dalam file HTML prototype memisahkan **lapisan transport (`HaspraClient`)** dari **lapisan render UI**, dan menggunakan nama field JSON (`camelCase`) serta tipe event yang **1:1 identik** dengan kontrak API di [Haspra Specification.md](Haspra%20Specification.md):
 
 ### Canonical SSE Event Types (`GET /admin/api/stream`)
 * `snapshot` — full initial/reconnected state (identik dengan `GET /admin/api/state`)
@@ -269,4 +270,4 @@ Prototype HTML dinyatakan siap dipakai sebagai acuan final implementasi Fase 3 `
 2. **Alur Approval Tidak Bisa Salah Klik & Aksesibel:** Tombol `Approve Once`, `Approve for Session`, dan `Reject` memiliki hierarki visual jelas, mendukung keyboard shortcut (`A`/`S`/`R` nonaktif saat fokus input atau modal terbuka), modal memakai `<dialog>`, dan tombol destruktif (`DELETE`, `Force-Stop`, `Immediate Revoke`) punya pengaman visual merah mencolok.
 3. **Semua Kontrak Keamanan Terlihat Nyata:** Penguji bisa membuktikan langsung melalui simulator bahwa `Pause All Calls` (termasuk memblokir read-only), `Auto-Approve Safe vs Full`, `Workspace AutoApproveOverride`, `Session Rules`, `Gate 2 Guardrail Block`, `Loop Breaker`, `Force-Stop`, `Timeout Auto-Reject`, `OS Switch`, dan `One-Time Token Reveal` + `Revoke Previous Now` semuanya berfungsi interaktif.
 4. **Keterbacaan Diff & Audit Tinggi:** Unified diff menampilkan nomor baris sejajar (`tabular-nums`), `BaseFileHash`, horizontal scroll tanpa memotong baris panjang, dan Live Audit Trail tetap lancar saat menampung ratusan baris log dengan filter status, pencarian instan, inline JSON drawer, dan `Export JSONL`.
-5. **Paritas Kontrak 1:1:** Seluruh tipe event SSE, nama properti DTO `camelCase`, dan method `HaspraClient` cocok 1:1 dengan [Haspra Specification.md](file:///d:/Kevin/www/haspra/docs/Haspra%20Specification.md).
+5. **Paritas Kontrak 1:1:** Seluruh tipe event SSE, nama properti DTO `camelCase`, dan method `HaspraClient` cocok 1:1 dengan [Haspra Specification.md](Haspra%20Specification.md).

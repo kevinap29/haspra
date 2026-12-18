@@ -3,6 +3,7 @@ obj/
 node_modules/
 dist/
 build/
+.svelte-kit/
 TestResults/
 .vs/
 graphify-out/*
