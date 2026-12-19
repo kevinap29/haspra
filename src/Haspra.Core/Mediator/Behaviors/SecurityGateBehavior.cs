@@ -59,6 +59,12 @@ public sealed class SecurityGateBehavior<TRequest, TResponse>(
                     Retryable: false));
             }
 
+            var rootGuard = pathGuard.ValidateWorkspaceRootPath(workspace.RootPath);
+            if (!rootGuard.IsAllowed)
+            {
+                return TResponse.CreateFailure(rootGuard.Error!);
+            }
+
             foreach (var relPath in mcpRequest.TargetRelativePaths)
             {
                 if (string.IsNullOrWhiteSpace(relPath))

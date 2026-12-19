@@ -44,6 +44,7 @@ public sealed class DbFirstSchemaInitializer(
 
         ApplyUnixPermissionsIfNeeded();
         await SeedInitialWorkspacesIfEmptyAsync(ct).ConfigureAwait(false);
+        await CanonicalizeExistingWorkspacesAsync(ct).ConfigureAwait(false);
         logger.LogInformation("Haspra SQLite DB-First schema initialized at {DbPath}", pathProvider.DatabaseFilePath);
     }
 
@@ -71,10 +72,12 @@ public sealed class DbFirstSchemaInitializer(
                     $"Workspace seed '{seed.Alias}' failed Gate 2 path validation ({guard.Error?.ErrorCode}): {guard.Error?.Message}");
             }
 
+            var canonicalRootPath = guard.ResolvedFullPath ?? Path.GetFullPath(seed.RootPath);
+
             db.Workspaces.Add(new WorkspaceEntity
             {
                 Alias = seed.Alias,
-                RootPath = seed.RootPath,
+                RootPath = canonicalRootPath,
                 Enabled = seed.Enabled,
                 Policy = seed.Policy,
                 AutoApproveOverride = seed.AutoApproveOverride,
@@ -87,6 +90,47 @@ public sealed class DbFirstSchemaInitializer(
 
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         logger.LogInformation("Seeded {Count} initial workspace(s) from config.json", seeds.Count);
+    }
+
+    private async Task CanonicalizeExistingWorkspacesAsync(CancellationToken ct)
+    {
+        await using var db = await dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var workspaces = await db.Workspaces.ToListAsync(ct).ConfigureAwait(false);
+        if (workspaces.Count == 0)
+        {
+            return;
+        }
+
+        var changedCount = 0;
+        var nowUtc = DateTime.UtcNow.ToString("O");
+        foreach (var ws in workspaces)
+        {
+            var guard = pathGuard.ValidateWorkspaceRootPath(ws.RootPath);
+            if (!guard.IsAllowed)
+            {
+                logger.LogWarning(
+                    "Existing workspace '{Alias}' failed Gate 2 root path validation ({ErrorCode}): {Message}. Skipping canonicalization; SecurityGateBehavior will block runtime access.",
+                    ws.Alias,
+                    guard.Error?.ErrorCode,
+                    guard.Error?.Message);
+                continue;
+            }
+
+            var canonicalRoot = guard.ResolvedFullPath;
+            if (!string.IsNullOrEmpty(canonicalRoot) &&
+                !string.Equals(ws.RootPath, canonicalRoot, StringComparison.Ordinal))
+            {
+                ws.RootPath = canonicalRoot;
+                ws.UpdatedUtc = nowUtc;
+                changedCount++;
+            }
+        }
+
+        if (changedCount > 0)
+        {
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            logger.LogInformation("Canonicalized root path for {Count} existing workspace(s) on startup.", changedCount);
+        }
     }
 
     private void ApplyUnixPermissionsIfNeeded()

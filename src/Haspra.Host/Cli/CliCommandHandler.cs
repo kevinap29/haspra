@@ -177,7 +177,8 @@ public static class CliCommandHandler
                     continue;
                 }
 
-                if (!Directory.Exists(ws.RootPath))
+                var canonicalRoot = guard.ResolvedFullPath ?? Path.GetFullPath(ws.RootPath);
+                if (!Directory.Exists(canonicalRoot))
                 {
                     failures.Add($"Workspace '{ws.Alias}' root path does not exist on disk: '{ws.RootPath}'.");
                 }

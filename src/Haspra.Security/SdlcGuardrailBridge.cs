@@ -53,6 +53,42 @@ public sealed class SdlcGuardrailBridge(
         "--color=never"
     };
 
+    private static readonly HashSet<string> AllowedGitStatusReadOnlyFlags = new(StringComparer.Ordinal)
+    {
+        "--short",
+        "--branch",
+        "--porcelain",
+        "--porcelain=v1",
+        "--porcelain=v2",
+        "--long",
+        "--untracked-files",
+        "--untracked-files=no",
+        "--untracked-files=normal",
+        "--untracked-files=all",
+        "--ahead-behind",
+        "--no-ahead-behind",
+        "--no-renames",
+        "--show-stash",
+        "--ignored",
+        "--ignored=no",
+        "--ignored=traditional",
+        "--ignored=matching",
+        "--ignore-submodules",
+        "--ignore-submodules=none",
+        "--ignore-submodules=untracked",
+        "--ignore-submodules=dirty",
+        "--ignore-submodules=all",
+        "--no-column",
+        "--null",
+        "-s",
+        "-b",
+        "-z",
+        "-u",
+        "-uno",
+        "-unormal",
+        "-uall"
+    };
+
     private static readonly HashSet<string> AllowedVerifyGateFlags = new(StringComparer.Ordinal)
     {
         "--skip-security",
@@ -460,6 +496,7 @@ public sealed class SdlcGuardrailBridge(
         }
         else
         {
+            var isStatus = subcommand.Equals("status", StringComparison.OrdinalIgnoreCase);
             var afterDoubleDash = false;
             for (var i = subcommandIndex + 1; i < args.Count; i++)
             {
@@ -472,6 +509,14 @@ public sealed class SdlcGuardrailBridge(
 
                 if (!afterDoubleDash && arg.StartsWith('-'))
                 {
+                    if (isStatus && !IsAllowedGitStatusFlag(arg))
+                    {
+                        return Result.Failure(
+                            HaspraErrorCodes.GuardrailBlocked,
+                            2,
+                            $"Git status flag '{arg}' is blocked (only safe read-only status flags are allowed).");
+                    }
+
                     continue;
                 }
 
@@ -486,6 +531,29 @@ public sealed class SdlcGuardrailBridge(
         }
 
         return Result.Success();
+    }
+
+    private static bool IsAllowedGitStatusFlag(string arg)
+    {
+        if (AllowedGitStatusReadOnlyFlags.Contains(arg))
+        {
+            return true;
+        }
+
+        if (arg.Length > 2 && arg[0] == '-' && arg[1] != '-')
+        {
+            for (var i = 1; i < arg.Length; i++)
+            {
+                if (arg[i] is not ('s' or 'b' or 'z'))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     private bool IsGitSecretTarget(string rawArg)
@@ -1966,6 +2034,133 @@ public sealed class SdlcGuardrailBridge(
         return false;
     }
 
+    internal const int MaxGuardrailStreamBytes = 64 * 1024;
+
+    internal static async Task<(string Text, bool Truncated)> ReadBoundedStreamAsync(
+        TextReader reader,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        if (maxBytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxBytes));
+        }
+
+        var sb = new StringBuilder();
+        var buffer = new char[4096];
+        var pendingHigh = 0; // 0 or 1; when 1, buffer[0] holds a trailing high surrogate carried across chunks
+        var usedBytes = 0;
+        var truncated = false;
+
+        while (true)
+        {
+            var read = await reader.ReadAsync(
+                buffer.AsMemory(pendingHigh, buffer.Length - pendingHigh),
+                ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                if (pendingHigh == 1)
+                {
+                    // Stream genuinely ended with a lone unpaired high surrogate; emit U+FFFD if budget allows.
+                    AppendChunkBounded(sb, "\uFFFD".AsSpan(), maxBytes, ref usedBytes, ref truncated);
+                }
+
+                break;
+            }
+
+            var totalChars = pendingHigh + read;
+            pendingHigh = 0;
+
+            if (usedBytes >= maxBytes)
+            {
+                truncated = true;
+                continue;
+            }
+
+            var processLen = totalChars;
+            if (char.IsHighSurrogate(buffer[totalChars - 1]))
+            {
+                processLen = totalChars - 1;
+                pendingHigh = 1;
+            }
+
+            if (processLen > 0)
+            {
+                AppendChunkBounded(sb, buffer.AsSpan(0, processLen), maxBytes, ref usedBytes, ref truncated);
+            }
+
+            if (pendingHigh == 1)
+            {
+                if (usedBytes >= maxBytes)
+                {
+                    truncated = true;
+                    pendingHigh = 0;
+                }
+                else
+                {
+                    buffer[0] = buffer[totalChars - 1];
+                }
+            }
+        }
+
+        return (sb.ToString(), truncated);
+    }
+
+    private static void AppendChunkBounded(
+        StringBuilder sb,
+        ReadOnlySpan<char> chunk,
+        int maxBytes,
+        ref int usedBytes,
+        ref bool truncated)
+    {
+        if (chunk.IsEmpty)
+        {
+            return;
+        }
+
+        if (usedBytes >= maxBytes)
+        {
+            truncated = true;
+            return;
+        }
+
+        var chunkBytes = Encoding.UTF8.GetByteCount(chunk);
+        var remaining = maxBytes - usedBytes;
+        if (chunkBytes <= remaining)
+        {
+            sb.Append(chunk);
+            usedBytes += chunkBytes;
+            return;
+        }
+
+        truncated = true;
+        var takeChars = 0;
+        var takenBytes = 0;
+        while (takeChars < chunk.Length)
+        {
+            var charLen = char.IsHighSurrogate(chunk[takeChars]) &&
+                          takeChars + 1 < chunk.Length &&
+                          char.IsLowSurrogate(chunk[takeChars + 1])
+                ? 2
+                : 1;
+            var nextBytes = Encoding.UTF8.GetByteCount(chunk.Slice(takeChars, charLen));
+            if (takenBytes + nextBytes > remaining)
+            {
+                break;
+            }
+
+            takenBytes += nextBytes;
+            takeChars += charLen;
+        }
+
+        if (takeChars > 0)
+        {
+            sb.Append(chunk[..takeChars]);
+        }
+
+        usedBytes = maxBytes;
+    }
+
     private async Task<Result> InvokeSdlcGuardrailsScriptAsync(
         string scriptPath,
         string workingDirectory,
@@ -1990,6 +2185,9 @@ public sealed class SdlcGuardrailBridge(
         psi.ArgumentList.Add(scriptPath);
 
         Process? proc = null;
+        CancellationTokenSource? timeoutCts = null;
+        Task<(string Text, bool Truncated)>? stdoutTask = null;
+        Task<(string Text, bool Truncated)>? stderrTask = null;
         try
         {
             proc = Process.Start(psi);
@@ -2010,30 +2208,59 @@ public sealed class SdlcGuardrailBridge(
                 }
             });
 
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeoutMilliseconds);
 
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            stdoutTask = ReadBoundedStreamAsync(proc.StandardOutput, MaxGuardrailStreamBytes, timeoutCts.Token);
+            stderrTask = ReadBoundedStreamAsync(proc.StandardError, MaxGuardrailStreamBytes, timeoutCts.Token);
 
-            await proc.StandardInput.WriteAsync(payloadJson.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
-            await proc.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
-            proc.StandardInput.Close();
+            try
+            {
+                await proc.StandardInput.WriteAsync(payloadJson.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
+                await proc.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
+                proc.StandardInput.Close();
+            }
+            catch (IOException) when (!timeoutCts.IsCancellationRequested)
+            {
+                // Child script exited before consuming stdin (EPIPE / broken pipe on Linux/macOS);
+                // proceed to WaitForExitAsync and stdout/stderr parsing.
+                try { proc.StandardInput.Close(); } catch { }
+            }
 
             await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
 
-            var stdout = (await stdoutTask.ConfigureAwait(false)).Trim();
-            var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+            var (rawStdout, stdoutTruncated) = await stdoutTask.ConfigureAwait(false);
+            var (rawStderr, stderrTruncated) = await stderrTask.ConfigureAwait(false);
+            var stdout = rawStdout.Trim();
+            var stderr = rawStderr.Trim();
 
             if (proc.ExitCode != 0)
             {
                 var safeStderr = _outputRedactor.Redact(stderr);
+                if (stderrTruncated)
+                {
+                    safeStderr = string.IsNullOrEmpty(safeStderr)
+                        ? "[truncated at 64 KiB]"
+                        : $"{safeStderr} [truncated at 64 KiB]";
+                }
+
                 logger.LogWarning("sdlc-guardrails.mjs exited with non-zero code {ExitCode}. Stderr: {Stderr}",
                     proc.ExitCode, safeStderr);
                 return Result.Failure(
                     HaspraErrorCodes.GuardrailUnavailable,
                     2,
                     $"Fail-closed: sdlc-guardrails.mjs exited with code {proc.ExitCode}.");
+            }
+
+            if (stdoutTruncated)
+            {
+                logger.LogWarning(
+                    "sdlc-guardrails.mjs stdout exceeded {MaxBytes}-byte safety cap; failing closed.",
+                    MaxGuardrailStreamBytes);
+                return Result.Failure(
+                    HaspraErrorCodes.GuardrailUnavailable,
+                    2,
+                    $"Fail-closed: sdlc-guardrails.mjs stdout exceeded {MaxGuardrailStreamBytes}-byte safety cap.");
             }
 
             if (string.IsNullOrWhiteSpace(stdout))
@@ -2048,7 +2275,7 @@ public sealed class SdlcGuardrailBridge(
         }
         catch (OperationCanceledException)
         {
-            TryKillTree(proc);
+            await CleanupProcessAndStreamsAsync(proc, timeoutCts, stdoutTask, stderrTask).ConfigureAwait(false);
             if (ct.IsCancellationRequested)
             {
                 throw;
@@ -2061,7 +2288,7 @@ public sealed class SdlcGuardrailBridge(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            TryKillTree(proc);
+            await CleanupProcessAndStreamsAsync(proc, timeoutCts, stdoutTask, stderrTask).ConfigureAwait(false);
             var baseEx = ex.GetBaseException();
             var safeMessage = _outputRedactor.Redact(baseEx.Message);
             logger.LogWarning(
@@ -2075,7 +2302,81 @@ public sealed class SdlcGuardrailBridge(
         }
         finally
         {
+            if (stdoutTask is { IsCompleted: false } || stderrTask is { IsCompleted: false })
+            {
+                await CleanupProcessAndStreamsAsync(proc, timeoutCts, stdoutTask, stderrTask).ConfigureAwait(false);
+            }
+
+            timeoutCts?.Dispose();
             proc?.Dispose();
+        }
+    }
+
+    private static async Task CleanupProcessAndStreamsAsync(
+        Process? proc,
+        CancellationTokenSource? timeoutCts,
+        Task<(string Text, bool Truncated)>? stdoutTask,
+        Task<(string Text, bool Truncated)>? stderrTask)
+    {
+        try
+        {
+            timeoutCts?.Cancel();
+        }
+        catch
+        {
+        }
+
+        TryKillTree(proc);
+
+        if (stdoutTask is not null && stderrTask is not null)
+        {
+            try
+            {
+                await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            }
+            catch
+            {
+                ObserveFaultIfPending(stdoutTask);
+                ObserveFaultIfPending(stderrTask);
+            }
+        }
+        else if (stdoutTask is not null)
+        {
+            try
+            {
+                await stdoutTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            }
+            catch
+            {
+                ObserveFaultIfPending(stdoutTask);
+            }
+        }
+        else if (stderrTask is not null)
+        {
+            try
+            {
+                await stderrTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            }
+            catch
+            {
+                ObserveFaultIfPending(stderrTask);
+            }
+        }
+    }
+
+    private static void ObserveFaultIfPending(Task task)
+    {
+        if (task.IsFaulted)
+        {
+            _ = task.Exception;
+        }
+        else if (!task.IsCompleted)
+        {
+            _ = task.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
     }
 

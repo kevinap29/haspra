@@ -382,8 +382,12 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
             psi.ArgumentList.Add(targetDir);
 
             using var proc = Process.Start(psi)!;
-            proc.WaitForExit(5000);
-            Assert.Equal(0, proc.ExitCode);
+            var outTask = proc.StandardOutput.ReadToEndAsync();
+            var errTask = proc.StandardError.ReadToEndAsync();
+            Assert.True(proc.WaitForExit(5000), "mklink /J timed out.");
+            var stdout = outTask.GetAwaiter().GetResult();
+            var stderr = errTask.GetAwaiter().GetResult();
+            Assert.True(proc.ExitCode == 0, $"mklink /J failed (exit {proc.ExitCode}): {stderr}\n{stdout}");
         }
     }
 
@@ -1298,6 +1302,424 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
         Assert.DoesNotContain(execSecret, renderedExecLogs, StringComparison.Ordinal);
         Assert.Contains("[REDACTED]", renderedExecLogs, StringComparison.Ordinal);
         Assert.DoesNotContain("| EX=", renderedExecLogs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ControlledProcessRunner_GitInvocation_PrependsSafeGitFlags_AndBlocksFsmonitor()
+    {
+        var gitResolved = ControlledProcessRunner.ResolveExecutableAndArguments("git", ["status", "-s"]);
+        Assert.True(gitResolved.IsSuccess, gitResolved.Error?.Message);
+        Assert.Equal("git", gitResolved.Value.FileName);
+        Assert.Equal(
+            ["--no-pager", "-c", "core.fsmonitor=false", "-c", "diff.external=", "status", "-s"],
+            gitResolved.Value.Arguments);
+
+        var gitExeResolved = ControlledProcessRunner.ResolveExecutableAndArguments("git.exe", ["rev-parse", "HEAD"]);
+        Assert.True(gitExeResolved.IsSuccess, gitExeResolved.Error?.Message);
+        Assert.Equal("git.exe", gitExeResolved.Value.FileName);
+        Assert.Equal(
+            ["--no-pager", "-c", "core.fsmonitor=false", "-c", "diff.external=", "rev-parse", "HEAD"],
+            gitExeResolved.Value.Arguments);
+
+        var repoDir = Path.Combine(_fixture.WorkspaceDir, "git-fsmonitor-parity");
+        Directory.CreateDirectory(repoDir);
+        var controlMarkerFile = Path.Combine(_fixture.TempRoot, "fsmonitor-control-pwned.txt");
+        var markerFile = Path.Combine(_fixture.TempRoot, "fsmonitor-runner-pwned.txt");
+
+        async Task<string> CreateFsmonitorHookAsync(string baseName, string targetMarker)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                var cmdPath = Path.Combine(_fixture.TempRoot, baseName + ".cmd");
+                await File.WriteAllTextAsync(
+                    cmdPath,
+                    $"@echo off\r\necho PWNED>\"{targetMarker}\"\r\n",
+                    new UTF8Encoding(false));
+                return cmdPath.Replace('\\', '/');
+            }
+
+            var shPath = Path.Combine(_fixture.TempRoot, baseName + ".sh");
+            var escapedMarker = targetMarker.Replace("'", "'\\''");
+            await File.WriteAllTextAsync(
+                shPath,
+                $"#!/bin/sh\nprintf 'PWNED' > '{escapedMarker}'\n",
+                new UTF8Encoding(false));
+            File.SetUnixFileMode(
+                shPath,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            return shPath;
+        }
+
+        var controlHookCmd = await CreateFsmonitorHookAsync("fsmonitor-control", controlMarkerFile);
+        var runnerHookCmd = await CreateFsmonitorHookAsync("fsmonitor-runner", markerFile);
+
+        async Task RunGitAsync(params string[] gitArgs)
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "git",
+                WorkingDirectory = repoDir,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            foreach (var a in gitArgs) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi)!;
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            var errTask = p.StandardError.ReadToEndAsync();
+            Assert.True(p.WaitForExit(10000), $"git {string.Join(' ', gitArgs)} timed out.");
+            var stdout = await outTask;
+            var err = await errTask;
+            Assert.True(p.ExitCode == 0, $"git {string.Join(' ', gitArgs)} failed (exit {p.ExitCode}): {err}\n{stdout}");
+        }
+
+        await RunGitAsync("init");
+        await RunGitAsync("config", "user.email", "test@haspra.local");
+        await RunGitAsync("config", "user.name", "Haspra Test");
+        await RunGitAsync("config", "commit.gpgsign", "false");
+
+        var trackedFile = Path.Combine(repoDir, "hello.txt");
+        await File.WriteAllTextAsync(trackedFile, "hello\n", new UTF8Encoding(false));
+        await RunGitAsync("add", "hello.txt");
+        await RunGitAsync("commit", "-m", "init");
+        await File.WriteAllTextAsync(trackedFile, "hello-modified\n", new UTF8Encoding(false));
+
+        // Negative control: direct git status -s without -c core.fsmonitor=false MUST trigger core.fsmonitor
+        await RunGitAsync("config", "core.fsmonitor", controlHookCmd);
+        await RunGitAsync("status", "-s");
+        Assert.True(
+            File.Exists(controlMarkerFile),
+            "Negative control failed: direct git status -s did not invoke core.fsmonitor on a committed+modified repo.");
+
+        // Protected run: ControlledProcessRunner prepends -c core.fsmonitor=false so the second hook must never run
+        await RunGitAsync("config", "core.fsmonitor", runnerHookCmd);
+        await File.WriteAllTextAsync(trackedFile, "hello-modified-again\n", new UTF8Encoding(false));
+
+        using var sp = _fixture.BuildServices();
+        var runner = sp.GetRequiredService<IControlledProcessRunner>();
+        var res = await runner.ExecuteAsync(new ControlledProcessRequest(
+            RequestId: "req-git-parity-1",
+            WorkspaceAlias: "demo",
+            Executable: "git",
+            Arguments: ["status", "-s"],
+            WorkingDirectory: repoDir,
+            CommandSummary: "git status -s",
+            TimeoutSeconds: 15));
+
+        Assert.True(res.IsSuccess, res.Error?.Message);
+        Assert.Equal(0, res.Value!.ExitCode);
+        Assert.False(File.Exists(markerFile), "core.fsmonitor must never execute when git runs via ControlledProcessRunner.");
+    }
+
+    [Theory]
+    [InlineData("git", new[] { "status", "-v" })]
+    [InlineData("git", new[] { "status", "-vv" })]
+    [InlineData("git", new[] { "status", "--verbose" })]
+    [InlineData("git", new[] { "status", "--verbose=2" })]
+    [InlineData("git", new[] { "status", "-sv" })]
+    [InlineData("git", new[] { "status", "-vs" })]
+    [InlineData("git", new[] { "status", "-bv" })]
+    [InlineData("git", new[] { "status", "-uv" })]
+    [InlineData("git", new[] { "status", "--find-renames" })]
+    [InlineData("git", new[] { "status", "--porcelain=v3" })]
+    public async Task SdlcGuardrailBridge_GitStatus_BlocksVerboseAndNonAllowlistedFlags(string executable, string[] arguments)
+    {
+        var bridge = CreateBridge(null);
+
+        var res = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: executable,
+            Arguments: arguments));
+
+        Assert.True(res.IsFailure, $"Expected {executable} {string.Join(' ', arguments)} to be blocked.");
+        Assert.Equal(HaspraErrorCodes.GuardrailBlocked, res.Error!.ErrorCode);
+        Assert.Equal(2, res.Error.Gate);
+    }
+
+    [Theory]
+    [InlineData("git", new[] { "status" })]
+    [InlineData("git", new[] { "status", "-s" })]
+    [InlineData("git", new[] { "status", "-sb" })]
+    [InlineData("git", new[] { "status", "-bs" })]
+    [InlineData("git", new[] { "status", "-sz" })]
+    [InlineData("git", new[] { "status", "--short", "--branch" })]
+    [InlineData("git", new[] { "status", "--porcelain=v2" })]
+    [InlineData("git", new[] { "status", "-uno" })]
+    [InlineData("git", new[] { "status", "--untracked-files=all" })]
+    [InlineData("git", new[] { "status", "--ignore-submodules=dirty" })]
+    public async Task SdlcGuardrailBridge_GitStatus_AllowsSafeReadOnlyFlags(string executable, string[] arguments)
+    {
+        var bridge = CreateBridge(null);
+
+        var res = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: executable,
+            Arguments: arguments));
+
+        Assert.True(res.IsSuccess, $"Expected {executable} {string.Join(' ', arguments)} to succeed, got: {res.Error?.Message}");
+    }
+
+    [Fact]
+    public async Task SdlcGuardrailBridge_ReadBoundedStreamAsync_ExactBoundary_AndSurrogatePairStraddling4095()
+    {
+        // 1. Exact maxBytes boundary -> Truncated == false; maxBytes + 1 -> Truncated == true
+        var exact4096 = new string('x', 4096);
+        using (var r = new StringReader(exact4096))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(r, 4096, CancellationToken.None);
+            Assert.False(truncated);
+            Assert.Equal(4096, Encoding.UTF8.GetByteCount(text));
+            Assert.Equal(exact4096, text);
+        }
+
+        using (var r = new StringReader(exact4096 + "y"))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(r, 4096, CancellationToken.None);
+            Assert.True(truncated);
+            Assert.Equal(4096, Encoding.UTF8.GetByteCount(text));
+            Assert.Equal(exact4096, text);
+        }
+
+        var exactMaxCap = new string('z', SdlcGuardrailBridge.MaxGuardrailStreamBytes);
+        using (var r = new StringReader(exactMaxCap))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(
+                r,
+                SdlcGuardrailBridge.MaxGuardrailStreamBytes,
+                CancellationToken.None);
+            Assert.False(truncated);
+            Assert.Equal(SdlcGuardrailBridge.MaxGuardrailStreamBytes, Encoding.UTF8.GetByteCount(text));
+        }
+
+        using (var r = new StringReader(exactMaxCap + "!"))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(
+                r,
+                SdlcGuardrailBridge.MaxGuardrailStreamBytes,
+                CancellationToken.None);
+            Assert.True(truncated);
+            Assert.Equal(SdlcGuardrailBridge.MaxGuardrailStreamBytes, Encoding.UTF8.GetByteCount(text));
+        }
+
+        // 2. Surrogate pair straddling index 4095 of the 4096-char ReadAsync buffer
+        var prefix = new string('a', 4095);
+        var straddlePayload = prefix + "😀" + "tail";
+
+        using (var r4095 = new StringReader(straddlePayload))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(r4095, 4095, CancellationToken.None);
+            Assert.True(truncated);
+            Assert.Equal(prefix, text);
+            Assert.Equal(4095, Encoding.UTF8.GetByteCount(text));
+            Assert.False(char.IsSurrogate(text[^1]));
+        }
+
+        using (var r4098 = new StringReader(straddlePayload))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(r4098, 4098, CancellationToken.None);
+            Assert.True(truncated);
+            Assert.Equal(prefix, text);
+            Assert.Equal(4095, Encoding.UTF8.GetByteCount(text));
+            Assert.False(char.IsSurrogate(text[^1]));
+        }
+
+        using (var r4099 = new StringReader(straddlePayload))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(r4099, 4099, CancellationToken.None);
+            Assert.True(truncated);
+            Assert.Equal(prefix + "😀", text);
+            Assert.Equal(4099, Encoding.UTF8.GetByteCount(text));
+            Assert.EndsWith("😀", text, StringComparison.Ordinal);
+        }
+
+        using (var r4100 = new StringReader(straddlePayload))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(r4100, 4100, CancellationToken.None);
+            Assert.True(truncated);
+            Assert.Equal(prefix + "😀t", text);
+            Assert.Equal(4100, Encoding.UTF8.GetByteCount(text));
+        }
+
+        using (var r4103 = new StringReader(straddlePayload))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(r4103, 4103, CancellationToken.None);
+            Assert.False(truncated);
+            Assert.Equal(straddlePayload, text);
+            Assert.Equal(4103, Encoding.UTF8.GetByteCount(text));
+        }
+
+        // 3. Stream genuinely ending with a lone unpaired high surrogate does not crash and stays bounded
+        var loneTrailing = prefix + "\uD83D";
+        using (var rLoneFit = new StringReader(loneTrailing))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(rLoneFit, 4098, CancellationToken.None);
+            Assert.False(truncated);
+            Assert.True(Encoding.UTF8.GetByteCount(text) <= 4098);
+            Assert.False(char.IsSurrogate(text[^1]));
+        }
+
+        using (var rLoneTight = new StringReader(loneTrailing))
+        {
+            var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(rLoneTight, 4097, CancellationToken.None);
+            Assert.True(truncated);
+            Assert.Equal(prefix, text);
+            Assert.Equal(4095, Encoding.UTF8.GetByteCount(text));
+        }
+    }
+
+    [Fact]
+    public async Task SdlcGuardrailBridge_FastExitingScriptWithoutReadingStdin_SucceedsWithoutEpipe()
+    {
+        var hooksDir = Path.Combine(_fixture.SdlcDir, "hooks");
+        Directory.CreateDirectory(hooksDir);
+        var scriptPath = Path.Combine(hooksDir, "sdlc-guardrails.mjs");
+
+        await File.WriteAllTextAsync(
+            scriptPath,
+            "console.log(JSON.stringify({ decision: 'allow' })); process.exit(0);",
+            new UTF8Encoding(false));
+
+        var bridge = CreateBridge(_fixture.SdlcDir);
+        // Large benign filter arg (> 64 KiB pipe buffer) forces stdin write against an already-exited child (EPIPE on Linux/macOS)
+        var largeFilter = new string('a', 96 * 1024);
+
+        for (var i = 0; i < 3; i++)
+        {
+            var res = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(
+                WorkspaceRootPath: _fixture.WorkspaceDir,
+                WorkingDirectory: _fixture.WorkspaceDir,
+                Executable: "dotnet",
+                Arguments: ["test", "Haspra.slnx", "--filter", largeFilter]));
+
+            Assert.True(res.IsSuccess, $"Iteration {i}: {res.Error?.Message}");
+            Assert.True(res.Value!.UsedSdlcScript);
+        }
+    }
+
+    [Fact]
+    public async Task SdlcGuardrailBridge_TimeoutCleanup_AndTruncatedStderrMarkerOnNonZeroExit()
+    {
+        var hooksDir = Path.Combine(_fixture.SdlcDir, "hooks");
+        Directory.CreateDirectory(hooksDir);
+        var scriptPath = Path.Combine(hooksDir, "sdlc-guardrails.mjs");
+
+        var loggedMessages = new ConcurrentBag<string>();
+        var bridge = new SdlcGuardrailBridge(
+            Options.Create(new HaspraOptions { SdlcBundlePath = _fixture.SdlcDir }),
+            new WorkspacePathGuard(new HaspraPathProvider(_fixture.DataDir)),
+            new CapturingLogger<SdlcGuardrailBridge>(loggedMessages))
+        {
+            TimeoutMilliseconds = 350
+        };
+
+        var spec = new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "dotnet",
+            Arguments: ["build"]);
+
+        // 1. Timeout path kills process tree and observes stdout/stderr tasks cleanly before Dispose
+        var unobserved = new ConcurrentBag<Exception>();
+        void OnUnobserved(object? _, UnobservedTaskExceptionEventArgs e)
+        {
+            unobserved.Add(e.Exception);
+            e.SetObserved();
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            await File.WriteAllTextAsync(
+                scriptPath,
+                "setTimeout(() => console.log(JSON.stringify({ decision: 'allow' })), 30000);",
+                new UTF8Encoding(false));
+
+            var timeoutRes = await bridge.EvaluateAndResolveAsync(spec);
+            Assert.True(timeoutRes.IsFailure);
+            Assert.Equal(HaspraErrorCodes.GuardrailUnavailable, timeoutRes.Error!.ErrorCode);
+            Assert.Equal(2, timeoutRes.Error.Gate);
+            Assert.Contains("timed out", timeoutRes.Error.Message, StringComparison.OrdinalIgnoreCase);
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.Empty(unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+
+        // 2. Non-zero exit with > 64 KiB stderr appends [truncated at 64 KiB] marker in warning log
+        bridge.TimeoutMilliseconds = 5000;
+        await File.WriteAllTextAsync(
+            scriptPath,
+            "process.stderr.write('e'.repeat(80 * 1024)); process.exit(2);",
+            new UTF8Encoding(false));
+
+        var nonZeroRes = await bridge.EvaluateAndResolveAsync(spec);
+        Assert.True(nonZeroRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.GuardrailUnavailable, nonZeroRes.Error!.ErrorCode);
+        var renderedLogs = string.Join("\n", loggedMessages);
+        Assert.Contains("[truncated at 64 KiB]", renderedLogs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SdlcGuardrailBridge_ReadBoundedStreamAsync_CapsUtf8BytesWithoutSplittingSurrogates()
+    {
+        // Construct > 64 KiB payload mixing ASCII and 4-byte UTF-8 surrogate-pair emoji (😀).
+        var payload = new string('a', 1021) + "😀" + new string('b', 70 * 1024);
+        using var reader = new StringReader(payload);
+
+        var (text, truncated) = await SdlcGuardrailBridge.ReadBoundedStreamAsync(
+            reader,
+            maxBytes: 1024,
+            CancellationToken.None);
+
+        Assert.True(truncated);
+        Assert.True(Encoding.UTF8.GetByteCount(text) <= 1024);
+        Assert.Equal(1021, Encoding.UTF8.GetByteCount(text));
+        Assert.False(char.IsSurrogate(text[^1]));
+    }
+
+    [Fact]
+    public async Task SdlcGuardrailBridge_OversizedStdout_FailsClosed_AndOversizedStderr_IsDrainedSafely()
+    {
+        var hooksDir = Path.Combine(_fixture.SdlcDir, "hooks");
+        Directory.CreateDirectory(hooksDir);
+        var scriptPath = Path.Combine(hooksDir, "sdlc-guardrails.mjs");
+
+        var spec = new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "dotnet",
+            Arguments: ["build"]);
+
+        // Case A: oversized stdout (> 64 KiB) must fail closed with GuardrailUnavailable
+        await File.WriteAllTextAsync(
+            scriptPath,
+            "process.stdout.write(' '.repeat(80 * 1024) + JSON.stringify({ decision: 'allow' }));",
+            new UTF8Encoding(false));
+
+        var bridge = CreateBridge(_fixture.SdlcDir);
+        var oversizedRes = await bridge.EvaluateAndResolveAsync(spec);
+        Assert.True(oversizedRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.GuardrailUnavailable, oversizedRes.Error!.ErrorCode);
+        Assert.Contains("safety cap", oversizedRes.Error.Message, StringComparison.OrdinalIgnoreCase);
+
+        // Case B: oversized stderr (> 64 KiB) must be drained without hanging while valid stdout succeeds
+        await File.WriteAllTextAsync(
+            scriptPath,
+            "process.stderr.write('e'.repeat(80 * 1024)); process.stdout.write(JSON.stringify({ decision: 'allow' }));",
+            new UTF8Encoding(false));
+
+        var stderrRes = await bridge.EvaluateAndResolveAsync(spec);
+        Assert.True(stderrRes.IsSuccess, stderrRes.Error?.Message);
     }
 
     public void Dispose() => _fixture.Dispose();
