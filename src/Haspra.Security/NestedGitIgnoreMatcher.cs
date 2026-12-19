@@ -8,6 +8,7 @@ namespace Haspra.Security;
 public sealed class NestedGitIgnoreMatcher : IGitIgnoreMatcher
 {
     private const int MaxDepth = 8;
+    private static readonly TimeSpan RuleMatchTimeout = TimeSpan.FromMilliseconds(100);
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
             ? StringComparison.OrdinalIgnoreCase
@@ -113,7 +114,7 @@ public sealed class NestedGitIgnoreMatcher : IGitIgnoreMatcher
         var options = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
             ? RegexOptions.Compiled | RegexOptions.IgnoreCase : RegexOptions.Compiled;
 
-        return new CompiledRule(scopePrefix, negated, directoryOnly, new Regex(regexPattern, options));
+        return new CompiledRule(scopePrefix, negated, directoryOnly, new Regex(regexPattern, options, RuleMatchTimeout));
     }
 
     private static string BuildRegex(string pattern, bool anchoredToScope)
@@ -157,19 +158,26 @@ public sealed class NestedGitIgnoreMatcher : IGitIgnoreMatcher
                 scopedPath = normalizedPath[prefixWithSlash.Length..];
             }
 
-            if (DirectoryOnly)
+            try
             {
-                if (isDirectory && Matcher.IsMatch(scopedPath)) return true;
-                var slashIdx = scopedPath.IndexOf('/');
-                while (slashIdx > 0)
+                if (DirectoryOnly)
                 {
-                    if (Matcher.IsMatch(scopedPath[..slashIdx])) return true;
-                    slashIdx = scopedPath.IndexOf('/', slashIdx + 1);
+                    if (isDirectory && Matcher.IsMatch(scopedPath)) return true;
+                    var slashIdx = scopedPath.IndexOf('/');
+                    while (slashIdx > 0)
+                    {
+                        if (Matcher.IsMatch(scopedPath[..slashIdx])) return true;
+                        slashIdx = scopedPath.IndexOf('/', slashIdx + 1);
+                    }
+                    return false;
                 }
+
+                return Matcher.IsMatch(scopedPath);
+            }
+            catch (RegexMatchTimeoutException)
+            {
                 return false;
             }
-
-            return Matcher.IsMatch(scopedPath);
         }
     }
 }

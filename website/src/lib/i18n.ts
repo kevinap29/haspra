@@ -7,8 +7,11 @@ export type ToolCategory = 'all' | 'read' | 'write' | 'cli';
 export interface UiStrings {
 	pageTitleHome: string;
 	pageTitleDemo: string;
+	pageTitleChangelog: string;
+	pageDescChangelog: string;
 	navHome: string;
 	navDocs: string;
+	navChangelog: string;
 	navDemo: string;
 	searchBtn: string;
 	supportBtn: string;
@@ -70,14 +73,44 @@ export interface UiStrings {
 	searchEmpty: string;
 	supportModalTitle: string;
 	supportModalDesc: string;
+	changelogKicker: string;
+	changelogTitlePre: string;
+	changelogTitleAccent: string;
+	changelogSub: string;
+	changelogGithubReleases: string;
+	changelogTestsPassing: string;
+	changelogSearchPlaceholder: string;
+	changelogFilterAll: string;
+	changelogCatSecurity: string;
+	changelogCatFixed: string;
+	changelogCatAdded: string;
+	changelogCatChanged: string;
+	changelogBadgeLatest: string;
+	changelogBadgeSecurity: string;
+	changelogBadgePublic: string;
+	changelogTestsLabel: string;
+	changelogReleaseLink: string;
+	changelogComparePrefix: string;
+	changelogShaLink: string;
+	changelogUpgradeTitle: string;
+	changelogUpgradeCmdNote: string;
+	changelogUpgradePlatformNote: string;
+	changelogUpgradeShaNote: string;
+	changelogEmptyTitle: string;
+	changelogEmptyDesc: string;
+	changelogResetFilters: string;
 }
 
 export const I18N: Record<Lang, UiStrings> = {
 	en: {
 		pageTitleHome: 'Haspra — Secure Local Workspace MCP Daemon & Documentation',
 		pageTitleDemo: 'Live Interactive Demo — Haspra Admin Console (:5101)',
+		pageTitleChangelog: 'Changelog — Haspra Releases & Security Updates',
+		pageDescChangelog:
+			'Semantic Versioning releases, security hardening patches, and cross-platform packaging updates for the Haspra local workspace MCP daemon.',
 		navHome: 'Home',
 		navDocs: 'Docs',
+		navChangelog: 'Changelog',
 		navDemo: 'Live Demo',
 		searchBtn: 'Search',
 		supportBtn: 'Support',
@@ -147,13 +180,46 @@ export const I18N: Record<Lang, UiStrings> = {
 		searchEmpty: 'No matching documentation sections found.',
 		supportModalTitle: '♡ Support Haspra',
 		supportModalDesc:
-			'Haspra is 100% free & Apache-2.0 open-source. Donations directly help cover Windows Code Signing certificates, Apple Developer Notarization, and continuous maintenance.'
+			'Haspra is 100% free & Apache-2.0 open-source. Donations directly help cover Windows Code Signing certificates, Apple Developer Notarization, and continuous maintenance.',
+		changelogKicker: 'RELEASE HISTORY',
+		changelogTitlePre: 'Haspra',
+		changelogTitleAccent: 'Changelog',
+		changelogSub:
+			'Semantic Versioning releases, security hardening patches, and cross-platform packaging updates for the local workspace MCP daemon.',
+		changelogGithubReleases: 'GitHub Releases',
+		changelogTestsPassing: '567/567 Tests Passing',
+		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
+		changelogFilterAll: 'All',
+		changelogCatSecurity: 'Security',
+		changelogCatFixed: 'Fixed',
+		changelogCatAdded: 'Added',
+		changelogCatChanged: 'Changed',
+		changelogBadgeLatest: 'Latest',
+		changelogBadgeSecurity: 'Security Patch',
+		changelogBadgePublic: 'Public Release',
+		changelogTestsLabel: 'tests',
+		changelogReleaseLink: 'GitHub Release ↗',
+		changelogComparePrefix: 'Compare',
+		changelogShaLink: 'SHA256SUMS.txt ↗',
+		changelogUpgradeTitle: 'Upgrade & Verification',
+		changelogUpgradeCmdNote: 'Run the built-in self-updater on any installed platform:',
+		changelogUpgradePlatformNote:
+			'Packaging split: Windows (win-x64) ships as an AV-clean unpacked multi-file bundle (haspra.exe + native WinExe haspraw.exe); Linux & macOS ship as single-file binaries.',
+		changelogUpgradeShaNote:
+			'All release artifacts and installers verify cryptographic SHA-256 digests against SHA256SUMS.txt before replacing binaries.',
+		changelogEmptyTitle: 'No matching changelog entries',
+		changelogEmptyDesc: 'Try clearing your keyword search or switching back to All categories.',
+		changelogResetFilters: 'Reset Filters'
 	},
 	id: {
 		pageTitleHome: 'Haspra — Daemon MCP Workspace Lokal & Dokumentasi',
 		pageTitleDemo: 'Demo Interaktif — Konsol Admin Haspra (:5101)',
+		pageTitleChangelog: 'Catatan Perubahan — Rilis & Pembaruan Keamanan Haspra',
+		pageDescChangelog:
+			'Rilis Semantic Versioning, patch penguatan keamanan, serta pembaruan paket lintas platform untuk daemon MCP workspace lokal Haspra.',
 		navHome: 'Beranda',
 		navDocs: 'Dokumentasi',
+		navChangelog: 'Changelog',
 		navDemo: 'Demo Interaktif',
 		searchBtn: 'Cari',
 		supportBtn: 'Dukung',
@@ -223,7 +289,36 @@ export const I18N: Record<Lang, UiStrings> = {
 		searchEmpty: 'Tidak ada bagian dokumentasi yang cocok.',
 		supportModalTitle: '♡ Dukung Haspra',
 		supportModalDesc:
-			'Haspra 100% gratis & open-source Apache-2.0. Donasi membantu biaya sertifikat Windows Code Signing, Apple Developer Notarization, dan pemeliharaan rutin.'
+			'Haspra 100% gratis & open-source Apache-2.0. Donasi membantu biaya sertifikat Windows Code Signing, Apple Developer Notarization, dan pemeliharaan rutin.',
+		changelogKicker: 'RIWAYAT RILIS',
+		changelogTitlePre: 'Catatan Perubahan',
+		changelogTitleAccent: 'Haspra',
+		changelogSub:
+			'Rilis Semantic Versioning, patch penguatan keamanan, serta pembaruan paket lintas platform untuk daemon MCP workspace lokal.',
+		changelogGithubReleases: 'Rilis GitHub',
+		changelogTestsPassing: '567/567 Tes Lolos',
+		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
+		changelogFilterAll: 'Semua',
+		changelogCatSecurity: 'Keamanan',
+		changelogCatFixed: 'Perbaikan',
+		changelogCatAdded: 'Ditambahkan',
+		changelogCatChanged: 'Diubah',
+		changelogBadgeLatest: 'Terbaru',
+		changelogBadgeSecurity: 'Patch Keamanan',
+		changelogBadgePublic: 'Rilis Publik',
+		changelogTestsLabel: 'tes',
+		changelogReleaseLink: 'Rilis GitHub ↗',
+		changelogComparePrefix: 'Bandingkan',
+		changelogShaLink: 'SHA256SUMS.txt ↗',
+		changelogUpgradeTitle: 'Upgrade & Verifikasi',
+		changelogUpgradeCmdNote: 'Jalankan pembaruan otomatis bawaan di platform mana pun:',
+		changelogUpgradePlatformNote:
+			'Pemisahan paket: Windows (win-x64) dirilis sebagai bundle multi-file unpacked bebas AV (haspra.exe + WinExe haspraw.exe); Linux & macOS dirilis sebagai biner single-file.',
+		changelogUpgradeShaNote:
+			'Semua artefak rilis dan skrip instalasi memverifikasi digest kriptografis SHA-256 terhadap SHA256SUMS.txt sebelum mengganti biner.',
+		changelogEmptyTitle: 'Tidak ada catatan perubahan yang cocok',
+		changelogEmptyDesc: 'Coba hapus kata kunci pencarian atau kembalikan filter ke Semua kategori.',
+		changelogResetFilters: 'Reset Filter'
 	}
 };
 

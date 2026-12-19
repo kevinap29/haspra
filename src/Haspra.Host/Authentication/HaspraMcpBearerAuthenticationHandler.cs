@@ -129,6 +129,25 @@ public sealed class HaspraMcpBearerAuthenticationHandler(
         return remoteIp?.ToString() ?? "127.0.0.1";
     }
 
+    public static bool IsSecureRequest(HttpContext context)
+    {
+        if (context.Request.IsHttps)
+        {
+            return true;
+        }
+
+        var remoteIp = context.Connection.RemoteIpAddress;
+        var isDirectPeerLoopback = context.Items.TryGetValue(DirectPeerIsLoopbackItemKey, out var flag) && flag is bool b
+            ? b
+            : (remoteIp is null || IPAddress.IsLoopback(remoteIp));
+
+        return isDirectPeerLoopback &&
+               string.Equals(
+                   context.Request.Headers["X-Forwarded-Proto"].ToString().Trim(),
+                   "https",
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
     public static string BuildResourceMetadataUrl(string publicMcpUrl)
     {
         if (Uri.TryCreate(publicMcpUrl, UriKind.Absolute, out var uri))

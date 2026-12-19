@@ -105,7 +105,12 @@ public sealed class AuditBehavior<TRequest, TResponse>(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to persist audit entry for tool {Tool}", mcpRequest.ToolName);
+            var baseEx = ex.GetBaseException();
+            logger.LogError(
+                "Failed to persist audit entry for tool {Tool} ({ExceptionType}): {SafeMessage}",
+                mcpRequest.ToolName,
+                baseEx.GetType().Name,
+                outputRedactor.Redact(baseEx.Message));
         }
 
         return response;

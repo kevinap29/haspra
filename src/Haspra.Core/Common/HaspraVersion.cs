@@ -92,7 +92,7 @@ public readonly record struct SemVer(int Major, int Minor, int Patch, string? Pr
 
 public static class HaspraVersion
 {
-    public const string FallbackVersion = "1.0.0";
+    public const string FallbackVersion = "1.0.1";
 
     private static readonly Lazy<string> CachedCurrent = new(ResolveCurrentVersion, LazyThreadSafetyMode.PublicationOnly);
 

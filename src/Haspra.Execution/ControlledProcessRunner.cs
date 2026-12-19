@@ -207,11 +207,17 @@ public sealed class ControlledProcessRunner : IControlledProcessRunner
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogError(ex, "ControlledProcessRunner failed to execute '{Executable}'.", request.Executable);
+            var baseEx = ex.GetBaseException();
+            var safeMessage = _outputRedactor.Redact(baseEx.Message);
+            _logger.LogError(
+                "ControlledProcessRunner failed to execute '{Executable}' ({ExceptionType}): {SafeMessage}",
+                request.Executable,
+                baseEx.GetType().Name,
+                safeMessage);
             return Result<ControlledProcessResult>.Failure(
                 HaspraErrorCodes.InternalError,
                 5,
-                $"Failed to execute '{request.Executable}': {ex.Message}");
+                $"Failed to execute '{request.Executable}': {safeMessage}");
         }
         finally
         {

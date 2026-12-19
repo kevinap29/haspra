@@ -7,8 +7,9 @@
 	import { appState } from '$lib/state.svelte';
 	import BrandLogo from './BrandLogo.svelte';
 
-	let activeSection = $derived.by<'home' | 'docs' | 'demo'>(() => {
+	let activeSection = $derived.by<'home' | 'docs' | 'changelog' | 'demo'>(() => {
 		const routeId = page.route.id ?? '/';
+		if (routeId.startsWith('/changelog')) return 'changelog';
 		if (routeId.startsWith('/demo')) return 'demo';
 		if (routeId.startsWith('/docs') || routeId.startsWith('/[lang=lang]/docs')) {
 			return 'docs';
@@ -45,20 +46,47 @@
 <header class="navbar">
 	<div class="container navbar-inner">
 		<div class="nav-left">
-			<a href="{base}/" class="brand-link" aria-label="Haspra Home">
-				<BrandLogo />
-				<span>Haspra</span>
-				<span class="pill pill-teal mono nav-version-pill">{APP_VERSION}</span>
-			</a>
+			<div class="brand-group">
+				<a href="{base}/" class="brand-link" aria-label="Haspra Home">
+					<BrandLogo />
+					<span>Haspra</span>
+				</a>
+				<a
+					href="{base}/changelog/"
+					class="pill pill-teal mono nav-version-pill"
+					aria-label={`Haspra Changelog ${APP_VERSION}`}
+				>
+					{APP_VERSION}
+				</a>
+			</div>
 
 			<nav class="nav-tabs" aria-label="Primary Views">
-				<a href="{base}/" class={['nav-tab', { active: activeSection === 'home' }]}>
+				<a
+					href="{base}/"
+					class={['nav-tab', { active: activeSection === 'home' }]}
+					aria-current={activeSection === 'home' ? 'page' : undefined}
+				>
 					{t.navHome}
 				</a>
-				<a href={docsHref} class={['nav-tab', { active: activeSection === 'docs' }]}>
+				<a
+					href={docsHref}
+					class={['nav-tab', { active: activeSection === 'docs' }]}
+					aria-current={activeSection === 'docs' ? 'page' : undefined}
+				>
 					{t.navDocs}
 				</a>
-				<a href="{base}/demo/" class={['nav-tab', { active: activeSection === 'demo' }]}>
+				<a
+					href="{base}/changelog/"
+					class={['nav-tab', { active: activeSection === 'changelog' }]}
+					aria-current={activeSection === 'changelog' ? 'page' : undefined}
+				>
+					{t.navChangelog}
+				</a>
+				<a
+					href="{base}/demo/"
+					class={['nav-tab', { active: activeSection === 'demo' }]}
+					aria-current={activeSection === 'demo' ? 'page' : undefined}
+				>
 					{t.navDemo}
 				</a>
 			</nav>
@@ -154,20 +182,50 @@
 {#if appState.mobileMenuOpen}
 	<div class="mobile-drawer" role="dialog" aria-label="Mobile Navigation">
 		<div class="mobile-drawer-head">
-			<span class="brand-link">
+			<a href="{base}/" class="brand-link" onclick={() => (appState.mobileMenuOpen = false)}>
 				<BrandLogo />
 				<span>Haspra</span>
-			</span>
-			<span class="pill pill-teal mono">{APP_VERSION}</span>
+			</a>
+			<a
+				href="{base}/changelog/"
+				class="pill pill-teal mono version-pill-link"
+				aria-label={`Haspra Changelog ${APP_VERSION}`}
+				onclick={() => (appState.mobileMenuOpen = false)}
+			>
+				{APP_VERSION}
+			</a>
 		</div>
 		<div style="display:flex; flex-direction:column; gap:8px;">
-			<a href="{base}/" class="btn" onclick={() => (appState.mobileMenuOpen = false)}>
+			<a
+				href="{base}/"
+				class={['btn', { 'btn-primary': activeSection === 'home' }]}
+				aria-current={activeSection === 'home' ? 'page' : undefined}
+				onclick={() => (appState.mobileMenuOpen = false)}
+			>
 				{t.navHome}
 			</a>
-			<a href={docsHref} class="btn" onclick={() => (appState.mobileMenuOpen = false)}>
+			<a
+				href={docsHref}
+				class={['btn', { 'btn-primary': activeSection === 'docs' }]}
+				aria-current={activeSection === 'docs' ? 'page' : undefined}
+				onclick={() => (appState.mobileMenuOpen = false)}
+			>
 				{t.navDocs}
 			</a>
-			<a href="{base}/demo/" class="btn" onclick={() => (appState.mobileMenuOpen = false)}>
+			<a
+				href="{base}/changelog/"
+				class={['btn', { 'btn-primary': activeSection === 'changelog' }]}
+				aria-current={activeSection === 'changelog' ? 'page' : undefined}
+				onclick={() => (appState.mobileMenuOpen = false)}
+			>
+				{t.navChangelog}
+			</a>
+			<a
+				href="{base}/demo/"
+				class={['btn', { 'btn-primary': activeSection === 'demo' }]}
+				aria-current={activeSection === 'demo' ? 'page' : undefined}
+				onclick={() => (appState.mobileMenuOpen = false)}
+			>
 				{t.navDemo}
 			</a>
 		</div>

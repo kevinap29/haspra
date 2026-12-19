@@ -101,7 +101,7 @@ public sealed class AdminApiAndSseTests : IDisposable
             Assert.Equal(HttpStatusCode.OK, stateRes.StatusCode);
             using var doc = JsonDocument.Parse(await stateRes.Content.ReadAsStringAsync());
             var root = doc.RootElement;
-            Assert.Equal("v1.0.0", root.GetProperty("host").GetProperty("version").GetString());
+            Assert.Equal(HaspraVersion.DisplayVersion, root.GetProperty("host").GetProperty("version").GetString());
             Assert.Equal("off", root.GetProperty("mode").GetProperty("autoApproveMode").GetString());
             Assert.Equal(1, root.GetProperty("workspaces").GetArrayLength());
             Assert.True(root.GetProperty("hardGuardrails").GetArrayLength() >= 10);

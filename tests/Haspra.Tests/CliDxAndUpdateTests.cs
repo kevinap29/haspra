@@ -56,9 +56,9 @@ public sealed class CliDxAndUpdateTests : IDisposable
     public async Task HaspraVersion_ParsesAndComparesSemVer_AndCliPrintsVersionAndHelp()
     {
         // Normalization rules
-        Assert.Equal("1.0.0", HaspraVersion.NormalizeVersion(null));
-        Assert.Equal("1.0.0", HaspraVersion.NormalizeVersion(""));
-        Assert.Equal("1.0.0", HaspraVersion.NormalizeVersion("0.0.0"));
+        Assert.Equal(HaspraVersion.FallbackVersion, HaspraVersion.NormalizeVersion(null));
+        Assert.Equal(HaspraVersion.FallbackVersion, HaspraVersion.NormalizeVersion(""));
+        Assert.Equal(HaspraVersion.FallbackVersion, HaspraVersion.NormalizeVersion("0.0.0"));
         Assert.Equal("0.3.2", HaspraVersion.NormalizeVersion("v0.3.2+abc123def"));
         Assert.Equal("1.2.3-rc.1", HaspraVersion.NormalizeVersion("V1.2.3-rc.1+build.42"));
         Assert.Equal($"v{HaspraVersion.Current}", HaspraVersion.DisplayVersion);

@@ -2,6 +2,9 @@
 .gemini/plans/
 graphify-out/
 _prototypes/haspra-website-v1.html
+_prototypes/website-changelog.html
+video-studio/
+docs/Haspra Installation & Usage Guide.md
 
 # .NET build outputs
 bin/

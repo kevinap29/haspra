@@ -28,6 +28,14 @@ export const GET: RequestHandler = () => {
 
 	entries.push(
 		`  <url>\n` +
+			`    <loc>${escapeXml(toAbsoluteSiteUrl('/changelog/'))}</loc>\n` +
+			`    <changefreq>weekly</changefreq>\n` +
+			`    <priority>0.9</priority>\n` +
+			`  </url>`
+	);
+
+	entries.push(
+		`  <url>\n` +
 			`    <loc>${escapeXml(toAbsoluteSiteUrl('/demo/'))}</loc>\n` +
 			`    <changefreq>monthly</changefreq>\n` +
 			`    <priority>0.8</priority>\n` +

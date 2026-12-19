@@ -14,6 +14,7 @@ using Haspra.Host.Authentication;
 using Haspra.Host.Cli;
 using Haspra.Host.Services;
 using Haspra.Security;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -833,6 +834,85 @@ public sealed class OAuth21AndTokenRotationTests : IDisposable
         }
     }
 
+    [Fact]
+    public void IsSecureRequest_IgnoresSpoofedForwardedProto_FromNonLoopbackPeer()
+    {
+        var directHttps = new DefaultHttpContext();
+        directHttps.Request.Scheme = "https";
+        Assert.True(HaspraMcpBearerAuthenticationHandler.IsSecureRequest(directHttps));
+
+        var loopbackForwarded = new DefaultHttpContext();
+        loopbackForwarded.Request.Scheme = "http";
+        loopbackForwarded.Connection.RemoteIpAddress = IPAddress.Loopback;
+        loopbackForwarded.Items[HaspraMcpBearerAuthenticationHandler.DirectPeerIsLoopbackItemKey] = true;
+        loopbackForwarded.Request.Headers["X-Forwarded-Proto"] = "https";
+        Assert.True(HaspraMcpBearerAuthenticationHandler.IsSecureRequest(loopbackForwarded));
+
+        var spoofedExternal = new DefaultHttpContext();
+        spoofedExternal.Request.Scheme = "http";
+        spoofedExternal.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.5");
+        spoofedExternal.Items[HaspraMcpBearerAuthenticationHandler.DirectPeerIsLoopbackItemKey] = false;
+        spoofedExternal.Request.Headers["X-Forwarded-Proto"] = "https";
+        Assert.False(HaspraMcpBearerAuthenticationHandler.IsSecureRequest(spoofedExternal));
+    }
+
+    [Fact]
+    public void IsAllowedRedirectUri_HandlesPathologicalWildcardPattern_FailClosedWithoutHang()
+    {
+        var patterns = new[] { "https://gemini.google.com/*a*a*a*a*a*a*a*a*a*b" };
+        var longPath = "https://gemini.google.com/" + new string('a', 60) + "c";
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var allowed = OAuth21Service.IsAllowedRedirectUri(longPath, patterns, out _);
+        sw.Stop();
+
+        Assert.False(allowed);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Redirect URI pattern check took too long: {sw.Elapsed}");
+        Assert.True(OAuth21Service.IsAllowedRedirectUri(
+            "https://gemini.google.com/oauth/callback",
+            ["https://gemini.google.com/**"],
+            out _));
+    }
+
+    [Fact]
+    public async Task SecretsFileWatcherHostedService_ReloadFailure_RedactsSecretsFromWarningLog()
+    {
+        const string leakedToken = "haspra_live_watcher_reload_secret_888";
+        var tempRoot = Path.Combine(Path.GetTempPath(), "haspra-watcher-redact-" + Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var paths = new HaspraPathProvider(tempRoot);
+            var protector = OperatingSystem.IsWindows()
+                ? (ISecretProtector)new WindowsDpapiSecretProtector()
+                : new UnixFileModeSecretProtector();
+            var opts = Options.Create(new HaspraOptions());
+            var realAuth = new BearerTokenAuthService(paths, protector, opts, NullLogger<BearerTokenAuthService>.Instance);
+
+            var wrappedFailure = new InvalidOperationException(
+                "Outer secrets reload failure",
+                new IOException($"Failed to parse secrets.dat near token {leakedToken}"));
+            var failingAuth = new ThrowingReloadAuthService(realAuth, wrappedFailure);
+
+            var loggedMessages = new ConcurrentBag<string>();
+            var logger = new CapturingWatcherLogger(loggedMessages);
+            var broadcaster = new InlineTokenBroadcaster((_, _) => { });
+
+            using var watcher = new SecretsFileWatcherHostedService(paths, failingAuth, broadcaster, logger);
+            await watcher.TriggerReloadAndBroadcastAsync();
+
+            var allLogs = string.Join("\n", loggedMessages);
+            Assert.Contains("Failed to parse secrets.dat near token", allLogs, StringComparison.Ordinal);
+            Assert.Contains("[REDACTED]", allLogs, StringComparison.Ordinal);
+            Assert.DoesNotContain(leakedToken, allLogs, StringComparison.Ordinal);
+            Assert.DoesNotContain("| EX=", allLogs, StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+        }
+    }
+
     private static (string Verifier, string Challenge) CreatePkcePair()
     {
         var verifier = BearerTokenAuthService.GenerateToken("pkce_", 32);
@@ -900,5 +980,45 @@ public sealed class OAuth21AndTokenRotationTests : IDisposable
             onEvent(eventName, payload);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class CapturingWatcherLogger(ConcurrentBag<string> messages) : ILogger<SecretsFileWatcherHostedService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var rendered = formatter(state, exception);
+            if (exception is not null)
+            {
+                rendered += " | EX=" + exception;
+            }
+
+            messages.Add(rendered);
+        }
+    }
+
+    private sealed class ThrowingReloadAuthService(IBearerTokenAuthService inner, Exception reloadFailure) : IBearerTokenAuthService
+    {
+        public Task<SecretBootstrapResult> EnsureInitializedAsync(CancellationToken ct = default) => inner.EnsureInitializedAsync(ct);
+        public Task<TokenAuthResult> ValidateBearerTokenAsync(string rawToken, CancellationToken ct = default) => inner.ValidateBearerTokenAsync(rawToken, ct);
+        public Task<TokenStatusDto> GetStatusAsync(CancellationToken ct = default) => inner.GetStatusAsync(ct);
+        public Task ReloadIfChangedAsync(CancellationToken ct = default) => inner.ReloadIfChangedAsync(ct);
+        public Task<bool> ReloadIfChangedAndCheckUpdatedAsync(CancellationToken ct = default) => Task.FromException<bool>(reloadFailure);
+        public Task<StaticTokenRotationResult> RotateStaticTokenAsync(string mode, CancellationToken ct = default) => inner.RotateStaticTokenAsync(mode, ct);
+        public Task<TokenStatusDto> RevokePreviousStaticTokenAsync(CancellationToken ct = default) => inner.RevokePreviousStaticTokenAsync(ct);
+        public Task<OAuthClientSecretRotationResult> RotateOAuthClientSecretAsync(string mode, CancellationToken ct = default) => inner.RotateOAuthClientSecretAsync(mode, ct);
+        public Task<TokenStatusDto> RevokePreviousOAuthClientSecretAsync(CancellationToken ct = default) => inner.RevokePreviousOAuthClientSecretAsync(ct);
+        public Task<OAuthSessionsRevocationResult> RevokeAllOAuthSessionsAsync(CancellationToken ct = default) => inner.RevokeAllOAuthSessionsAsync(ct);
+        public Task<OAuthClientValidationResult> ValidateOAuthClientAsync(string clientId, string? clientSecret, bool requireSecret, CancellationToken ct = default) => inner.ValidateOAuthClientAsync(clientId, clientSecret, requireSecret, ct);
+        public Task<OAuthSessionIssuanceResult> IssueOAuthSessionAsync(string redirectHost, CancellationToken ct = default) => inner.IssueOAuthSessionAsync(redirectHost, ct);
+        public Task<OAuthRefreshResult> RefreshOAuthSessionAsync(string rawRefreshToken, CancellationToken ct = default) => inner.RefreshOAuthSessionAsync(rawRefreshToken, ct);
+        public Task<bool> RevokeOAuthTokenAsync(string rawToken, CancellationToken ct = default) => inner.RevokeOAuthTokenAsync(rawToken, ct);
     }
 }

@@ -1,4 +1,5 @@
 using Haspra.Core.Common;
+using Haspra.Security;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -8,8 +9,10 @@ public sealed class SecretsFileWatcherHostedService(
     IHaspraPathProvider pathProvider,
     IBearerTokenAuthService authService,
     IHaspraEventBroadcaster broadcaster,
-    ILogger<SecretsFileWatcherHostedService> logger) : IHostedService, IDisposable
+    ILogger<SecretsFileWatcherHostedService> logger,
+    IOutputRedactor? outputRedactor = null) : IHostedService, IDisposable
 {
+    private readonly IOutputRedactor _outputRedactor = outputRedactor ?? new OutputRedactor();
     private FileSystemWatcher? _watcher;
     private readonly SemaphoreSlim _reloadGate = new(1, 1);
     private CancellationTokenSource? _shutdownCts;
@@ -94,7 +97,11 @@ public sealed class SecretsFileWatcherHostedService(
                 DisposeWatcherInstance(watcher);
             }
 
-            logger.LogWarning(ex, "Unable to start FileSystemWatcher for secrets.dat; on-demand reload remains active.");
+            var baseEx = ex.GetBaseException();
+            logger.LogWarning(
+                "Unable to start FileSystemWatcher for secrets.dat; on-demand reload remains active ({ExceptionType}): {SafeMessage}",
+                baseEx.GetType().Name,
+                _outputRedactor.Redact(baseEx.Message));
         }
 
         return Task.CompletedTask;
@@ -156,7 +163,7 @@ public sealed class SecretsFileWatcherHostedService(
         return string.Equals(Path.GetFullPath(candidatePath), Path.GetFullPath(pathProvider.SecretsFilePath), cmp);
     }
 
-    private async Task TriggerReloadAndBroadcastAsync()
+    internal async Task TriggerReloadAndBroadcastAsync()
     {
         if (Volatile.Read(ref _disposed) != 0) return;
 
@@ -215,7 +222,11 @@ public sealed class SecretsFileWatcherHostedService(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to hot-reload secrets.dat from FileSystemWatcher notification.");
+            var baseEx = ex.GetBaseException();
+            logger.LogWarning(
+                "Failed to hot-reload secrets.dat from FileSystemWatcher notification ({ExceptionType}): {SafeMessage}",
+                baseEx.GetType().Name,
+                _outputRedactor.Redact(baseEx.Message));
         }
         finally
         {

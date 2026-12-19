@@ -1,11 +1,20 @@
 using System.Diagnostics;
+using System.Text;
 using Haspra.Core.Common;
+using Microsoft.Extensions.Options;
 
 namespace Haspra.Execution;
 
-public sealed class GitContextService(IWorkspacePathGuard pathGuard) : IGitContextService
+public sealed class GitContextService(
+    IWorkspacePathGuard pathGuard,
+    IOptions<HaspraOptions>? options = null) : IGitContextService
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(15);
+    private const long DefaultMaxCapturedBytes = 2L * 1024 * 1024;
+    private const long MaxStderrBytes = 64L * 1024;
+
+    private long MaxCapturedOutputBytes =>
+        Math.Max(1024L, options?.Value.RunChecks.MaxCapturedOutputBytes ?? DefaultMaxCapturedBytes);
 
     public async Task<GitBranchInfo> GetBranchInfoAsync(
         string workspaceRootPath, IReadOnlyList<string> protectedBranches, CancellationToken ct = default)
@@ -32,9 +41,9 @@ public sealed class GitContextService(IWorkspacePathGuard pathGuard) : IGitConte
         var args = mode switch
         {
             "status" => new List<string> { "status", "-s" },
-            "diff_unstaged" => new List<string> { "diff" },
-            "diff_staged" => new List<string> { "diff", "--cached" },
-            "diff_stat" => new List<string> { "diff", "--stat" },
+            "diff_unstaged" => new List<string> { "diff", "--no-ext-diff", "--no-textconv" },
+            "diff_staged" => new List<string> { "diff", "--cached", "--no-ext-diff", "--no-textconv" },
+            "diff_stat" => new List<string> { "diff", "--stat", "--no-ext-diff", "--no-textconv" },
             _ => new List<string> { "status", "-s" }
         };
 
@@ -139,7 +148,58 @@ public sealed class GitContextService(IWorkspacePathGuard pathGuard) : IGitConte
         return Directory.Exists(dotGit) || File.Exists(dotGit);
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunGitAsync(
+    internal static IReadOnlyList<string> BuildSafeGitArguments(IReadOnlyList<string> commandArguments)
+    {
+        var safeArgs = new List<string>(commandArguments.Count + 5)
+        {
+            "--no-pager",
+            "-c", "core.fsmonitor=false",
+            "-c", "diff.external="
+        };
+        safeArgs.AddRange(commandArguments);
+        return safeArgs;
+    }
+
+    internal static async Task<string> ReadBoundedStreamAsync(
+        StreamReader reader,
+        long maxBytes,
+        CancellationToken ct)
+    {
+        var sb = new StringBuilder();
+        var buffer = new char[4096];
+        long usedBytes = 0;
+
+        while (true)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            if (read == 0) break;
+
+            if (usedBytes >= maxBytes)
+            {
+                continue;
+            }
+
+            var chunkBytes = Encoding.UTF8.GetByteCount(buffer, 0, read);
+            var remaining = maxBytes - usedBytes;
+            if (chunkBytes <= remaining)
+            {
+                sb.Append(buffer, 0, read);
+                usedBytes += chunkBytes;
+            }
+            else
+            {
+                var truncated = SpillCacheStore.TruncateUtf8Safe(
+                    new string(buffer, 0, read),
+                    (int)Math.Min(int.MaxValue, remaining));
+                sb.Append(truncated);
+                usedBytes = maxBytes;
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private async Task<(int ExitCode, string Stdout, string Stderr)> RunGitAsync(
         string workingDirectory, IReadOnlyList<string> arguments, CancellationToken ct)
     {
         var psi = new ProcessStartInfo
@@ -150,11 +210,13 @@ public sealed class GitContextService(IWorkspacePathGuard pathGuard) : IGitConte
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             RedirectStandardInput = true,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
         };
 
         ProcessEnvironmentSanitizer.Sanitize(psi);
-        foreach (var arg in arguments) psi.ArgumentList.Add(arg);
+        foreach (var arg in BuildSafeGitArguments(arguments)) psi.ArgumentList.Add(arg);
 
         using var proc = Process.Start(psi);
         if (proc is null) return (-1, string.Empty, "Failed to start git process.");
@@ -166,14 +228,15 @@ public sealed class GitContextService(IWorkspacePathGuard pathGuard) : IGitConte
 
         try
         {
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            var stdoutTask = ReadBoundedStreamAsync(proc.StandardOutput, MaxCapturedOutputBytes, timeoutCts.Token);
+            var stderrTask = ReadBoundedStreamAsync(proc.StandardError, MaxStderrBytes, timeoutCts.Token);
             await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
             return (proc.ExitCode, await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false));
         }
         catch (OperationCanceledException)
         {
             try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            try { await proc.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
             return (-1, string.Empty, "git read-only command timed out or was cancelled.");
         }
     }
