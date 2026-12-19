@@ -1655,11 +1655,12 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
             TaskScheduler.UnobservedTaskException -= OnUnobserved;
         }
 
-        // 2. Non-zero exit with > 64 KiB stderr appends [truncated at 64 KiB] marker in warning log
+        // 2. Non-zero exit with > 64 KiB stderr appends [truncated at 64 KiB] marker in warning log.
+        // Use process.exitCode (not process.exit(2)) so Node.js flushes all 80 KiB past the 64 KiB Linux pipe buffer before exiting.
         bridge.TimeoutMilliseconds = 5000;
         await File.WriteAllTextAsync(
             scriptPath,
-            "process.stderr.write('e'.repeat(80 * 1024)); process.exit(2);",
+            "process.exitCode = 2; process.stderr.write('e'.repeat(80 * 1024));",
             new UTF8Encoding(false));
 
         var nonZeroRes = await bridge.EvaluateAndResolveAsync(spec);
