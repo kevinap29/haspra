@@ -12,8 +12,10 @@ public sealed class SdlcGuardrailBridge(
     IOptions<HaspraOptions> options,
     IWorkspacePathGuard pathGuard,
     ILogger<SdlcGuardrailBridge> logger,
-    ISdlcBundleConfigStore? bundleConfigStore = null) : ISdlcGuardrailBridge
+    ISdlcBundleConfigStore? bundleConfigStore = null,
+    IOutputRedactor? outputRedactor = null) : ISdlcGuardrailBridge
 {
+    private readonly IOutputRedactor _outputRedactor = outputRedactor ?? new OutputRedactor();
     private string? CurrentBundlePath => bundleConfigStore is not null
         ? bundleConfigStore.CurrentPath
         : options.Value.SdlcBundlePath;
@@ -2025,8 +2027,9 @@ public sealed class SdlcGuardrailBridge(
 
             if (proc.ExitCode != 0)
             {
+                var safeStderr = _outputRedactor.Redact(stderr);
                 logger.LogWarning("sdlc-guardrails.mjs exited with non-zero code {ExitCode}. Stderr: {Stderr}",
-                    proc.ExitCode, stderr);
+                    proc.ExitCode, safeStderr);
                 return Result.Failure(
                     HaspraErrorCodes.GuardrailUnavailable,
                     2,
@@ -2059,11 +2062,16 @@ public sealed class SdlcGuardrailBridge(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             TryKillTree(proc);
-            logger.LogWarning(ex, "sdlc-guardrails.mjs execution error.");
+            var baseEx = ex.GetBaseException();
+            var safeMessage = _outputRedactor.Redact(baseEx.Message);
+            logger.LogWarning(
+                "sdlc-guardrails.mjs execution error ({ExceptionType}): {SafeMessage}",
+                baseEx.GetType().Name,
+                safeMessage);
             return Result.Failure(
                 HaspraErrorCodes.GuardrailUnavailable,
                 2,
-                $"Fail-closed: sdlc-guardrails.mjs execution failed: {ex.Message}");
+                $"Fail-closed: sdlc-guardrails.mjs execution failed: {safeMessage}");
         }
         finally
         {

@@ -1,18 +1,31 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using Haspra.Core.Common;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Haspra.Execution;
 
 public sealed partial class CodeSearchEngine(
     IWorkspacePathGuard pathGuard,
     IGitIgnoreMatcher gitIgnoreMatcher,
-    ILogger<CodeSearchEngine> logger) : ICodeSearchEngine
+    ILogger<CodeSearchEngine> logger,
+    IOptions<HaspraOptions>? options = null) : ICodeSearchEngine
 {
     private static readonly Lazy<string?> RipgrepPath = new(FindRipgrepBinary);
     private static readonly TimeSpan RipgrepTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan GlobMatchTimeout = TimeSpan.FromMilliseconds(100);
+    private const long DefaultMaxRipgrepCaptureBytes = 2L * 1024 * 1024;
+    private const int MaxRipgrepLineChars = 32_768;
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    internal TimeSpan FallbackRegexTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
+    private long MaxRipgrepCaptureBytes =>
+        Math.Max(1024L, options?.Value.RunChecks.MaxCapturedOutputBytes ?? DefaultMaxRipgrepCaptureBytes);
 
     [GeneratedRegex(@"^(?<path>.+?)(?::\d+:|-\d+-)", RegexOptions.Compiled)]
     private static partial Regex RgContentLineRegex();
@@ -68,7 +81,17 @@ public sealed partial class CodeSearchEngine(
         foreach (var file in EnumerateSafeFiles(workspaceRoot, searchRoot))
         {
             var rel = Path.GetRelativePath(workspaceRoot, file).Replace('\\', '/');
-            if (regex.IsMatch(rel) || regex.IsMatch(Path.GetFileName(file)))
+            bool isMatch;
+            try
+            {
+                isMatch = regex.IsMatch(rel) || regex.IsMatch(Path.GetFileName(file));
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                break;
+            }
+
+            if (isMatch)
             {
                 matches.Add(rel);
                 if (matches.Count >= query.MaxResults) break;
@@ -94,7 +117,9 @@ public sealed partial class CodeSearchEngine(
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 RedirectStandardInput = true,
-                CreateNoWindow = true
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
             };
 
             ProcessEnvironmentSanitizer.Sanitize(psi);
@@ -146,51 +171,36 @@ public sealed partial class CodeSearchEngine(
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(RipgrepTimeout);
 
-            string output;
+            List<string> filtered;
+            bool stoppedEarly;
             try
             {
-                var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-                var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
-                await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-                output = await stdoutTask.ConfigureAwait(false);
-                _ = await stderrTask.ConfigureAwait(false);
+                var stderrTask = DrainAndDiscardAsync(proc.StandardError, timeoutCts.Token);
+                (filtered, stoppedEarly) = await ReadRipgrepFilteredLinesAsync(
+                    proc.StandardOutput,
+                    workspaceRoot,
+                    query,
+                    MaxRipgrepCaptureBytes,
+                    timeoutCts.Token).ConfigureAwait(false);
+
+                if (stoppedEarly)
+                {
+                    try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                    try { await proc.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+                    try { await stderrTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+                }
+                else
+                {
+                    await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                    await stderrTask.ConfigureAwait(false);
+                    if (proc.ExitCode > 1) return null;
+                }
             }
             catch (OperationCanceledException)
             {
                 try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                try { await proc.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
                 return null;
-            }
-
-            if (proc.ExitCode > 1) return null;
-
-            var filtered = new List<string>();
-            foreach (var rawLine in output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                var line = rawLine.TrimEnd('\r');
-                if (line == "--")
-                {
-                    if (filtered.Count > 0 && filtered[^1] != "--")
-                    {
-                        filtered.Add(line);
-                    }
-                    continue;
-                }
-
-                if (IsSecretLineMatch(workspaceRoot, line, query.OutputMode))
-                {
-                    continue;
-                }
-
-                filtered.Add(NormalizeRgRelativeLine(line, query.OutputMode));
-                if (filtered.Count >= query.MaxResults)
-                {
-                    break;
-                }
-            }
-
-            if (filtered.Count > 0 && filtered[^1] == "--")
-            {
-                filtered.RemoveAt(filtered.Count - 1);
             }
 
             return filtered;
@@ -199,6 +209,112 @@ public sealed partial class CodeSearchEngine(
         {
             logger.LogDebug(ex, "Ripgrep search failed, falling back to managed scanner.");
             return null;
+        }
+    }
+
+    internal async Task<(List<string> Matches, bool StoppedEarly)> ReadRipgrepFilteredLinesAsync(
+        TextReader reader,
+        string workspaceRoot,
+        CodeSearchQuery query,
+        long maxCaptureBytes,
+        CancellationToken ct)
+    {
+        var filtered = new List<string>();
+        var stoppedEarly = false;
+        var buffer = new char[4096];
+        var lineBuilder = new StringBuilder();
+        long totalBytesRead = 0;
+
+        bool ProcessLine(string line)
+        {
+            if (line.Length == 0)
+            {
+                return false;
+            }
+
+            if (line == "--")
+            {
+                if (filtered.Count > 0 && filtered[^1] != "--")
+                {
+                    filtered.Add(line);
+                }
+
+                return false;
+            }
+
+            if (IsSecretLineMatch(workspaceRoot, line, query.OutputMode))
+            {
+                return false;
+            }
+
+            filtered.Add(NormalizeRgRelativeLine(line, query.OutputMode));
+            return filtered.Count >= query.MaxResults;
+        }
+
+        while (true)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            if (read == 0) break;
+
+            totalBytesRead += Encoding.UTF8.GetByteCount(buffer, 0, read);
+
+            for (var i = 0; i < read; i++)
+            {
+                var ch = buffer[i];
+                if (ch == '\r') continue;
+
+                if (ch == '\n')
+                {
+                    var line = lineBuilder.ToString();
+                    lineBuilder.Clear();
+                    if (ProcessLine(line))
+                    {
+                        stoppedEarly = true;
+                        break;
+                    }
+                }
+                else if (lineBuilder.Length < MaxRipgrepLineChars)
+                {
+                    lineBuilder.Append(ch);
+                }
+            }
+
+            if (stoppedEarly)
+            {
+                break;
+            }
+
+            if (totalBytesRead >= maxCaptureBytes)
+            {
+                stoppedEarly = true;
+                break;
+            }
+        }
+
+        if (!stoppedEarly && lineBuilder.Length > 0)
+        {
+            ProcessLine(lineBuilder.ToString());
+        }
+
+        if (filtered.Count > 0 && filtered[^1] == "--")
+        {
+            filtered.RemoveAt(filtered.Count - 1);
+        }
+
+        return (filtered, stoppedEarly);
+    }
+
+    private static async Task DrainAndDiscardAsync(TextReader reader, CancellationToken ct)
+    {
+        var buffer = new char[2048];
+        try
+        {
+            while (await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false) > 0)
+            {
+            }
+        }
+        catch
+        {
         }
     }
 
@@ -302,32 +418,51 @@ public sealed partial class CodeSearchEngine(
         CancellationToken ct)
     {
         Regex? regex = query.Type == "regex"
-            ? new Regex(query.Pattern, query.CaseSensitive ? RegexOptions.Compiled : RegexOptions.Compiled | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2))
+            ? new Regex(
+                query.Pattern,
+                query.CaseSensitive
+                    ? RegexOptions.CultureInvariant
+                    : RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+                FallbackRegexTimeout)
             : null;
 
         var comparison = query.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         var files = EnumerateSafeFiles(workspaceRoot, searchRoot).ToList();
         var bag = new ConcurrentBag<(string RelPath, int LineNo, string Line)>();
         var contextLines = Math.Clamp(query.ContextLines, 0, 10);
+        var maxCaptureBytes = MaxRipgrepCaptureBytes;
 
         Parallel.ForEach(
             files,
             new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) },
             (file, loopState) =>
             {
-                if (bag.Count >= query.MaxResults) { loopState.Stop(); return; }
+                if (loopState.IsStopped || bag.Count >= query.MaxResults) { loopState.Stop(); return; }
                 if (IsBinaryFile(file)) return;
 
-                string[] lines;
-                try { lines = File.ReadAllLines(file); } catch { return; }
+                var lines = ReadBoundedFileLines(file, maxCaptureBytes, ct);
+                if (lines is null || loopState.IsStopped) return;
 
                 var rel = Path.GetRelativePath(workspaceRoot, file).Replace('\\', '/');
                 var matchIndices = new List<int>();
 
-                for (var lineIdx = 0; lineIdx < lines.Length; lineIdx++)
+                for (var lineIdx = 0; lineIdx < lines.Count; lineIdx++)
                 {
+                    if (loopState.IsStopped) return;
+
                     var line = lines[lineIdx];
-                    if (regex is not null ? regex.IsMatch(line) : line.Contains(query.Pattern, comparison))
+                    bool isMatch;
+                    try
+                    {
+                        isMatch = regex is not null ? regex.IsMatch(line) : line.Contains(query.Pattern, comparison);
+                    }
+                    catch (RegexMatchTimeoutException)
+                    {
+                        loopState.Stop();
+                        return;
+                    }
+
+                    if (isMatch)
                     {
                         matchIndices.Add(lineIdx);
                         if (query.OutputMode == "files_with_matches")
@@ -338,7 +473,7 @@ public sealed partial class CodeSearchEngine(
                     }
                 }
 
-                if (matchIndices.Count == 0) return;
+                if (loopState.IsStopped || matchIndices.Count == 0) return;
 
                 if (query.OutputMode == "count")
                 {
@@ -361,7 +496,7 @@ public sealed partial class CodeSearchEngine(
                     foreach (var idx in matchIndices)
                     {
                         var start = Math.Max(0, idx - contextLines);
-                        var end = Math.Min(lines.Length - 1, idx + contextLines);
+                        var end = Math.Min(lines.Count - 1, idx + contextLines);
                         for (var k = start; k <= end; k++)
                         {
                             emitted.Add(k);
@@ -383,6 +518,61 @@ public sealed partial class CodeSearchEngine(
             .Take(query.MaxResults)
             .Select(item => item.Line)
             .ToList();
+    }
+
+    private static List<string>? ReadBoundedFileLines(string filePath, long maxCaptureBytes, CancellationToken ct)
+    {
+        try
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+
+            var lines = new List<string>();
+            var buffer = new char[4096];
+            var lineBuilder = new StringBuilder();
+            long totalBytesRead = 0;
+
+            while (totalBytesRead < maxCaptureBytes)
+            {
+                ct.ThrowIfCancellationRequested();
+                var maxCharsToRead = (int)Math.Min(buffer.Length, maxCaptureBytes - totalBytesRead);
+                var read = reader.Read(buffer, 0, maxCharsToRead);
+                if (read == 0) break;
+
+                totalBytesRead += Encoding.UTF8.GetByteCount(buffer, 0, read);
+
+                for (var i = 0; i < read; i++)
+                {
+                    var ch = buffer[i];
+                    if (ch == '\r') continue;
+
+                    if (ch == '\n')
+                    {
+                        lines.Add(lineBuilder.ToString());
+                        lineBuilder.Clear();
+                    }
+                    else if (lineBuilder.Length < MaxRipgrepLineChars)
+                    {
+                        lineBuilder.Append(ch);
+                    }
+                }
+            }
+
+            if (lineBuilder.Length > 0)
+            {
+                lines.Add(lineBuilder.ToString());
+            }
+
+            return lines;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private IEnumerable<string> EnumerateSafeFiles(string workspaceRoot, string searchRoot)
@@ -434,8 +624,17 @@ public sealed partial class CodeSearchEngine(
 
     private static Regex GlobToRegex(string glob, bool caseSensitive)
     {
-        var pattern = "^" + Regex.Escape(glob.Replace('\\', '/')).Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", "[^/]") + "$";
-        return new Regex(pattern, caseSensitive ? RegexOptions.Compiled : RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        var normalized = glob.Replace('\\', '/');
+        while (normalized.Contains("***", StringComparison.Ordinal))
+        {
+            normalized = normalized.Replace("***", "**", StringComparison.Ordinal);
+        }
+
+        var pattern = "^" + Regex.Escape(normalized).Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", "[^/]") + "$";
+        var regexOptions = caseSensitive
+            ? RegexOptions.CultureInvariant
+            : RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
+        return new Regex(pattern, regexOptions, GlobMatchTimeout);
     }
 
     private static string? FindRipgrepBinary()

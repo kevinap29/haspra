@@ -17,15 +17,21 @@
 		<div style="display:flex; align-items:center; gap:10px;">
 			<BrandLogo />
 			<div>
-				<div style="font-weight:700; font-size:14px;">
-					Haspra <span class="mono" style="font-size:11px; color:var(--text-muted);">{APP_VERSION}</span>
+				<div style="font-weight:700; font-size:14px; display:flex; align-items:center; gap:6px;">
+					<span>Haspra</span>
+					<a
+						href="{base}/changelog/"
+						class="pill pill-teal mono footer-version-pill"
+						aria-label={`Haspra Changelog ${APP_VERSION}`}
+					>
+						{APP_VERSION}
+					</a>
 				</div>
 				<div style="font-size:12px; color:var(--text-muted);">{t.footerTagline}</div>
 			</div>
 		</div>
 
 		<div class="footer-links">
-			<a href={EXTERNAL_LINKS.github} target="_blank" rel="noopener noreferrer">GitHub</a>
 			<a
 				href="{base}/en/docs/{DEFAULT_DOC_SLUG}/"
 				onclick={() => appState.setLang('en')}
@@ -38,7 +44,16 @@
 			>
 				Docs (ID)
 			</a>
+			<a href="{base}/changelog/">{t.navChangelog}</a>
 			<a href="{base}/demo/">{t.navDemo}</a>
+			<a href={EXTERNAL_LINKS.github} target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+			<button
+				type="button"
+				class="footer-btn-link"
+				onclick={() => (appState.supportOpen = true)}
+			>
+				{t.supportBtn}
+			</button>
 			<a href={EXTERNAL_LINKS.kofi} target="_blank" rel="noopener noreferrer">Ko-fi</a>
 			<a href={EXTERNAL_LINKS.trakteer} target="_blank" rel="noopener noreferrer">Trakteer</a>
 			<a href={EXTERNAL_LINKS.mainapidev} target="_blank" rel="noopener noreferrer">

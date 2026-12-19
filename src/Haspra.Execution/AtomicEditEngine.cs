@@ -317,13 +317,19 @@ public sealed class AtomicEditEngine(
         }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogError(ex, "Atomic commit failed on '{FilePath}'. Executing journaled rollback for {Count} committed file(s).",
-                    activeFilePath, committed.Count);
+                var baseEx = ex.GetBaseException();
+                var safeMessage = outputRedactor.Redact(baseEx.Message);
+                logger.LogError(
+                    "Atomic commit failed on '{FilePath}' ({ExceptionType}): {SafeMessage}. Executing journaled rollback for {Count} committed file(s).",
+                    activeFilePath,
+                    baseEx.GetType().Name,
+                    safeMessage,
+                    committed.Count);
                 await RollbackCommittedAsync(committed).ConfigureAwait(false);
                 return Result<AtomicEditCommitResult>.Failure(
                     HaspraErrorCodes.AtomicCommitFailed,
                     5,
-                    $"Atomic commit failed on '{activeFilePath}': {ex.Message}. Best-effort rollback completed for {committed.Count} prior file(s).",
+                    $"Atomic commit failed on '{activeFilePath}': {safeMessage}. Best-effort rollback completed for {committed.Count} prior file(s).",
                     retryable: true);
             }
             finally
@@ -1088,7 +1094,12 @@ public sealed class AtomicEditEngine(
             }
             catch (Exception rbEx)
             {
-                logger.LogWarning(rbEx, "Best-effort rollback failed for '{FilePath}'.", entry.Plan.RelativePath);
+                var baseRbEx = rbEx.GetBaseException();
+                logger.LogWarning(
+                    "Best-effort rollback failed for '{FilePath}' ({ExceptionType}): {SafeMessage}",
+                    entry.Plan.RelativePath,
+                    baseRbEx.GetType().Name,
+                    outputRedactor.Redact(baseRbEx.Message));
             }
         }
     }

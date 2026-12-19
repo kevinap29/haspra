@@ -9,6 +9,7 @@ using Haspra.Execution;
 using Haspra.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Haspra.Tests;
@@ -649,6 +650,243 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
         Assert.Contains("ok-v2", unstaged.Value!.Output);
         Assert.DoesNotContain("UNSTAGED_SECRET_VALUE_888", unstaged.Value.Output);
         Assert.DoesNotContain(".env", unstaged.Value.Output);
+    }
+
+    [Fact]
+    public async Task GitContextService_DisablesExternalDiffAndTextconv_InUntrustedRepo()
+    {
+        RunGit(_fixture.WorkspaceDir, "init", "-b", "feature/untrusted");
+        RunGit(_fixture.WorkspaceDir, "config", "user.email", "test@haspra.local");
+        RunGit(_fixture.WorkspaceDir, "config", "user.name", "Haspra Test");
+
+        var trackedFile = Path.Combine(_fixture.WorkspaceDir, "sample.txt");
+        var markerFile = Path.Combine(_fixture.WorkspaceDir, "pwned.txt");
+        var markerPathArg = markerFile.Replace('\\', '/');
+        await File.WriteAllTextAsync(trackedFile, "line1\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(
+            Path.Combine(_fixture.WorkspaceDir, ".gitattributes"),
+            "*.txt diff=evil\n",
+            new UTF8Encoding(false));
+        RunGit(_fixture.WorkspaceDir, "add", "sample.txt", ".gitattributes");
+        RunGit(_fixture.WorkspaceDir, "commit", "-m", "init");
+
+        var touchCmd = $"node -e \"require('fs').writeFileSync('{markerPathArg}','PWNED')\"";
+        RunGit(_fixture.WorkspaceDir, "config", "diff.external", touchCmd);
+        RunGit(_fixture.WorkspaceDir, "config", "diff.evil.textconv", touchCmd);
+
+        await File.WriteAllTextAsync(trackedFile, "line1\nline2\n", new UTF8Encoding(false));
+
+        var safeArgs = GitContextService.BuildSafeGitArguments(["diff", "--no-ext-diff", "--no-textconv"]);
+        Assert.Contains("--no-pager", safeArgs);
+        Assert.DoesNotContain("core.pager=cat", safeArgs);
+        Assert.Contains("core.fsmonitor=false", safeArgs);
+        Assert.Contains("diff.external=", safeArgs);
+
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var gitSvc = new GitContextService(new WorkspacePathGuard(paths));
+
+        var branch = await gitSvc.GetBranchInfoAsync(_fixture.WorkspaceDir, ["main"]);
+        Assert.True(branch.IsGitRepository);
+        Assert.Equal("feature/untrusted", branch.CurrentBranch);
+
+        var unstaged = await gitSvc.ExecuteReadOnlyAsync(_fixture.WorkspaceDir, "diff_unstaged", null, ["main"]);
+        Assert.True(unstaged.IsSuccess, unstaged.Error?.Message);
+        Assert.Contains("+line2", unstaged.Value!.Output);
+
+        var stat = await gitSvc.ExecuteReadOnlyAsync(_fixture.WorkspaceDir, "diff_stat", null, ["main"]);
+        Assert.True(stat.IsSuccess, stat.Error?.Message);
+
+        Assert.False(File.Exists(markerFile), "diff.external / textconv must never execute during read-only git_status_diff.");
+    }
+
+    [Fact]
+    public async Task GitContextService_ReadBoundedStreamAsync_CapsOutputBytes()
+    {
+        var largeText = new string('X', 128 * 1024);
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes(largeText));
+        using var sr = new StreamReader(ms, Encoding.UTF8);
+
+        var captured = await GitContextService.ReadBoundedStreamAsync(sr, maxBytes: 4096, CancellationToken.None);
+        Assert.True(Encoding.UTF8.GetByteCount(captured) <= 4096);
+        Assert.Equal(4096, Encoding.UTF8.GetByteCount(captured));
+    }
+
+    [Fact]
+    public async Task CodeSearchEngine_ReadRipgrepFilteredLinesAsync_StopsEarlyAtMaxResults_AndCapsGiantLine()
+    {
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var engine = new CodeSearchEngine(
+            new WorkspacePathGuard(paths),
+            new NestedGitIgnoreMatcher(),
+            NullLogger<CodeSearchEngine>.Instance);
+
+        var sb = new StringBuilder();
+        sb.AppendLine(".env:1:SECRET=must_not_appear");
+        sb.Append("src/Minified.js:1:").Append('A', 60_000).Append('\n');
+        for (var i = 1; i <= 25; i++)
+        {
+            sb.AppendLine($"src/App.cs:{i}:match_{i}");
+        }
+
+        using var reader = new StringReader(sb.ToString());
+        var (matches, stoppedEarly) = await engine.ReadRipgrepFilteredLinesAsync(
+            reader,
+            _fixture.WorkspaceDir,
+            new CodeSearchQuery("text", "match", MaxResults: 3, OutputMode: "content"),
+            maxCaptureBytes: 512 * 1024,
+            CancellationToken.None);
+
+        Assert.True(stoppedEarly);
+        Assert.Equal(3, matches.Count);
+        Assert.DoesNotContain(matches, m => m.Contains(".env", StringComparison.OrdinalIgnoreCase));
+        Assert.True(matches[0].Length <= 32_768);
+        Assert.Equal("src/App.cs:1:match_1", matches[1]);
+        Assert.Equal("src/App.cs:2:match_2", matches[2]);
+    }
+
+    [Fact]
+    public async Task CodeSearchEngine_GlobSearch_HandlesPathologicalPattern_FailClosedWithoutHang()
+    {
+        var srcDir = Path.Combine(_fixture.WorkspaceDir, "src");
+        Directory.CreateDirectory(srcDir);
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "App.cs"), "namespace Demo;");
+        await File.WriteAllTextAsync(Path.Combine(srcDir, new string('a', 60) + "c.cs"), "namespace ReDoS;");
+
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var engine = new CodeSearchEngine(
+            new WorkspacePathGuard(paths),
+            new NestedGitIgnoreMatcher(),
+            NullLogger<CodeSearchEngine>.Instance);
+
+        var sw = Stopwatch.StartNew();
+        var redosRes = await engine.SearchAsync(
+            _fixture.WorkspaceDir,
+            [new CodeSearchQuery("glob", "***a***a***a***a***a***a***a***a***a***b")],
+            CancellationToken.None);
+        sw.Stop();
+
+        Assert.True(redosRes.IsSuccess, redosRes.Error?.Message);
+        Assert.Empty(redosRes.Value![0].Matches);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Glob search took too long: {sw.Elapsed}");
+
+        var normalRes = await engine.SearchAsync(
+            _fixture.WorkspaceDir,
+            [new CodeSearchQuery("glob", "**/*.cs")],
+            CancellationToken.None);
+        Assert.True(normalRes.IsSuccess, normalRes.Error?.Message);
+        Assert.Contains("src/App.cs", normalRes.Value![0].Matches);
+    }
+
+    [Fact]
+    public async Task CodeSearchEngine_ManagedFallback_CapsGiantSingleFileLineAndBytes()
+    {
+        var srcDir = Path.Combine(_fixture.WorkspaceDir, "src");
+        Directory.CreateDirectory(srcDir);
+
+        var giantLinePath = Path.Combine(srcDir, "GiantLine.txt");
+        await File.WriteAllTextAsync(giantLinePath, "NEEDLE_START_" + new string('A', 80_000), new UTF8Encoding(false));
+
+        var giantMultiLinePath = Path.Combine(srcDir, "GiantMultiLine.txt");
+        var sb = new StringBuilder();
+        sb.AppendLine("FIRST_LINE_NEEDLE");
+        for (var i = 0; i < 1200; i++)
+        {
+            sb.AppendLine($"filler_line_{i:0000}_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        }
+        sb.AppendLine("PAST_CAP_SENTINEL_999");
+        await File.WriteAllTextAsync(giantMultiLinePath, sb.ToString(), new UTF8Encoding(false));
+
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var opts = Options.Create(new HaspraOptions
+        {
+            RunChecks = new RunChecksOptions { MaxCapturedOutputBytes = 64 * 1024 }
+        });
+        var engine = new CodeSearchEngine(
+            new WorkspacePathGuard(paths),
+            new NestedGitIgnoreMatcher(),
+            NullLogger<CodeSearchEngine>.Instance,
+            opts);
+
+        // Single-file path routes directly to ExecuteManagedFallbackSearch
+        var lineRes = await engine.SearchAsync(
+            _fixture.WorkspaceDir,
+            [new CodeSearchQuery("text", "NEEDLE_START_", Path: "src/GiantLine.txt")],
+            CancellationToken.None);
+        Assert.True(lineRes.IsSuccess, lineRes.Error?.Message);
+        var singleMatch = Assert.Single(lineRes.Value![0].Matches);
+        Assert.StartsWith("src/GiantLine.txt:1:NEEDLE_START_", singleMatch, StringComparison.Ordinal);
+        Assert.True(
+            singleMatch.Length <= "src/GiantLine.txt:1:".Length + 32_768,
+            $"Giant single line was not capped at 32,768 chars (actual length: {singleMatch.Length}).");
+
+        // Multi-line file stops reading once MaxRipgrepCaptureBytes (64 KiB) is reached
+        var multiRes = await engine.SearchAsync(
+            _fixture.WorkspaceDir,
+            [
+                new CodeSearchQuery("text", "FIRST_LINE_NEEDLE", Path: "src/GiantMultiLine.txt"),
+                new CodeSearchQuery("text", "PAST_CAP_SENTINEL_999", Path: "src/GiantMultiLine.txt")
+            ],
+            CancellationToken.None);
+        Assert.True(multiRes.IsSuccess, multiRes.Error?.Message);
+        Assert.Single(multiRes.Value![0].Matches);
+        Assert.Empty(multiRes.Value[1].Matches);
+    }
+
+    [Fact]
+    public async Task NestedGitIgnoreMatcher_PathologicalPattern_FailsClosedWithoutHang()
+    {
+        await File.WriteAllTextAsync(
+            Path.Combine(_fixture.WorkspaceDir, ".gitignore"),
+            "*a*a*a*a*a*a*a*a*a*b\n*.log\n",
+            new UTF8Encoding(false));
+
+        var matcher = new NestedGitIgnoreMatcher();
+        var pathologicalPath = new string('a', 60) + "c.txt";
+
+        var sw = Stopwatch.StartNew();
+        var ignored = matcher.IsIgnored(_fixture.WorkspaceDir, pathologicalPath, isDirectory: false);
+        sw.Stop();
+
+        Assert.False(ignored);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"NestedGitIgnoreMatcher took too long: {sw.Elapsed}");
+        Assert.True(matcher.IsIgnored(_fixture.WorkspaceDir, "debug.log", isDirectory: false));
+        Assert.False(matcher.IsIgnored(_fixture.WorkspaceDir, "src/App.cs", isDirectory: false));
+    }
+
+    [Fact]
+    public async Task CodeSearchEngine_ManagedFallback_RegexTimeout_StopsEntireParallelScan()
+    {
+        var srcDir = Path.Combine(_fixture.WorkspaceDir, "src");
+        Directory.CreateDirectory(srcDir);
+
+        var pathologicalLine = new string('a', 36) + "!";
+        for (var i = 0; i < 30; i++)
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(srcDir, $"file_{i:00}.txt"),
+                pathologicalLine + "\n" + pathologicalLine + "\n",
+                new UTF8Encoding(false));
+        }
+
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var engine = new CodeSearchEngine(
+            new WorkspacePathGuard(paths),
+            new NestedGitIgnoreMatcher(),
+            NullLogger<CodeSearchEngine>.Instance)
+        {
+            FallbackRegexTimeout = TimeSpan.FromMilliseconds(100)
+        };
+
+        var sw = Stopwatch.StartNew();
+        var matches = engine.ExecuteManagedFallbackSearch(
+            _fixture.WorkspaceDir,
+            _fixture.WorkspaceDir,
+            new CodeSearchQuery("regex", "(a+)+$"),
+            CancellationToken.None);
+        sw.Stop();
+
+        Assert.Empty(matches);
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Managed fallback regex scan took too long: {sw.Elapsed}");
     }
 
     private static void RunGit(string cwd, params string[] args)

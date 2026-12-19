@@ -28,6 +28,7 @@ public sealed partial class OAuth21Service(
     private const int AuthorizeRateLimitMaxPerMinute = 5;
     private const int MaxRateLimitBuckets = 10_000;
     private const int AuthorizationCodeTtlSeconds = 60;
+    private static readonly TimeSpan RedirectPatternMatchTimeout = TimeSpan.FromMilliseconds(100);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly ConcurrentDictionary<string, PendingAuthorizeState> _pendingAuthorizations = new(StringComparer.Ordinal);
@@ -507,7 +508,12 @@ public sealed partial class OAuth21Service(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Unexpected error while awaiting OAuth Gate 4 approval {ReqId}.", pendingState.ReqId);
+            var baseEx = ex.GetBaseException();
+            logger.LogError(
+                "Unexpected error ({ExceptionType}) while awaiting OAuth Gate 4 approval {ReqId}: {SafeMessage}",
+                baseEx.GetType().Name,
+                pendingState.ReqId,
+                outputRedactor.Redact(baseEx.Message));
             var errParams = new List<(string, string)>
             {
                 ("error", "server_error"),
@@ -655,8 +661,25 @@ public sealed partial class OAuth21Service(
         if (!MatchesAuthorityPattern(uri, patternAuthority))
             return false;
 
-        var pathRegex = "^" + Regex.Escape(patternPath).Replace(@"\*", ".*") + "$";
-        return Regex.IsMatch(uri.AbsolutePath, pathRegex, RegexOptions.CultureInvariant);
+        var collapsedPath = patternPath;
+        while (collapsedPath.Contains("**", StringComparison.Ordinal))
+        {
+            collapsedPath = collapsedPath.Replace("**", "*", StringComparison.Ordinal);
+        }
+
+        var pathRegex = "^" + Regex.Escape(collapsedPath).Replace(@"\*", ".*") + "$";
+        try
+        {
+            return Regex.IsMatch(
+                uri.AbsolutePath,
+                pathRegex,
+                RegexOptions.CultureInvariant,
+                RedirectPatternMatchTimeout);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
+        }
     }
 
     private static bool MatchesAuthorityPattern(Uri uri, string patternAuthority)
@@ -864,7 +887,12 @@ public sealed partial class OAuth21Service(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to persist OAuth audit entry for {Tool}.", tool);
+            var baseEx = ex.GetBaseException();
+            logger.LogError(
+                "Failed to persist OAuth audit entry for {Tool} ({ExceptionType}): {SafeMessage}",
+                tool,
+                baseEx.GetType().Name,
+                outputRedactor.Redact(baseEx.Message));
         }
     }
 
@@ -876,7 +904,12 @@ public sealed partial class OAuth21Service(
         }
         catch (Exception ex)
         {
-            logger.LogDebug(ex, "Failed to broadcast SSE event {EventName} from OAuth21Service.", eventName);
+            var baseEx = ex.GetBaseException();
+            logger.LogDebug(
+                "Failed to broadcast SSE event {EventName} from OAuth21Service ({ExceptionType}): {SafeMessage}",
+                eventName,
+                baseEx.GetType().Name,
+                outputRedactor.Redact(baseEx.Message));
         }
     }
 

@@ -1,3 +1,4 @@
+import type { ChangelogRelease } from './changelog';
 import {
 	APP_VERSION,
 	AUTHOR_URL,
@@ -141,4 +142,70 @@ export function buildDocBreadcrumbJsonLd(
 			}
 		]
 	};
+}
+
+export function buildChangelogJsonLd(
+	releases: readonly ChangelogRelease[]
+): Record<string, unknown>[] {
+	const collectionPage: Record<string, unknown> = {
+		'@context': 'https://schema.org',
+		'@type': 'CollectionPage',
+		name: `${SITE_NAME} Changelog`,
+		description:
+			'Semantic Versioning releases, security hardening patches, and cross-platform packaging updates for the Haspra local workspace MCP daemon.',
+		url: toAbsoluteSiteUrl('/changelog/'),
+		image: OG_IMAGE_URL,
+		isPartOf: {
+			'@type': 'WebSite',
+			name: SITE_NAME,
+			url: toAbsoluteSiteUrl('/')
+		},
+		about: {
+			'@type': 'SoftwareApplication',
+			name: SITE_NAME,
+			softwareVersion: APP_VERSION.replace(/^v/, ''),
+			operatingSystem: 'Windows, Linux, macOS',
+			applicationCategory: 'DeveloperApplication',
+			license: 'https://www.apache.org/licenses/LICENSE-2.0',
+			codeRepository: EXTERNAL_LINKS.github,
+			downloadUrl: `${EXTERNAL_LINKS.github}/releases/latest`
+		},
+		mainEntity: {
+			'@type': 'ItemList',
+			itemListOrder: 'https://schema.org/ItemListOrderDescending',
+			numberOfItems: releases.length,
+			itemListElement: releases.map((release, index) => ({
+				'@type': 'ListItem',
+				position: index + 1,
+				name: `${SITE_NAME} ${release.version} — ${release.summary.en}`,
+				url: toAbsoluteSiteUrl(`/changelog/#${release.id}`)
+			}))
+		},
+		author: {
+			'@type': 'Person',
+			name: 'kevinap29',
+			url: AUTHOR_URL
+		}
+	};
+
+	const breadcrumb: Record<string, unknown> = {
+		'@context': 'https://schema.org',
+		'@type': 'BreadcrumbList',
+		itemListElement: [
+			{
+				'@type': 'ListItem',
+				position: 1,
+				name: SITE_NAME,
+				item: toAbsoluteSiteUrl('/')
+			},
+			{
+				'@type': 'ListItem',
+				position: 2,
+				name: 'Changelog',
+				item: toAbsoluteSiteUrl('/changelog/')
+			}
+		]
+	};
+
+	return [collectionPage, breadcrumb];
 }

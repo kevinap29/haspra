@@ -3,9 +3,14 @@ using System.Diagnostics;
 using System.Text;
 using Haspra.Core;
 using Haspra.Core.Common;
+using Haspra.Core.Data;
 using Haspra.Core.Features.Approvals;
+using Haspra.Core.Mediator;
+using Haspra.Core.Mediator.Behaviors;
 using Haspra.Execution;
 using Haspra.Security;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -1161,7 +1166,191 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
         Assert.True(new FileInfo(spillFile).Length <= 2L * 1024 * 1024, "Captured output must remain capped at MaxCapturedOutputBytes (2 MiB).");
     }
 
+    [Fact]
+    public async Task ControlledProcessRunner_ExecutionFailure_RedactsSecretsFromErrorAndLogs()
+    {
+        const string leakedToken = "haspra_live_secret_token_999";
+        var loggedMessages = new ConcurrentBag<string>();
+        var logger = new CapturingLogger<ControlledProcessRunner>(loggedMessages);
+
+        var opts = Options.Create(new HaspraOptions());
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var redactor = new OutputRedactor();
+        var spillStore = new SpillCacheStore(paths, redactor, opts, NullLogger<SpillCacheStore>.Instance);
+        var registry = new ActiveProcessRegistry(
+            new InlineProcessBroadcaster((_, _) => { }),
+            NullLogger<ActiveProcessRegistry>.Instance);
+
+        var runner = new ControlledProcessRunner(
+            opts,
+            new ThrowingProcessGuardFactory($"Simulated guard failure with token {leakedToken}"),
+            registry,
+            redactor,
+            spillStore,
+            logger);
+
+        var res = await runner.ExecuteAsync(new ControlledProcessRequest(
+            RequestId: "req-redact-1",
+            WorkspaceAlias: "demo",
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "node",
+            Arguments: ["--version"],
+            CommandSummary: "node --version",
+            TimeoutSeconds: 10));
+
+        Assert.True(res.IsFailure);
+        Assert.NotNull(res.Error);
+        Assert.DoesNotContain(leakedToken, res.Error!.Message, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", res.Error.Message, StringComparison.Ordinal);
+
+        var allLogs = string.Join("\n", loggedMessages);
+        Assert.DoesNotContain(leakedToken, allLogs, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", allLogs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AuditBehavior_DbFailure_LogsRedactedBaseExceptionMessage()
+    {
+        const string leakedToken = "haspra_live_audit_db_secret_777";
+        var loggedMessages = new ConcurrentBag<string>();
+        var logger = new CapturingLogger<AuditBehavior<TestAuditRequest, Result<string>>>(loggedMessages);
+
+        var innerEx = new InvalidOperationException($"SQLite Error 5: database is locked for token {leakedToken}");
+        var outerEx = new DbUpdateException("An error occurred while saving the entity changes. See the inner exception for details.", innerEx);
+
+        var dbOptions = new DbContextOptionsBuilder<HaspraDbContext>()
+            .UseSqlite("Data Source=:memory:")
+            .AddInterceptors(new ThrowingSaveChangesInterceptor(outerEx))
+            .Options;
+
+        var behavior = new AuditBehavior<TestAuditRequest, Result<string>>(
+            new HaspraRequestContext(),
+            new InlineDbContextFactory(dbOptions),
+            new OutputRedactor(),
+            new InlineProcessBroadcaster((_, _) => { }),
+            logger);
+
+        var res = await behavior.HandleAsync(
+            new TestAuditRequest("demo"),
+            () => Task.FromResult(Result<string>.Success("ok")),
+            CancellationToken.None);
+
+        Assert.True(res.IsSuccess);
+        var allLogs = string.Join("\n", loggedMessages);
+        Assert.Contains("SQLite Error 5: database is locked", allLogs, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", allLogs, StringComparison.Ordinal);
+        Assert.DoesNotContain(leakedToken, allLogs, StringComparison.Ordinal);
+        Assert.DoesNotContain("| EX=", allLogs, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SdlcGuardrailBridge_ExecutionError_RedactsSecretsFromLogAndError()
+    {
+        const string stderrSecret = "haspra_live_guardrail_stderr_secret_111";
+        const string execSecret = "haspra_live_guardrail_exec_secret_222";
+
+        var hooksDir = Path.Combine(_fixture.SdlcDir, "hooks");
+        Directory.CreateDirectory(hooksDir);
+        var scriptPath = Path.Combine(hooksDir, "sdlc-guardrails.mjs");
+        await File.WriteAllTextAsync(
+            scriptPath,
+            $"console.error('fatal guardrail stderr leak: {stderrSecret}'); process.exit(2);",
+            new UTF8Encoding(false));
+
+        var stderrLogs = new ConcurrentBag<string>();
+        var bridge = new SdlcGuardrailBridge(
+            Options.Create(new HaspraOptions { SdlcBundlePath = _fixture.SdlcDir }),
+            new WorkspacePathGuard(new HaspraPathProvider(_fixture.DataDir)),
+            new CapturingLogger<SdlcGuardrailBridge>(stderrLogs));
+
+        var spec = new GuardrailCommandSpec(
+            WorkspaceRootPath: _fixture.WorkspaceDir,
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "dotnet",
+            Arguments: ["build"]);
+
+        // 1. Non-zero exit stderr must be redacted in warning logs
+        var nonZeroRes = await bridge.EvaluateAndResolveAsync(spec);
+        Assert.True(nonZeroRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.GuardrailUnavailable, nonZeroRes.Error!.ErrorCode);
+        var renderedStderrLogs = string.Join("\n", stderrLogs);
+        Assert.Contains("[REDACTED]", renderedStderrLogs, StringComparison.Ordinal);
+        Assert.DoesNotContain(stderrSecret, renderedStderrLogs, StringComparison.Ordinal);
+        Assert.DoesNotContain("| EX=", renderedStderrLogs, StringComparison.Ordinal);
+
+        // 2. Execution exception must redact secrets from both returned error and warning logs
+        var execLogs = new ConcurrentBag<string>();
+        var failingBridge = new SdlcGuardrailBridge(
+            Options.Create(new HaspraOptions { SdlcBundlePath = _fixture.SdlcDir }),
+            new WorkspacePathGuard(new HaspraPathProvider(_fixture.DataDir)),
+            new CapturingLogger<SdlcGuardrailBridge>(execLogs))
+        {
+            NodeExecutable = Path.Combine(_fixture.TempRoot, $"missing_node_{execSecret}.exe")
+        };
+
+        var execRes = await failingBridge.EvaluateAndResolveAsync(spec);
+        Assert.True(execRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.GuardrailUnavailable, execRes.Error!.ErrorCode);
+        Assert.DoesNotContain(execSecret, execRes.Error.Message, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", execRes.Error.Message, StringComparison.Ordinal);
+
+        var renderedExecLogs = string.Join("\n", execLogs);
+        Assert.DoesNotContain(execSecret, renderedExecLogs, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", renderedExecLogs, StringComparison.Ordinal);
+        Assert.DoesNotContain("| EX=", renderedExecLogs, StringComparison.Ordinal);
+    }
+
     public void Dispose() => _fixture.Dispose();
+
+    private sealed record TestAuditRequest(string WorkspaceAlias) : IRequest<Result<string>>, IMcpToolRequest
+    {
+        public string ToolName => "test_audit_tool";
+        public IReadOnlyList<string> TargetRelativePaths => [];
+    }
+
+    private sealed class InlineDbContextFactory(DbContextOptions<HaspraDbContext> options) : IDbContextFactory<HaspraDbContext>
+    {
+        public HaspraDbContext CreateDbContext() => new(options);
+    }
+
+    private sealed class ThrowingSaveChangesInterceptor(Exception exceptionToThrow) : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            throw exceptionToThrow;
+        }
+    }
+
+    private sealed class ThrowingProcessGuardFactory(string message) : IProcessGuardFactory
+    {
+        public string GuardKind => "ThrowingTestGuard";
+        public IProcessGuard CreatePerProcessGuard() => throw new InvalidOperationException(message);
+    }
+
+    private sealed class CapturingLogger<T>(ConcurrentBag<string> messages) : ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var rendered = formatter(state, exception);
+            if (exception is not null)
+            {
+                rendered += " | EX=" + exception;
+            }
+
+            messages.Add(rendered);
+        }
+    }
 
     private sealed class InlineProcessBroadcaster(Action<string, object> onEvent) : IHaspraEventBroadcaster
     {

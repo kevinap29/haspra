@@ -227,8 +227,9 @@ public sealed class LoopBreaker(
         SystemModeDto modeSnapshot,
         CancellationToken ct)
     {
+        var redactedReason = outputRedactor.Redact(tripReason);
         logger.LogWarning("LoopBreaker tripped on workspace={Workspace} tool={Tool}: {Reason}",
-            workspaceAlias, tool, tripReason);
+            workspaceAlias, tool, redactedReason);
 
         await SafeBroadcastAsync("mode_changed", modeSnapshot, ct).ConfigureAwait(false);
 
@@ -236,7 +237,6 @@ public sealed class LoopBreaker(
         var timestampUtc = DateTime.UtcNow.ToString("O");
         var requestId = Guid.NewGuid().ToString("N")[..12];
         var ws = string.IsNullOrWhiteSpace(workspaceAlias) ? "global" : workspaceAlias;
-        var redactedReason = outputRedactor.Redact(tripReason);
         var redactedCmd = outputRedactor.Redact(commandLabel);
 
         var details = new AuditEntryDetailsDto(
@@ -281,7 +281,11 @@ public sealed class LoopBreaker(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Failed to persist LOOP_BREAKER_TRIPPED audit entry.");
+            var baseEx = ex.GetBaseException();
+            logger.LogError(
+                "Failed to persist LOOP_BREAKER_TRIPPED audit entry ({ExceptionType}): {SafeMessage}",
+                baseEx.GetType().Name,
+                outputRedactor.Redact(baseEx.Message));
         }
     }
 
@@ -293,7 +297,12 @@ public sealed class LoopBreaker(
         }
         catch (Exception ex)
         {
-            logger.LogDebug(ex, "Failed to broadcast SSE event {EventName} from LoopBreaker.", eventName);
+            var baseEx = ex.GetBaseException();
+            logger.LogDebug(
+                "Failed to broadcast SSE event {EventName} from LoopBreaker ({ExceptionType}): {SafeMessage}",
+                eventName,
+                baseEx.GetType().Name,
+                outputRedactor.Redact(baseEx.Message));
         }
     }
 

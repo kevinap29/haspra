@@ -19,8 +19,7 @@ public static class OAuthEndpoints
         {
             var q = context.Request.Query;
             var sourceIp = HaspraMcpBearerAuthenticationHandler.ResolveRealClientIp(context, options.Value.TrustCloudflareHeaders);
-            var isSecure = context.Request.IsHttps ||
-                           string.Equals(context.Request.Headers["X-Forwarded-Proto"].ToString(), "https", StringComparison.OrdinalIgnoreCase);
+            var isSecure = HaspraMcpBearerAuthenticationHandler.IsSecureRequest(context);
             var cspNonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
             var result = await oauthService.StartAuthorizeAsync(
