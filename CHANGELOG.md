@@ -5,6 +5,26 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-20
+
+### Security
+- **Gate 2 strict `git status` flag allowlist (`SdlcGuardrailBridge`):** Enforced an Ordinal allowlist (`AllowedGitStatusReadOnlyFlags` plus short bundles of `s`/`b`/`z`) before `--` in `ValidateGitReadOnlyArgs`, blocking `-v`, `-vv`, `--verbose`, `-sv`, `-uv`, and unknown flags so `run_checks` cannot dump Hard Secret Denylist diffs or trigger untrusted `diff.<driver>.textconv` commands.
+- **Git defensive flags parity in `run_checks` (`ControlledProcessRunner`):** Prepended `GitContextService.BuildSafeGitArguments` (`--no-pager`, `-c core.fsmonitor=false`, `-c diff.external=`) automatically for `git` and `git.exe` invocations in `ResolveExecutableAndArguments`.
+- **Unconditional Gate 2 workspace root guard (`SecurityGateBehavior`):** Validated `pathGuard.ValidateWorkspaceRootPath(workspace.RootPath)` unconditionally on every workspace-targeted MCP request — including empty-`TargetRelativePaths` queries (`batch_search` / `git_status_diff` with `path: null`) — blocking repointed symlinks or legacy invalid rows.
+- **Canonical workspace `root_path` persistence (`DbFirstSchemaInitializer`, `WorkspaceCrudSlices`, `CliCommandHandler`):** Persisted `guard.ResolvedFullPath ?? Path.GetFullPath(...)` across initial seed, workspace create/update, and `check-config`, and added idempotent `CanonicalizeExistingWorkspacesAsync` on startup to normalize valid pre-existing symlink/junction rows on upgrade without crashing on invalid legacy rows.
+
+### Fixed
+- **Bounded guardrail stream lifecycle & Linux `EPIPE` resilience (`SdlcGuardrailBridge`):**
+  - Replaced unbounded `ReadToEndAsync()` in `InvokeSdlcGuardrailsScriptAsync` with `ReadBoundedStreamAsync` (`MaxGuardrailStreamBytes = 64 KiB`), carrying trailing UTF-16 high surrogates across 4096-char chunk boundaries, draining streams to EOF to avoid pipe deadlock, failing closed (`GuardrailUnavailable`) on oversized stdout, and tagging truncated redacted stderr logs (`[truncated at 64 KiB]`).
+  - Added non-cancellation `IOException` (`EPIPE`) handling on stdin write/flush/close for fast-exiting Linux child processes and observed `stdoutTask`/`stderrTask` cleanup before `proc.Dispose()` to prevent `UnobservedTaskException` races on timeout/cancellation.
+
+### Added
+- **SHA-256 compatible PR & `main` CI workflow (`.github/workflows/ci.yml`):** Added automated `pull_request`, `push` (`main`), and `workflow_dispatch` CI checks (`Build & Test (ubuntu-latest)`, `Build & Test (windows-latest)`, `Website Check`) using `git init --object-format=sha256` checkout with strict `EXPECTED_SHA` verification, explicit Node 22 & .NET 10 setup, job timeouts, and PR-only concurrency cancellation.
+- **Expanded security & persistence test coverage:** Added 30 regression and integration tests across `GuardrailAndProcessRunnerTests` and `MediatorAndDatabaseTests` (total suite: **597/597 passing**), covering `git status` flag allowlist/blocklist, negative-control `core.fsmonitor` blocking, 64 KiB / surrogate-boundary stream caps, fast-exit `EPIPE` & timeout cleanup, symlink/junction canonicalization across seed/create/update/upgrade, empty-path `SecurityGateBehavior` rejection, and file/dangling symlink rejection (`<InternalsVisibleTo Include="Haspra.Tests" />` added to `Haspra.Security.csproj`).
+
+### Changed
+- **Release version bump (`v1.0.2`):** Updated `HaspraVersion.FallbackVersion`, website metadata (`APP_VERSION`, `package.json`, static demo), and the bilingual `/changelog` catalog to `v1.0.2`.
+
 ## [1.0.1] - 2026-12-20
 
 ### Security
@@ -35,5 +55,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.0.2]: https://github.com/kevinap29/haspra/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/kevinap29/haspra/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/kevinap29/haspra/releases/tag/v1.0.0

@@ -48,11 +48,139 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.0.2',
+		version: 'v1.0.2',
+		date: '2026-12-20',
+		tests: '597/597',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.2`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.1...v1.0.2`,
+		compareLabel: 'v1.0.1...v1.0.2',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.0.2/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Defense-in-Depth Security Hardening, Canonical Workspace Paths & SHA-256 PR CI',
+			id: 'Penguatan Keamanan Berlapis, Kanonisasi Path Workspace & CI PR SHA-256'
+		},
+		groups: [
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: 'Gate 2 strict `git status` flag allowlist (`SdlcGuardrailBridge`):',
+							id: 'Daftar izin flag `git status` ketat di Gate 2 (`SdlcGuardrailBridge`):'
+						},
+						text: {
+							en: 'Enforced an Ordinal allowlist (`AllowedGitStatusReadOnlyFlags` plus short bundles of `s`/`b`/`z`) before `--` in `ValidateGitReadOnlyArgs`, blocking `-v`, `-vv`, `--verbose`, `-sv`, `-uv`, and unknown flags so `run_checks` cannot dump Hard Secret Denylist diffs or trigger untrusted `diff.<driver>.textconv` commands.',
+							id: 'Menerapkan allowlist Ordinal (`AllowedGitStatusReadOnlyFlags` ditambah gabungan flag pendek `s`/`b`/`z`) sebelum `--` di `ValidateGitReadOnlyArgs`, memblokir `-v`, `-vv`, `--verbose`, `-sv`, `-uv`, dan flag tak dikenal agar `run_checks` tidak dapat membuang diff Hard Secret Denylist atau memicu perintah `diff.<driver>.textconv` tak tepercaya.'
+						}
+					},
+					{
+						lead: {
+							en: 'Git defensive flags parity in `run_checks` (`ControlledProcessRunner`):',
+							id: 'Paritas flag defensif Git pada `run_checks` (`ControlledProcessRunner`):'
+						},
+						text: {
+							en: 'Prepended `GitContextService.BuildSafeGitArguments` (`--no-pager`, `-c core.fsmonitor=false`, `-c diff.external=`) automatically for `git` and `git.exe` invocations in `ResolveExecutableAndArguments`.',
+							id: 'Menyisipkan `GitContextService.BuildSafeGitArguments` (`--no-pager`, `-c core.fsmonitor=false`, `-c diff.external=`) secara otomatis di awal argumen untuk pemanggilan `git` dan `git.exe` pada `ResolveExecutableAndArguments`.'
+						}
+					},
+					{
+						lead: {
+							en: 'Unconditional Gate 2 workspace root guard (`SecurityGateBehavior`):',
+							id: 'Validasi akar workspace Gate 2 tanpa syarat (`SecurityGateBehavior`):'
+						},
+						text: {
+							en: 'Validated `pathGuard.ValidateWorkspaceRootPath(workspace.RootPath)` unconditionally on every workspace-targeted MCP request — including empty-`TargetRelativePaths` queries (`batch_search` / `git_status_diff` with `path: null`) — blocking repointed symlinks or legacy invalid rows.',
+							id: 'Memvalidasi `pathGuard.ValidateWorkspaceRootPath(workspace.RootPath)` tanpa syarat pada setiap permintaan MCP bertarget workspace — termasuk kueri dengan `TargetRelativePaths` kosong (`batch_search` / `git_status_diff` dengan `path: null`) — untuk memblokir symlink yang diarahkan ulang atau baris lama yang tidak valid.'
+						}
+					},
+					{
+						lead: {
+							en: 'Canonical workspace `root_path` persistence (`DbFirstSchemaInitializer`, `WorkspaceCrudSlices`, `CliCommandHandler`):',
+							id: 'Persistensi `root_path` workspace kanonis (`DbFirstSchemaInitializer`, `WorkspaceCrudSlices`, `CliCommandHandler`):'
+						},
+						text: {
+							en: 'Persisted `guard.ResolvedFullPath ?? Path.GetFullPath(...)` across initial seed, workspace create/update, and `check-config`, and added idempotent `CanonicalizeExistingWorkspacesAsync` on startup to normalize valid pre-existing symlink/junction rows on upgrade without crashing on invalid legacy rows.',
+							id: 'Menyimpan `guard.ResolvedFullPath ?? Path.GetFullPath(...)` pada seed awal, pembuatan/pembaruan workspace, dan `check-config`, serta menambahkan `CanonicalizeExistingWorkspacesAsync` yang idempoten saat startup untuk menormalisasi baris symlink/junction lama yang valid saat upgrade tanpa crash pada baris lama yang tidak valid.'
+						}
+					}
+				]
+			},
+			{
+				category: 'fixed',
+				items: [
+					{
+						lead: {
+							en: 'Bounded guardrail stream lifecycle & Linux `EPIPE` resilience (`SdlcGuardrailBridge`):',
+							id: 'Siklus hidup stream guardrail terbatas & ketahanan `EPIPE` Linux (`SdlcGuardrailBridge`):'
+						},
+						text: {
+							en: 'Hardened guardrail subprocess stdio streaming, truncation reporting, and teardown lifecycle across platforms:',
+							id: 'Memperkuat streaming stdio subproses guardrail, pelaporan pemotongan output, dan siklus pembersihan lintas platform:'
+						},
+						subItems: [
+							{
+								en: 'Replaced unbounded `ReadToEndAsync()` in `InvokeSdlcGuardrailsScriptAsync` with `ReadBoundedStreamAsync` (`MaxGuardrailStreamBytes = 64 KiB`), carrying trailing UTF-16 high surrogates across 4096-char chunk boundaries, draining streams to EOF to avoid pipe deadlock, failing closed (`GuardrailUnavailable`) on oversized stdout, and tagging truncated redacted stderr logs (`[truncated at 64 KiB]`).',
+								id: 'Mengganti `ReadToEndAsync()` tanpa batas di `InvokeSdlcGuardrailsScriptAsync` dengan `ReadBoundedStreamAsync` (`MaxGuardrailStreamBytes = 64 KiB`), menjaga high surrogate UTF-16 di batas potongan 4096 karakter, menguras stream hingga EOF untuk mencegah pipe deadlock, gagal secara fail-closed (`GuardrailUnavailable`) saat stdout melampaui batas, serta menandai log stderr tersaring yang terpotong (`[truncated at 64 KiB]`).'
+							},
+							{
+								en: 'Added non-cancellation `IOException` (`EPIPE`) handling on stdin write/flush/close for fast-exiting Linux child processes and observed `stdoutTask`/`stderrTask` cleanup before `proc.Dispose()` to prevent `UnobservedTaskException` races on timeout/cancellation.',
+								id: 'Menambahkan penanganan `IOException` non-pembatalan (`EPIPE`) pada penulisan/flush/penutupan stdin untuk subproses Linux yang keluar cepat serta pembersihan `stdoutTask`/`stderrTask` teramati sebelum `proc.Dispose()` guna mencegah race `UnobservedTaskException` saat timeout atau pembatalan.'
+							}
+						]
+					}
+				]
+			},
+			{
+				category: 'added',
+				items: [
+					{
+						lead: {
+							en: 'SHA-256 compatible PR & `main` CI workflow (`.github/workflows/ci.yml`):',
+							id: 'Workflow CI PR & `main` kompatibel SHA-256 (`.github/workflows/ci.yml`):'
+						},
+						text: {
+							en: 'Added automated `pull_request`, `push` (`main`), and `workflow_dispatch` CI checks (`Build & Test (ubuntu-latest)`, `Build & Test (windows-latest)`, `Website Check`) using `git init --object-format=sha256` checkout with strict `EXPECTED_SHA` verification, explicit Node 22 & .NET 10 setup, job timeouts, and PR-only concurrency cancellation.',
+							id: 'Menambahkan pemeriksaan CI otomatis untuk `pull_request`, `push` (`main`), dan `workflow_dispatch` (`Build & Test (ubuntu-latest)`, `Build & Test (windows-latest)`, `Website Check`) memakai checkout `git init --object-format=sha256` dengan verifikasi `EXPECTED_SHA` ketat, pengaturan eksplisit Node 22 & .NET 10, batas waktu job, serta pembatalan konkurensi khusus PR.'
+						}
+					},
+					{
+						lead: {
+							en: 'Expanded security & persistence test coverage:',
+							id: 'Perluasan cakupan tes keamanan & persistensi:'
+						},
+						text: {
+							en: 'Added 30 regression and integration tests across `GuardrailAndProcessRunnerTests` and `MediatorAndDatabaseTests` (total suite: `597/597 passing`), covering `git status` flag allowlist/blocklist, negative-control `core.fsmonitor` blocking, 64 KiB / surrogate-boundary stream caps, fast-exit `EPIPE` & timeout cleanup, symlink/junction canonicalization across seed/create/update/upgrade, empty-path `SecurityGateBehavior` rejection, and file/dangling symlink rejection (`<InternalsVisibleTo Include="Haspra.Tests" />` added to `Haspra.Security.csproj`).',
+							id: 'Menambahkan 30 tes regresi dan integrasi pada `GuardrailAndProcessRunnerTests` dan `MediatorAndDatabaseTests` (total suite: `597/597 lolos`), mencakup allowlist/blocklist flag `git status`, pemblokiran kontrol negatif `core.fsmonitor`, batas stream 64 KiB / batas surrogate, penanganan fast-exit `EPIPE` & pembersihan timeout, kanonisasi symlink/junction di seed/create/update/upgrade, penolakan `SecurityGateBehavior` untuk path kosong, serta penolakan symlink file/menggantung (`<InternalsVisibleTo Include="Haspra.Tests" />` ditambahkan ke `Haspra.Security.csproj`).'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Release version bump (`v1.0.2`):',
+							id: 'Pembaruan versi rilis (`v1.0.2`):'
+						},
+						text: {
+							en: 'Updated `HaspraVersion.FallbackVersion`, website metadata (`APP_VERSION`, `package.json`, static demo), and the bilingual `/changelog` catalog to `v1.0.2`.',
+							id: 'Memperbarui `HaspraVersion.FallbackVersion`, metadata situs web (`APP_VERSION`, `package.json`, demo statis), serta katalog dwibahasa `/changelog` ke `v1.0.2`.'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.0.1',
 		version: 'v1.0.1',
 		date: '2026-12-20',
 		tests: '567/567',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.1`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.0...v1.0.1`,
 		compareLabel: 'v1.0.0...v1.0.1',
