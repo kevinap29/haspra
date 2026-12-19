@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Haspra.Core\Haspra.Core.csproj" />
+    <InternalsVisibleTo Include="Haspra.Tests" />
   </ItemGroup>
 
   <ItemGroup>

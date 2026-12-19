@@ -202,7 +202,8 @@ public sealed class CreateWorkspaceHandler(
             return Result<WorkspaceDto>.Failure(guard.Error!);
         }
 
-        if (!Directory.Exists(rootPath))
+        var canonicalPath = guard.ResolvedFullPath ?? Path.GetFullPath(rootPath);
+        if (!Directory.Exists(canonicalPath))
         {
             return Result<WorkspaceDto>.Failure(
                 HaspraErrorCodes.PathNotFound,
@@ -210,7 +211,6 @@ public sealed class CreateWorkspaceHandler(
                 message: $"Workspace directory does not exist on disk: '{rootPath}'.");
         }
 
-        var canonicalPath = Path.GetFullPath(rootPath);
         var protectedBranches = WorkspaceTelemetryMapper.NormalizeProtectedBranches(request.ProtectedBranches);
         var nowUtc = DateTime.UtcNow.ToString("O");
 
@@ -275,7 +275,8 @@ public sealed class UpdateWorkspaceHandler(
             return Result<WorkspaceDto>.Failure(guard.Error!);
         }
 
-        if (!Directory.Exists(rootPath))
+        var canonicalPath = guard.ResolvedFullPath ?? Path.GetFullPath(rootPath);
+        if (!Directory.Exists(canonicalPath))
         {
             return Result<WorkspaceDto>.Failure(
                 HaspraErrorCodes.PathNotFound,
@@ -283,7 +284,6 @@ public sealed class UpdateWorkspaceHandler(
                 message: $"Workspace directory does not exist on disk: '{rootPath}'.");
         }
 
-        var canonicalPath = Path.GetFullPath(rootPath);
         var protectedBranches = WorkspaceTelemetryMapper.NormalizeProtectedBranches(request.ProtectedBranches);
 
         await using var db = await dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);

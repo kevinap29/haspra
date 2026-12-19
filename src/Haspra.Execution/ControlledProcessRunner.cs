@@ -247,6 +247,13 @@ public sealed class ControlledProcessRunner : IControlledProcessRunner
             return Result<(string, IReadOnlyList<string>)>.Success((nodeExe, wrappedArgs));
         }
 
+        if (executable.Equals("git", StringComparison.OrdinalIgnoreCase) ||
+            executable.Equals("git.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<(string, IReadOnlyList<string>)>.Success(
+                (executable, GitContextService.BuildSafeGitArguments(arguments)));
+        }
+
         return Result<(string, IReadOnlyList<string>)>.Success((executable, arguments));
     }
 
