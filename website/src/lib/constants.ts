@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.0.2';
+export const APP_VERSION = 'v1.0.3';
 
 export const SITE_ORIGIN = 'https://kevinap29.github.io';
 export const SITE_BASE_URL = 'https://kevinap29.github.io/haspra';

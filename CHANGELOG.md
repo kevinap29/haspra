@@ -5,6 +5,24 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-12-20
+
+### Security
+- **Outline extractor ReDoS & unbounded read hardening (`OutlineExtractor`):**
+  - Rewrote all 9 `[GeneratedRegex]` patterns with `RegexOptions.CultureInvariant`, `matchTimeoutMilliseconds: 100`, atomic whitespace groups (`(?>[ \t]*)` / `(?>[ \t]+)`), and non-backtracking C# modifier/return-type matching to eliminate catastrophic backtracking on whitespace-heavy lines while preserving interface methods, generic comma return types, and `partial` declarations (with statement-keyword false-positive guards).
+  - Routed every match through `TryMatchSafe` (`MaxRegexLineChars = 4,096` guard + fail-closed `RegexMatchTimeoutException` catch) and replaced unbounded `File.ReadAllLinesAsync` with surrogate-pair-safe, UTF-8 byte-bounded chunked streaming (`ReadBoundedLinesAsync`, default `2 MiB` cap, `MaxOutlineLineChars = 32,768`).
+- **GitHub Actions supply-chain commit SHA pinning (`.github/workflows/ci.yml`, `release.yml`, `pages.yml`):** Pinned all 12 `uses:` references (8 unique actions, including `softprops/action-gh-release` under `contents: write`) to verified 40-char commit SHAs resolved live from upstream tags with trailing patch-version comments (`# vX.Y.Z`).
+
+### Fixed
+- **Chunked streaming & cumulative byte budget for `read_slices` (`ReadSlicesSlice`):** Replaced `StreamReader.ReadLineAsync` + `List<string>` accumulation with a `char[4096]` chunked UTF-8 streaming reader (surrogate-pair safe, exact `\r`/`\n`/`\r\n`/EOF fidelity, zero-allocation skip outside `[startLine..endLine]`) capped cumulatively across multi-slice batches at `SpillCache.MaxFileBytes` (default `2 MiB`) to prevent OOM spikes on huge single-line minified files while preserving unconditional Gate 2 path, existence, and binary checks on every slice.
+- **Bounded streaming TOCTOU verification (`AtomicEditEngine`):** Replaced unbounded `File.ReadAllBytesAsync` in `CommitAsync` Phase 1 and `ReadUtf8FileForEditAsync` with streaming bounded `ComputeBoundedFileSha256Async` (`IncrementalHash(SHA256)`, 8 KiB buffer) and `ReadBoundedFileBytesAsync`, failing fast with `ConflictModifiedOnDisk` (`retryable: true`) / `PayloadTooLarge` if a target file grows beyond `MaxEditFileBytes` (`2 MiB`) on disk.
+
+### Added
+- **Availability & TOCTOU regression tests:** Added 7 xUnit tests across `ReadOnlyToolsAndSpillTests` and `AtomicEditEngineTests` (total suite: **604/604 passing**), covering `OutlineExtractor` ReDoS resilience, bounded prefix extraction, C# symbol accuracy, `ReadSlices` CRLF/LF/surrogate chunk boundaries, single-line minified OOM cap, cumulative multi-slice cap with Gate 2 enforcement, and oversized TOCTOU conflict detection.
+
+### Changed
+- **Release version bump (`v1.0.3`):** Updated `HaspraVersion.FallbackVersion`, website metadata (`APP_VERSION`, `package.json`, static demo), and the bilingual `/changelog` catalog to `v1.0.3`.
+
 ## [1.0.2] - 2026-12-20
 
 ### Security
@@ -55,6 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.0.3]: https://github.com/kevinap29/haspra/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/kevinap29/haspra/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/kevinap29/haspra/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/kevinap29/haspra/releases/tag/v1.0.0

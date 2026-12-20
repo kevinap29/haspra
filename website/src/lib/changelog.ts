@@ -48,11 +48,119 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.0.3',
+		version: 'v1.0.3',
+		date: '2026-12-20',
+		tests: '604/604',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.3`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.2...v1.0.3`,
+		compareLabel: 'v1.0.2...v1.0.3',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.0.3/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Availability Hardening (ReDoS, Bounded Streaming I/O, TOCTOU) & CI Action SHA Pinning',
+			id: 'Penguatan Ketersediaan (ReDoS, Streaming I/O Terbatas, TOCTOU) & Pinning SHA Aksi CI'
+		},
+		groups: [
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: 'Outline extractor ReDoS & unbounded read hardening (`OutlineExtractor`):',
+							id: 'Penguatan ReDoS & pembacaan terbatas ekstraktor outline (`OutlineExtractor`):'
+						},
+						text: {
+							en: 'Eliminated catastrophic regex backtracking and unbounded file allocations when outlining adversarial or oversized source files:',
+							id: 'Menghilangkan backtracking regex katastropik dan alokasi pembacaan file tanpa batas saat mengekstrak outline file sumber yang adversial atau berukuran sangat besar:'
+						},
+						subItems: [
+							{
+								en: 'Rewrote all 9 `[GeneratedRegex]` patterns with `RegexOptions.CultureInvariant`, `matchTimeoutMilliseconds: 100`, atomic whitespace groups (`(?>[ \\t]*)` / `(?>[ \\t]+)`), and non-backtracking C# modifier/return-type matching to eliminate catastrophic backtracking on whitespace-heavy lines while preserving interface methods, generic comma return types, and `partial` declarations (with statement-keyword false-positive guards).',
+								id: 'Menulis ulang seluruh 9 pola `[GeneratedRegex]` dengan `RegexOptions.CultureInvariant`, `matchTimeoutMilliseconds: 100`, grup spasi atomik (`(?>[ \\t]*)` / `(?>[ \\t]+)`), serta pencocokan modifier/return-type C# tanpa backtracking untuk menghilangkan backtracking katastropik pada baris padat spasi sambil tetap menjaga metode interface, tipe kembalian generik berkoma, dan deklarasi `partial` (dengan penjaga false-positive kata kunci pernyataan).'
+							},
+							{
+								en: 'Routed every match through `TryMatchSafe` (`MaxRegexLineChars = 4,096` guard + fail-closed `RegexMatchTimeoutException` catch) and replaced unbounded `File.ReadAllLinesAsync` with surrogate-pair-safe, UTF-8 byte-bounded chunked streaming (`ReadBoundedLinesAsync`, default `2 MiB` cap, `MaxOutlineLineChars = 32,768`).',
+								id: 'Mengarahkan setiap pencocokan melalui `TryMatchSafe` (batas `MaxRegexLineChars = 4.096` + penangkapan fail-closed `RegexMatchTimeoutException`) dan mengganti `File.ReadAllLinesAsync` tanpa batas dengan streaming potongan berbatas byte UTF-8 yang aman terhadap surrogate pair (`ReadBoundedLinesAsync`, batas default `2 MiB`, `MaxOutlineLineChars = 32.768`).'
+							}
+						]
+					},
+					{
+						lead: {
+							en: 'GitHub Actions supply-chain commit SHA pinning (`.github/workflows/ci.yml`, `release.yml`, `pages.yml`):',
+							id: 'Pinning commit SHA rantai pasok GitHub Actions (`.github/workflows/ci.yml`, `release.yml`, `pages.yml`):'
+						},
+						text: {
+							en: 'Pinned all 12 `uses:` references (8 unique actions, including `softprops/action-gh-release` under `contents: write`) to verified 40-char commit SHAs resolved live from upstream tags with trailing patch-version comments (`# vX.Y.Z`).',
+							id: 'Mem-pin seluruh 12 referensi `uses:` (8 aksi unik, termasuk `softprops/action-gh-release` dengan izin `contents: write`) ke commit SHA 40 karakter terverifikasi yang diambil langsung dari tag upstream beserta komentar versi patch (`# vX.Y.Z`).'
+						}
+					}
+				]
+			},
+			{
+				category: 'fixed',
+				items: [
+					{
+						lead: {
+							en: 'Chunked streaming & cumulative byte budget for `read_slices` (`ReadSlicesSlice`):',
+							id: 'Streaming potongan & anggaran byte kumulatif untuk `read_slices` (`ReadSlicesSlice`):'
+						},
+						text: {
+							en: 'Replaced `StreamReader.ReadLineAsync` + `List<string>` accumulation with a `char[4096]` chunked UTF-8 streaming reader (surrogate-pair safe, exact `\\r`/`\\n`/`\\r\\n`/EOF fidelity, zero-allocation skip outside `[startLine..endLine]`) capped cumulatively across multi-slice batches at `SpillCache.MaxFileBytes` (default `2 MiB`) to prevent OOM spikes on huge single-line minified files while preserving unconditional Gate 2 path, existence, and binary checks on every slice.',
+							id: 'Mengganti `StreamReader.ReadLineAsync` + akumulasi `List<string>` dengan pembaca streaming UTF-8 potongan `char[4096]` (aman terhadap surrogate pair, akurasi `\\r`/`\\n`/`\\r\\n`/EOF yang tepat, lewati tanpa alokasi di luar `[startLine..endLine]`) dengan batas kumulatif lintas batch multi-slice pada `SpillCache.MaxFileBytes` (default `2 MiB`) guna mencegah lonjakan OOM pada file minified satu baris berukuran besar sambil tetap menjaga validasi path Gate 2, keberadaan file, dan deteksi biner tanpa syarat pada setiap slice.'
+						}
+					},
+					{
+						lead: {
+							en: 'Bounded streaming TOCTOU verification (`AtomicEditEngine`):',
+							id: 'Verifikasi TOCTOU streaming terbatas (`AtomicEditEngine`):'
+						},
+						text: {
+							en: 'Replaced unbounded `File.ReadAllBytesAsync` in `CommitAsync` Phase 1 and `ReadUtf8FileForEditAsync` with streaming bounded `ComputeBoundedFileSha256Async` (`IncrementalHash(SHA256)`, 8 KiB buffer) and `ReadBoundedFileBytesAsync`, failing fast with `ConflictModifiedOnDisk` (`retryable: true`) / `PayloadTooLarge` if a target file grows beyond `MaxEditFileBytes` (`2 MiB`) on disk.',
+							id: 'Mengganti `File.ReadAllBytesAsync` tanpa batas pada `CommitAsync` Fase 1 dan `ReadUtf8FileForEditAsync` dengan `ComputeBoundedFileSha256Async` streaming terbatas (`IncrementalHash(SHA256)`, buffer 8 KiB) dan `ReadBoundedFileBytesAsync`, gagal cepat dengan `ConflictModifiedOnDisk` (`retryable: true`) / `PayloadTooLarge` apabila file target membesar melampaui `MaxEditFileBytes` (`2 MiB`) di disk.'
+						}
+					}
+				]
+			},
+			{
+				category: 'added',
+				items: [
+					{
+						lead: {
+							en: 'Availability & TOCTOU regression tests:',
+							id: 'Tes regresi ketersediaan & TOCTOU:'
+						},
+						text: {
+							en: 'Added 7 xUnit tests across `ReadOnlyToolsAndSpillTests` and `AtomicEditEngineTests` (total suite: `604/604 passing`), covering `OutlineExtractor` ReDoS resilience, bounded prefix extraction, C# symbol accuracy, `ReadSlices` CRLF/LF/surrogate chunk boundaries, single-line minified OOM cap, cumulative multi-slice cap with Gate 2 enforcement, and oversized TOCTOU conflict detection.',
+							id: 'Menambahkan 7 tes xUnit pada `ReadOnlyToolsAndSpillTests` dan `AtomicEditEngineTests` (total suite: `604/604 lolos`), mencakup ketahanan ReDoS `OutlineExtractor`, ekstraksi prefiks terbatas, akurasi simbol C#, batas potongan CRLF/LF/surrogate `ReadSlices`, batas OOM file minified satu baris, batas kumulatif multi-slice dengan penegakan Gate 2, serta deteksi konflik TOCTOU untuk file melampaui batas ukuran.'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Release version bump (`v1.0.3`):',
+							id: 'Pembaruan versi rilis (`v1.0.3`):'
+						},
+						text: {
+							en: 'Updated `HaspraVersion.FallbackVersion`, website metadata (`APP_VERSION`, `package.json`, static demo), and the bilingual `/changelog` catalog to `v1.0.3`.',
+							id: 'Memperbarui `HaspraVersion.FallbackVersion`, metadata situs web (`APP_VERSION`, `package.json`, demo statis), serta katalog dwibahasa `/changelog` ke `v1.0.3`.'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.0.2',
 		version: 'v1.0.2',
 		date: '2026-12-20',
 		tests: '597/597',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.2`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.1...v1.0.2`,
 		compareLabel: 'v1.0.1...v1.0.2',
