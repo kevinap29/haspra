@@ -132,7 +132,13 @@ public sealed class ReadSlicesHandler(
             return Result<ReadSlicesOutput>.Failure(HaspraErrorCodes.WorkspaceNotFound, 2, $"Workspace '{request.Workspace}' not found.");
         }
 
-        var chunks = new List<ReadSliceChunkDto>();
+        var maxFileBytes = options.Value.SpillCache.MaxFileBytes;
+        var maxTotalCaptureBytes = Math.Max((long)maxInlineBytes + 1, maxFileBytes);
+        var remainingCaptureBytes = maxTotalCaptureBytes;
+        long combinedBytesEstimate = 0;
+        var anySliceCapped = false;
+
+        var chunks = new List<ReadSliceChunkDto>(request.Slices!.Count);
         var combinedBuilder = new StringBuilder();
 
         foreach (var sliceReq in request.Slices!)
@@ -157,25 +163,65 @@ public sealed class ReadSlicesHandler(
                     message: $"Binary or non-UTF-8 file is unsupported: '{sliceReq.Path}'.");
             }
 
-            var (selected, clampedStart, clampedEnd, totalLines) =
-                await ReadLineRangeStreamingAsync(fullPath, sliceReq.StartLine, sliceReq.EndLine, ct).ConfigureAwait(false);
+            if (remainingCaptureBytes <= 0)
+            {
+                anySliceCapped = true;
+                chunks.Add(new ReadSliceChunkDto(
+                    Source: guard.NormalizedRelativePath!,
+                    StartLine: sliceReq.StartLine,
+                    EndLine: sliceReq.StartLine,
+                    TotalLines: 0,
+                    Content: string.Empty));
+                continue;
+            }
+
+            var (selected, clampedStart, clampedEnd, totalLines, _, truncatedByBudget) =
+                await ReadLineRangeStreamingAsync(fullPath, sliceReq.StartLine, sliceReq.EndLine, remainingCaptureBytes, ct)
+                    .ConfigureAwait(false);
+
+            anySliceCapped |= truncatedByBudget;
 
             var redacted = outputRedactor.Redact(selected);
+            var header = outputRedactor.Redact($"--- {guard.NormalizedRelativePath} ({clampedStart}-{clampedEnd}/{totalLines}) ---\n");
+            var entryBytes = (long)Encoding.UTF8.GetByteCount(header) + Encoding.UTF8.GetByteCount(redacted) + 1;
+
+            remainingCaptureBytes = Math.Max(0, remainingCaptureBytes - entryBytes);
+            combinedBytesEstimate += entryBytes;
+
             chunks.Add(new ReadSliceChunkDto(
                 Source: guard.NormalizedRelativePath!,
                 StartLine: clampedStart,
                 EndLine: clampedEnd,
                 TotalLines: totalLines,
-                Content: redacted));
+                Content: combinedBytesEstimate <= maxInlineBytes && !anySliceCapped ? redacted : string.Empty));
 
-            combinedBuilder.AppendLine($"--- {guard.NormalizedRelativePath} ({clampedStart}-{clampedEnd}/{totalLines}) ---");
-            combinedBuilder.AppendLine(redacted);
+            combinedBuilder.Append(header);
+            combinedBuilder.Append(redacted);
+            combinedBuilder.Append('\n');
         }
 
         var fullCombined = combinedBuilder.ToString();
         var totalBudget = await spillCacheStore.ApplyBudgetAsync(fullCombined, ct).ConfigureAwait(false);
         if (!totalBudget.Truncated)
         {
+            if (anySliceCapped)
+            {
+                var cappedChunk = new ReadSliceChunkDto(
+                    Source: chunks.Count == 1 ? chunks[0].Source : "combined_slices",
+                    StartLine: chunks[0].StartLine,
+                    EndLine: chunks[^1].EndLine,
+                    TotalLines: totalBudget.TotalLines,
+                    Content: totalBudget.InlineText);
+
+                return Result<ReadSlicesOutput>.Success(new ReadSlicesOutput(
+                    Chunks: [cappedChunk],
+                    Truncated: true,
+                    SpillId: null,
+                    TotalLines: totalBudget.TotalLines,
+                    TotalBytes: totalBudget.TotalBytes,
+                    Hint: "Requested slice exceeded SpillCache.MaxFileBytes capture budget and was truncated."));
+            }
+
             return Result<ReadSlicesOutput>.Success(new ReadSlicesOutput(chunks, false));
         }
 
@@ -195,34 +241,231 @@ public sealed class ReadSlicesHandler(
             Hint: "Use read_slices with spillId + startLine/endLine"));
     }
 
-    private static async Task<(string Content, int ClampedStart, int ClampedEnd, int TotalLines)> ReadLineRangeStreamingAsync(
+    internal static async Task<(string Content, int ClampedStart, int ClampedEnd, int TotalLines, long CapturedBytes, bool TruncatedByBudget)> ReadLineRangeStreamingAsync(
         string fullPath,
         int startLine,
         int endLine,
+        long maxCaptureBytes,
         CancellationToken ct)
     {
-        var selectedLines = new List<string>();
-        var totalLines = 0;
+        var contentBuilder = new StringBuilder();
+        var buffer = new char[4096];
+
+        var completedLines = 0;
+        var currentLine = 1;
+        var hasCharsInCurrentLine = false;
+        var pendingCr = false;
+        char? pendingHighSurrogate = null;
+
+        var currentLineStartedInOutput = false;
+        var selectedLinesStarted = 0;
+        var lastSelectedLineNumber = 0;
+        long capturedBytes = 0;
+        var truncatedByBudget = false;
+        var sawStartOfNextUnwrittenLine = false;
+
+        bool TryEnsureSelectedLineStarted()
+        {
+            if (currentLineStartedInOutput)
+            {
+                return true;
+            }
+
+            if (selectedLinesStarted > 0)
+            {
+                if (capturedBytes + 1 > maxCaptureBytes)
+                {
+                    truncatedByBudget = true;
+                    sawStartOfNextUnwrittenLine = true;
+                    return false;
+                }
+
+                contentBuilder.Append('\n');
+                capturedBytes += 1;
+            }
+
+            currentLineStartedInOutput = true;
+            selectedLinesStarted++;
+            lastSelectedLineNumber = currentLine;
+            return true;
+        }
+
+        bool TryProcessScalar(char highOrBmp, char? lowSurrogate, int utf8Bytes)
+        {
+            pendingCr = false;
+
+            if (currentLine >= startLine && currentLine <= endLine)
+            {
+                var sepBytes = !currentLineStartedInOutput && selectedLinesStarted > 0 ? 1 : 0;
+                if (capturedBytes + sepBytes + utf8Bytes > maxCaptureBytes)
+                {
+                    truncatedByBudget = true;
+                    sawStartOfNextUnwrittenLine = true;
+                    return false;
+                }
+
+                if (!TryEnsureSelectedLineStarted())
+                {
+                    return false;
+                }
+
+                contentBuilder.Append(highOrBmp);
+                if (lowSurrogate.HasValue)
+                {
+                    contentBuilder.Append(lowSurrogate.Value);
+                }
+
+                capturedBytes += utf8Bytes;
+            }
+
+            hasCharsInCurrentLine = true;
+            return true;
+        }
+
+        bool TryProcessLineTerminator(bool isCr)
+        {
+            if (currentLine >= startLine && currentLine <= endLine)
+            {
+                if (!TryEnsureSelectedLineStarted())
+                {
+                    return false;
+                }
+            }
+
+            completedLines++;
+            currentLine++;
+            hasCharsInCurrentLine = false;
+            currentLineStartedInOutput = false;
+            pendingCr = isCr;
+            return true;
+        }
 
         await using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 8192, useAsync: true);
         using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
 
-        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        while (!truncatedByBudget)
         {
-            totalLines++;
-            if (totalLines >= startLine && totalLines <= endLine)
+            ct.ThrowIfCancellationRequested();
+            var read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            if (read == 0)
             {
-                selectedLines.Add(line);
+                if (pendingHighSurrogate.HasValue)
+                {
+                    var lone = pendingHighSurrogate.Value;
+                    pendingHighSurrogate = null;
+                    TryProcessScalar(lone, null, 3);
+                }
+                break;
             }
+
+            var i = 0;
+            if (pendingHighSurrogate.HasValue)
+            {
+                var high = pendingHighSurrogate.Value;
+                pendingHighSurrogate = null;
+
+                if (char.IsLowSurrogate(buffer[0]))
+                {
+                    var low = buffer[0];
+                    i = 1;
+                    if (!TryProcessScalar(high, low, 4))
+                    {
+                        break;
+                    }
+                }
+                else
+                {
+                    if (!TryProcessScalar(high, null, 3))
+                    {
+                        break;
+                    }
+                }
+            }
+
+            for (; i < read; i++)
+            {
+                var ch = buffer[i];
+
+                if (char.IsHighSurrogate(ch))
+                {
+                    if (i + 1 < read)
+                    {
+                        if (char.IsLowSurrogate(buffer[i + 1]))
+                        {
+                            if (!TryProcessScalar(ch, buffer[i + 1], 4))
+                            {
+                                break;
+                            }
+                            i++;
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        if (currentLine >= startLine && currentLine <= endLine)
+                        {
+                            var sepBytes = !currentLineStartedInOutput && selectedLinesStarted > 0 ? 1 : 0;
+                            if (capturedBytes + sepBytes + 4 > maxCaptureBytes)
+                            {
+                                truncatedByBudget = true;
+                                sawStartOfNextUnwrittenLine = true;
+                                break;
+                            }
+                        }
+
+                        pendingHighSurrogate = ch;
+                        continue;
+                    }
+                }
+
+                if (ch == '\r')
+                {
+                    if (!TryProcessLineTerminator(isCr: true))
+                    {
+                        break;
+                    }
+                    continue;
+                }
+
+                if (ch == '\n')
+                {
+                    if (pendingCr)
+                    {
+                        pendingCr = false;
+                        continue;
+                    }
+
+                    if (!TryProcessLineTerminator(isCr: false))
+                    {
+                        break;
+                    }
+                    continue;
+                }
+
+                var charBytes = ch <= 0x7F ? 1 : (ch <= 0x7FF ? 2 : 3);
+                if (!TryProcessScalar(ch, null, charBytes))
+                {
+                    break;
+                }
+            }
+        }
+
+        var totalLines = completedLines + (hasCharsInCurrentLine ? 1 : 0);
+        if (truncatedByBudget && sawStartOfNextUnwrittenLine)
+        {
+            totalLines = Math.Max(totalLines, currentLine);
         }
 
         if (totalLines == 0)
         {
-            return (string.Empty, 1, 1, 0);
+            return (string.Empty, 1, 1, 0, 0, false);
         }
 
         var clampedStart = Math.Clamp(startLine, 1, totalLines);
-        var clampedEnd = Math.Clamp(endLine, clampedStart, totalLines);
-        return (string.Join("\n", selectedLines), clampedStart, clampedEnd, totalLines);
+        var clampedEnd = truncatedByBudget
+            ? Math.Clamp(lastSelectedLineNumber > 0 ? lastSelectedLineNumber : currentLine, clampedStart, totalLines)
+            : Math.Clamp(endLine, clampedStart, totalLines);
+
+        return (contentBuilder.ToString(), clampedStart, clampedEnd, totalLines, capturedBytes, truncatedByBudget);
     }
 }

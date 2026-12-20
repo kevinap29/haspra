@@ -215,8 +215,16 @@ public sealed class AtomicEditEngine(
                             retryable: true);
                     }
 
-                    var currentBytes = await File.ReadAllBytesAsync(fullPath, ct).ConfigureAwait(false);
-                    var currentHash = ComputeSha256Hash(currentBytes);
+                    var (exceededLimit, currentHash) = await ComputeBoundedFileSha256Async(fullPath, MaxEditFileBytes, ct).ConfigureAwait(false);
+                    if (exceededLimit)
+                    {
+                        return Result<AtomicEditCommitResult>.Failure(
+                            HaspraErrorCodes.ConflictModifiedOnDisk,
+                            5,
+                            $"TOCTOU conflict: '{file.RelativePath}' exceeds MaxEditFileBytes ({MaxEditFileBytes} bytes) on disk while waiting for approval.",
+                            retryable: true);
+                    }
+
                     if (!string.Equals(currentHash, file.BaseFileHash, StringComparison.Ordinal))
                     {
                         return Result<AtomicEditCommitResult>.Failure(
@@ -729,8 +737,8 @@ public sealed class AtomicEditEngine(
                 $"Binary or non-UTF-8 file is unsupported: '{relPath}'.");
         }
 
-        var rawBytes = await File.ReadAllBytesAsync(fullPath, ct).ConfigureAwait(false);
-        if (rawBytes.Length > MaxEditFileBytes)
+        var (exceededLimit, rawBytes) = await ReadBoundedFileBytesAsync(fullPath, MaxEditFileBytes, ct).ConfigureAwait(false);
+        if (exceededLimit || rawBytes is null)
         {
             return Result<ExistingUtf8File>.Failure(
                 HaspraErrorCodes.PayloadTooLarge,
@@ -1055,6 +1063,92 @@ public sealed class AtomicEditEngine(
 
     private static string ComputeSha256Hash(byte[] bytes) =>
         $"sha256:{Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()}";
+
+    private static async Task<(bool ExceededLimit, string? Hash)> ComputeBoundedFileSha256Async(
+        string fullPath,
+        long maxBytes,
+        CancellationToken ct)
+    {
+        await using var fs = new FileStream(
+            fullPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite,
+            bufferSize: 8192,
+            useAsync: true);
+
+        if (fs.CanSeek && fs.Length > maxBytes)
+        {
+            return (true, null);
+        }
+
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[8192];
+        long totalRead = 0;
+
+        while (true)
+        {
+            var read = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                return (true, null);
+            }
+
+            hasher.AppendData(buffer, 0, read);
+        }
+
+        var hashHex = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+        return (false, $"sha256:{hashHex}");
+    }
+
+    private static async Task<(bool ExceededLimit, byte[]? Bytes)> ReadBoundedFileBytesAsync(
+        string fullPath,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        await using var fs = new FileStream(
+            fullPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite,
+            bufferSize: 8192,
+            useAsync: true);
+
+        if (fs.CanSeek && fs.Length > maxBytes)
+        {
+            return (true, null);
+        }
+
+        var initialCapacity = fs.CanSeek ? (int)Math.Min(fs.Length, maxBytes) : 8192;
+        using var ms = new MemoryStream(initialCapacity);
+        var buffer = new byte[8192];
+        long totalRead = 0;
+
+        while (true)
+        {
+            var read = await fs.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBytes)
+            {
+                return (true, null);
+            }
+
+            ms.Write(buffer, 0, read);
+        }
+
+        return (false, ms.ToArray());
+    }
 
     private static async Task MoveOverwriteWithRetryAsync(string tempPath, string destPath, CancellationToken ct)
     {
