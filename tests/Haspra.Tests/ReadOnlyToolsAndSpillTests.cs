@@ -889,6 +889,378 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Managed fallback regex scan took too long: {sw.Elapsed}");
     }
 
+    [Fact]
+    public async Task OutlineExtractor_ExtractsCSharpAndMultiLanguageSymbols_WithoutStatementFalsePositives()
+    {
+        var csPath = Path.Combine(_fixture.WorkspaceDir, "RichSample.cs");
+        await File.WriteAllTextAsync(csPath, """
+            namespace Demo;
+
+            public interface IWorker
+            {
+                Task<Result<OutlineFileDto>> ExtractOutlineAsync(string path);
+            }
+
+            public record ItemDto(int Id);
+            public struct Point { public int X; }
+            public enum Mode { Fast, Safe }
+
+            public sealed partial class WorkerService : IWorker
+            {
+                private static partial Regex PatternRegex();
+
+                public async Task<string> RunAsync(int id)
+                {
+                    if (Check(id))
+                        return Foo(id);
+                    else Fallback(id);
+                    await Bar(id);
+                    throw BuildError(id);
+                    yield Helper(id);
+                    new InnerWorker(id);
+                    switch (id)
+                    {
+                        case MatchItem(1):
+                            break;
+                    }
+                    return "ok";
+                }
+
+                public Dictionary<string, List<int>> GetMap(string key)
+                {
+                    return new Dictionary<string, List<int>>();
+                }
+            }
+            """, new UTF8Encoding(false));
+
+        var tsPath = Path.Combine(_fixture.WorkspaceDir, "sample.ts");
+        await File.WriteAllTextAsync(tsPath, """
+            export interface User { id: string; }
+            export class Client {
+                run() {}
+            }
+            export async function fetchAll() { return []; }
+            export const compute = async (x: number) => x + 1;
+            """, new UTF8Encoding(false));
+
+        var pyPath = Path.Combine(_fixture.WorkspaceDir, "sample.py");
+        await File.WriteAllTextAsync(pyPath, """
+            class Processor:
+                def run(self):
+                    return 1
+
+                async def fetch(self):
+                    return 2
+            """, new UTF8Encoding(false));
+
+        var sqlPath = Path.Combine(_fixture.WorkspaceDir, "schema.sql");
+        await File.WriteAllTextAsync(sqlPath, """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY
+            );
+            CREATE OR REPLACE VIEW active_users AS SELECT id FROM users;
+            """, new UTF8Encoding(false));
+
+        var yamlPath = Path.Combine(_fixture.WorkspaceDir, "config.yaml");
+        await File.WriteAllTextAsync(yamlPath, "service: haspra\nversion: 1.0.3\n", new UTF8Encoding(false));
+
+        var htmlPath = Path.Combine(_fixture.WorkspaceDir, "page.svelte");
+        await File.WriteAllTextAsync(htmlPath, "<script>\nconst x = 1;\n</script>\n<section>\n<p>hi</p>\n</section>\n", new UTF8Encoding(false));
+
+        var extractor = new OutlineExtractor();
+
+        var csRes = await extractor.ExtractOutlineAsync(_fixture.WorkspaceDir, "RichSample.cs", csPath);
+        Assert.True(csRes.IsSuccess, csRes.Error?.Message);
+        var csSyms = csRes.Value!.Symbols;
+        Assert.Contains(csSyms, s => s.Name == "IWorker" && s.Kind == "interface");
+        Assert.Contains(csSyms, s => s.Name == "ItemDto" && s.Kind == "record");
+        Assert.Contains(csSyms, s => s.Name == "Point" && s.Kind == "struct");
+        Assert.Contains(csSyms, s => s.Name == "Mode" && s.Kind == "enum");
+        Assert.Contains(csSyms, s => s.Name == "WorkerService" && s.Kind == "class");
+        Assert.Contains(csSyms, s => s.Name == "ExtractOutlineAsync" && s.Kind == "method");
+        Assert.Contains(csSyms, s => s.Name == "PatternRegex" && s.Kind == "method");
+        Assert.Contains(csSyms, s => s.Name == "RunAsync" && s.Kind == "method");
+        Assert.Contains(csSyms, s => s.Name == "GetMap" && s.Kind == "method");
+
+        foreach (var falsePositive in new[] { "Foo", "Bar", "BuildError", "Helper", "InnerWorker", "Check", "Fallback", "MatchItem", "if" })
+        {
+            Assert.DoesNotContain(csSyms, s => s.Name == falsePositive);
+        }
+
+        var tsRes = await extractor.ExtractOutlineAsync(_fixture.WorkspaceDir, "sample.ts", tsPath);
+        Assert.True(tsRes.IsSuccess);
+        Assert.Contains(tsRes.Value!.Symbols, s => s.Name == "User" && s.Kind == "interface");
+        Assert.Contains(tsRes.Value.Symbols, s => s.Name == "Client" && s.Kind == "class");
+        Assert.Contains(tsRes.Value.Symbols, s => s.Name == "fetchAll" && s.Kind == "function");
+        Assert.Contains(tsRes.Value.Symbols, s => s.Name == "compute" && s.Kind == "function");
+
+        var pyRes = await extractor.ExtractOutlineAsync(_fixture.WorkspaceDir, "sample.py", pyPath);
+        Assert.True(pyRes.IsSuccess);
+        Assert.Contains(pyRes.Value!.Symbols, s => s.Name == "Processor" && s.Kind == "class");
+        Assert.Contains(pyRes.Value.Symbols, s => s.Name == "run" && s.Kind == "def");
+        Assert.Contains(pyRes.Value.Symbols, s => s.Name == "fetch" && s.Kind == "def");
+
+        var sqlRes = await extractor.ExtractOutlineAsync(_fixture.WorkspaceDir, "schema.sql", sqlPath);
+        Assert.True(sqlRes.IsSuccess);
+        Assert.Contains(sqlRes.Value!.Symbols, s => s.Name == "users" && s.Kind == "table");
+        Assert.Contains(sqlRes.Value.Symbols, s => s.Name == "active_users" && s.Kind == "view");
+
+        var yamlRes = await extractor.ExtractOutlineAsync(_fixture.WorkspaceDir, "config.yaml", yamlPath);
+        Assert.True(yamlRes.IsSuccess);
+        Assert.Contains(yamlRes.Value!.Symbols, s => s.Name == "service" && s.Kind == "key");
+        Assert.Contains(yamlRes.Value.Symbols, s => s.Name == "version" && s.Kind == "key");
+
+        var htmlRes = await extractor.ExtractOutlineAsync(_fixture.WorkspaceDir, "page.svelte", htmlPath);
+        Assert.True(htmlRes.IsSuccess);
+        Assert.Contains(htmlRes.Value!.Symbols, s => s.Name == "<script>" && s.Kind == "block");
+        Assert.Contains(htmlRes.Value.Symbols, s => s.Name == "<section>" && s.Kind == "block");
+    }
+
+    [Fact]
+    public async Task OutlineExtractor_AdversarialReDoSLines_CompletesFastAndExtractsValidSymbols()
+    {
+        var csPath = Path.Combine(_fixture.WorkspaceDir, "Adversarial.cs");
+        var sb = new StringBuilder();
+        // > 4096-char lines exercising MaxRegexLineChars guard
+        sb.Append(new string(' ', 20_000)).AppendLine("not_a_symbol");
+        sb.Append("public ").Append(new string(' ', 20_000)).AppendLine("still_not_a_symbol");
+        sb.Append(string.Concat(Enumerable.Repeat("public ", 650))).AppendLine("string NoParenLong");
+        // <= 4096-char adversarial lines exercising compiled atomic regexes directly
+        sb.Append(new string(' ', 3_500)).Append("public   ").Append(new string(' ', 400)).AppendLine("NoParenShort");
+        sb.Append(string.Concat(Enumerable.Repeat("public ", 300))).AppendLine("string RepeatedModsNoParen");
+        sb.AppendLine("public sealed class ValidAfterReDoS");
+        sb.AppendLine("{");
+        sb.AppendLine("    public int Compute(int x) { return x + 1; }");
+        sb.AppendLine("}");
+        await File.WriteAllTextAsync(csPath, sb.ToString(), new UTF8Encoding(false));
+
+        var extractor = new OutlineExtractor();
+        var sw = Stopwatch.StartNew();
+        var res = await extractor.ExtractOutlineAsync(_fixture.WorkspaceDir, "Adversarial.cs", csPath);
+        sw.Stop();
+
+        Assert.True(res.IsSuccess, res.Error?.Message);
+        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(1000), $"OutlineExtractor took too long: {sw.Elapsed}");
+        Assert.Contains(res.Value!.Symbols, s => s.Name == "ValidAfterReDoS" && s.Kind == "class");
+        Assert.Contains(res.Value.Symbols, s => s.Name == "Compute" && s.Kind == "method");
+    }
+
+    [Fact]
+    public async Task OutlineExtractor_BoundedRead_StopsAtConfiguredMaxFileBytes_AndCapsLongLines()
+    {
+        var csPath = Path.Combine(_fixture.WorkspaceDir, "Bounded.cs");
+        var sb = new StringBuilder();
+        sb.AppendLine("public sealed class PrefixClass");
+        sb.AppendLine("{");
+        sb.AppendLine("    public void PrefixMethod() {}");
+        sb.AppendLine("}");
+        for (var i = 0; i < 60; i++)
+        {
+            sb.AppendLine($"// padding line {i:00} 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        }
+        sb.AppendLine("public sealed class TailPastCapClass");
+        sb.AppendLine("{");
+        sb.AppendLine("    public void TailPastCapMethod() {}");
+        sb.AppendLine("}");
+        await File.WriteAllTextAsync(csPath, sb.ToString(), new UTF8Encoding(false));
+
+        var opts = Options.Create(new HaspraOptions
+        {
+            SpillCache = new SpillCacheOptions { MaxFileBytes = 2048 }
+        });
+        var extractor = new OutlineExtractor(opts);
+        var res = await extractor.ExtractOutlineAsync(_fixture.WorkspaceDir, "Bounded.cs", csPath);
+
+        Assert.True(res.IsSuccess, res.Error?.Message);
+        Assert.Contains(res.Value!.Symbols, s => s.Name == "PrefixClass" && s.Kind == "class");
+        Assert.Contains(res.Value.Symbols, s => s.Name == "PrefixMethod" && s.Kind == "method");
+        Assert.DoesNotContain(res.Value.Symbols, s => s.Name == "TailPastCapClass");
+        Assert.DoesNotContain(res.Value.Symbols, s => s.Name == "TailPastCapMethod");
+
+        // Giant single line is capped at MaxOutlineLineChars (32,768)
+        var giantPath = Path.Combine(_fixture.WorkspaceDir, "GiantLine.cs");
+        await File.WriteAllTextAsync(giantPath, new string('Z', 50_000), new UTF8Encoding(false));
+        var boundedLines = await OutlineExtractor.ReadBoundedLinesAsync(giantPath, 65_536, CancellationToken.None);
+        var single = Assert.Single(boundedLines);
+        Assert.Equal(OutlineExtractor.MaxOutlineLineChars, single.Length);
+    }
+
+    [Fact]
+    public async Task ReadSlicesHandler_LineEndingRangeFidelity_AndSurrogatePairAcrossChunkBoundary()
+    {
+        var crlfPath = Path.Combine(_fixture.WorkspaceDir, "crlf.txt");
+        var lfPath = Path.Combine(_fixture.WorkspaceDir, "lf.txt");
+        var emptyPath = Path.Combine(_fixture.WorkspaceDir, "empty.txt");
+        var emojiBoundaryPath = Path.Combine(_fixture.WorkspaceDir, "emoji-boundary.txt");
+        var crlfBoundaryPath = Path.Combine(_fixture.WorkspaceDir, "crlf-boundary.txt");
+
+        await File.WriteAllTextAsync(crlfPath, "line1\r\nline2\r\nline3\r\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(lfPath, "alpha\nbeta\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(emptyPath, string.Empty, new UTF8Encoding(false));
+
+        // 4095 ASCII chars + 2 UTF-16 code units ('🚀') puts high surrogate at index 4095 and low surrogate at index 0 of chunk 2
+        var emojiLine1 = new string('A', 4095) + "🚀TAIL";
+        await File.WriteAllTextAsync(emojiBoundaryPath, emojiLine1 + "\nline2\n", new UTF8Encoding(false));
+
+        // 4095 ASCII chars + "\r\n" puts '\r' at index 4095 of chunk 1 and '\n' at index 0 of chunk 2
+        var crlfBoundaryLine1 = new string('B', 4095);
+        await File.WriteAllTextAsync(crlfBoundaryPath, crlfBoundaryLine1 + "\r\nsecond\r\n", new UTF8Encoding(false));
+
+        using var sp = _fixture.BuildServices();
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var crlfAll = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("crlf.txt", 1, 3)]));
+        Assert.True(crlfAll.IsSuccess, crlfAll.Error?.Message);
+        Assert.False(crlfAll.Value!.Truncated);
+        var crlfChunk = Assert.Single(crlfAll.Value.Chunks);
+        Assert.Equal("line1\nline2\nline3", crlfChunk.Content);
+        Assert.Equal(1, crlfChunk.StartLine);
+        Assert.Equal(3, crlfChunk.EndLine);
+        Assert.Equal(3, crlfChunk.TotalLines);
+
+        var crlfMid = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("crlf.txt", 2, 2)]));
+        Assert.True(crlfMid.IsSuccess);
+        Assert.Equal("line2", crlfMid.Value!.Chunks[0].Content);
+        Assert.Equal(2, crlfMid.Value.Chunks[0].StartLine);
+        Assert.Equal(2, crlfMid.Value.Chunks[0].EndLine);
+        Assert.Equal(3, crlfMid.Value.Chunks[0].TotalLines);
+
+        var lfRes = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("lf.txt", 1, 5)]));
+        Assert.True(lfRes.IsSuccess);
+        Assert.Equal("alpha\nbeta", lfRes.Value!.Chunks[0].Content);
+        Assert.Equal(1, lfRes.Value.Chunks[0].StartLine);
+        Assert.Equal(2, lfRes.Value.Chunks[0].EndLine);
+        Assert.Equal(2, lfRes.Value.Chunks[0].TotalLines);
+
+        var emptyRes = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("empty.txt", 1, 5)]));
+        Assert.True(emptyRes.IsSuccess);
+        Assert.Equal(string.Empty, emptyRes.Value!.Chunks[0].Content);
+        Assert.Equal(1, emptyRes.Value.Chunks[0].StartLine);
+        Assert.Equal(1, emptyRes.Value.Chunks[0].EndLine);
+        Assert.Equal(0, emptyRes.Value.Chunks[0].TotalLines);
+
+        var multiRes = await mediator.SendAsync(new ReadSlicesQuery("demo",
+        [
+            new FileSliceRequest("crlf.txt", 1, 2),
+            new FileSliceRequest("lf.txt", 2, 2)
+        ]));
+        Assert.True(multiRes.IsSuccess);
+        Assert.False(multiRes.Value!.Truncated);
+        Assert.Equal(2, multiRes.Value.Chunks.Count);
+        Assert.Equal("line1\nline2", multiRes.Value.Chunks[0].Content);
+        Assert.Equal("beta", multiRes.Value.Chunks[1].Content);
+
+        var emojiRes = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("emoji-boundary.txt", 1, 2)]));
+        Assert.True(emojiRes.IsSuccess, emojiRes.Error?.Message);
+        Assert.False(emojiRes.Value!.Truncated);
+        Assert.Equal(emojiLine1 + "\nline2", emojiRes.Value.Chunks[0].Content);
+        Assert.Equal(2, emojiRes.Value.Chunks[0].TotalLines);
+
+        var crlfBoundaryRes = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("crlf-boundary.txt", 1, 2)]));
+        Assert.True(crlfBoundaryRes.IsSuccess, crlfBoundaryRes.Error?.Message);
+        Assert.False(crlfBoundaryRes.Value!.Truncated);
+        Assert.Equal(crlfBoundaryLine1 + "\nsecond", crlfBoundaryRes.Value.Chunks[0].Content);
+        Assert.Equal(2, crlfBoundaryRes.Value.Chunks[0].TotalLines);
+    }
+
+    [Fact]
+    public async Task ReadSlicesHandler_SingleLineMinifiedFile_StopsAtMaxFileBytesAndSpillsSafely()
+    {
+        var minifiedPath = Path.Combine(_fixture.WorkspaceDir, "minified.js");
+        await File.WriteAllTextAsync(minifiedPath, new string('x', 256 * 1024), new UTF8Encoding(false));
+
+        // Also test a file where a 4-byte emoji lands right across the MaxFileBytes boundary
+        var emojiCapPath = Path.Combine(_fixture.WorkspaceDir, "emoji-cap.txt");
+        await File.WriteAllTextAsync(emojiCapPath, new string('a', 2046) + "🚀" + new string('z', 10_000), new UTF8Encoding(false));
+
+        using var sp = _fixture.BuildServices(o =>
+        {
+            o.SpillCache.MaxInlineBytes = 512;
+            o.SpillCache.MaxFileBytes = 2048;
+        });
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+        var pathProvider = sp.GetRequiredService<IHaspraPathProvider>();
+
+        var res = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("minified.js", 1, 10)]));
+        Assert.True(res.IsSuccess, res.Error?.Message);
+        Assert.True(res.Value!.Truncated);
+        Assert.False(string.IsNullOrWhiteSpace(res.Value.SpillId));
+        Assert.True(Encoding.UTF8.GetByteCount(res.Value.Chunks[0].Content) <= 512);
+
+        var spillFilePath = Path.Combine(pathProvider.SpillsDirectory, $"{res.Value.SpillId}.txt");
+        Assert.True(File.Exists(spillFilePath));
+        Assert.True(new FileInfo(spillFilePath).Length <= 2048);
+
+        var emojiCapRes = await mediator.SendAsync(new ReadSlicesQuery("demo", [new FileSliceRequest("emoji-cap.txt", 1, 5)]));
+        Assert.True(emojiCapRes.IsSuccess, emojiCapRes.Error?.Message);
+        Assert.True(emojiCapRes.Value!.Truncated);
+        Assert.False(string.IsNullOrWhiteSpace(emojiCapRes.Value.SpillId));
+        var emojiSpillPath = Path.Combine(pathProvider.SpillsDirectory, $"{emojiCapRes.Value.SpillId}.txt");
+        var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        var rawSpillBytes = await File.ReadAllBytesAsync(emojiSpillPath);
+        Assert.True(rawSpillBytes.Length <= 2048);
+        var decodedSpill = strictUtf8.GetString(rawSpillBytes);
+        Assert.DoesNotContain('\uFFFD', decodedSpill);
+    }
+
+    [Fact]
+    public async Task ReadSlicesHandler_CumulativeMultiSliceCap_EnforcesGate2AndFileChecksAfterBudgetExhaustion()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "big1.txt"), new string('M', 64 * 1024), new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, ".env"), "API_KEY=SUPER_SECRET\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "f1.txt"), new string('1', 1200) + "\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "f2.txt"), new string('2', 1200) + "\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.WorkspaceDir, "f3.txt"), new string('3', 1200) + "\n", new UTF8Encoding(false));
+
+        using var sp = _fixture.BuildServices(o =>
+        {
+            o.SpillCache.MaxInlineBytes = 512;
+            o.SpillCache.MaxFileBytes = 2048;
+        });
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+        var pathProvider = sp.GetRequiredService<IHaspraPathProvider>();
+
+        // 1. Slice #1 exhausts MaxFileBytes, slice #2 targets Hard Secret Denylist (.env) -> MUST fail closed at Gate 2
+        var secretRes = await mediator.SendAsync(new ReadSlicesQuery("demo",
+        [
+            new FileSliceRequest("big1.txt", 1, 10),
+            new FileSliceRequest(".env", 1, 5)
+        ]));
+        Assert.True(secretRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.SecretDenied, secretRes.Error!.ErrorCode);
+        Assert.Equal(2, secretRes.Error.Gate);
+
+        // 2. Slice #1 exhausts MaxFileBytes, slice #2 targets missing file -> MUST fail with FileNotFound
+        var missingRes = await mediator.SendAsync(new ReadSlicesQuery("demo",
+        [
+            new FileSliceRequest("big1.txt", 1, 10),
+            new FileSliceRequest("does-not-exist.txt", 1, 5)
+        ]));
+        Assert.True(missingRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.FileNotFound, missingRes.Error!.ErrorCode);
+
+        // 3. 3 valid files exceeding cumulative MaxFileBytes (3600 > 2048) -> bounded spill cleanly returned
+        var multiRes = await mediator.SendAsync(new ReadSlicesQuery("demo",
+        [
+            new FileSliceRequest("f1.txt", 1, 10),
+            new FileSliceRequest("f2.txt", 1, 10),
+            new FileSliceRequest("f3.txt", 1, 10)
+        ]));
+        Assert.True(multiRes.IsSuccess, multiRes.Error?.Message);
+        Assert.True(multiRes.Value!.Truncated);
+        Assert.False(string.IsNullOrWhiteSpace(multiRes.Value.SpillId));
+        Assert.True(Encoding.UTF8.GetByteCount(multiRes.Value.Chunks[0].Content) <= 512);
+        var spillFilePath = Path.Combine(pathProvider.SpillsDirectory, $"{multiRes.Value.SpillId}.txt");
+        Assert.True(File.Exists(spillFilePath));
+        Assert.True(new FileInfo(spillFilePath).Length <= 2048);
+    }
+
     private static void RunGit(string cwd, params string[] args)
     {
         var psi = new ProcessStartInfo

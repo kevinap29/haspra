@@ -404,5 +404,34 @@ public sealed class AtomicEditEngineTests : IDisposable
         Assert.Empty(Directory.GetFiles(_fixture.WorkspaceDir, "*.haspra.*"));
     }
 
+    [Fact]
+    public async Task ToctouOversizedFileOnDisk_ReturnsConflictModifiedOnDisk_WithoutModifyingFile()
+    {
+        var path = Path.Combine(_fixture.WorkspaceDir, "GrowRace.txt");
+        await File.WriteAllTextAsync(path, "hello = 1\n", new UTF8Encoding(false));
+
+        var (sp, engine) = CreateEngine();
+        using var _ = sp;
+
+        var prep = await engine.PrepareAsync(_fixture.WorkspaceDir,
+            [new("GrowRace.txt", "edit", Hunks: [new EditHunkSpec("hello = 1", "hello = 2")])]);
+        Assert.True(prep.IsSuccess, prep.Error?.Message);
+
+        // Simulate external process replacing the target file with an oversized payload > MaxEditFileBytes
+        var oversizedBytes = new byte[AtomicEditEngine.MaxEditFileBytes + 1024];
+        Array.Fill(oversizedBytes, (byte)'A');
+        await File.WriteAllBytesAsync(path, oversizedBytes);
+
+        var commit = await engine.CommitAsync("demo", _fixture.WorkspaceDir, prep.Value!);
+        Assert.True(commit.IsFailure);
+        Assert.Equal(HaspraErrorCodes.ConflictModifiedOnDisk, commit.Error!.ErrorCode);
+        Assert.Equal(5, commit.Error.Gate);
+        Assert.True(commit.Error.Retryable);
+
+        // Oversized file on disk remains untouched and zero temp/bak files are created
+        Assert.Equal(oversizedBytes.LongLength, new FileInfo(path).Length);
+        Assert.Empty(Directory.GetFiles(_fixture.WorkspaceDir, "*.haspra.*"));
+    }
+
     public void Dispose() => _fixture.Dispose();
 }
