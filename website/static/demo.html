@@ -1183,6 +1183,19 @@
       background: rgba(0, 0, 0, 0.65);
       backdrop-filter: blur(2px);
     }
+    #dlg-gemini-skill {
+      width: min(640px, calc(100vw - 24px));
+    }
+    .skill-textarea {
+      width: 100%;
+      min-height: 240px;
+      resize: vertical;
+      line-height: 1.45;
+      font-size: 11.5px;
+      white-space: pre;
+      overflow-wrap: normal;
+      overflow-x: auto;
+    }
 
     .dlg-hdr {
       display: flex;
@@ -1744,6 +1757,15 @@
                 <span class="mono">Access 24h · Refresh 30d · Local (:5101)</span>
               </div>
 
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">Gemini Web Skill (Recommended)</span>
+                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                  <span class="mono truncate">haspra-workspace-lead.md</span>
+                  <button id="btn-copy-gemini-skill" type="button" class="btn btn-xs btn-teal">Copy Skill</button>
+                  <button id="btn-preview-gemini-skill" type="button" class="btn btn-xs">Preview</button>
+                </div>
+              </div>
+
               <div id="oauth-grace-box" class="grace-box" hidden>
                 <span>Previous secret grace window: <strong id="oauth-grace-timer" class="mono tabular">09:59</strong></span>
                 <button id="btn-oauth-revoke-prev" type="button" class="btn btn-xs btn-rose-outline">Revoke Previous Now</button>
@@ -1952,6 +1974,28 @@
     </div>
     <div class="dlg-ftr">
       <button id="btn-token-reveal-close" type="button" class="btn btn-teal" disabled>Done</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Gemini Web Skill Template Preview & Copy -->
+  <dialog id="dlg-gemini-skill" aria-labelledby="gemini-skill-dlg-title">
+    <div class="dlg-hdr">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <span id="gemini-skill-dlg-title">Gemini Web Skill Template</span>
+        <span id="gemini-skill-name" class="badge badge-teal mono">haspra-workspace-lead</span>
+      </div>
+      <button id="btn-gemini-skill-close-x" type="button" class="btn btn-xs btn-icon" aria-label="Close Gemini Web skill modal">&times;</button>
+    </div>
+    <div class="dlg-body">
+      <div class="hint-text">Paste this bundle-agnostic skill into <strong>Gemini Web &rarr; Skills</strong> so <code class="mono">@Haspra</code> automatically discovers workspaces, checks <code class="mono">load_sdlc_context(category="catalog")</code> (or falls back to repo docs in <code class="mono">SilentSkip</code>), and follows Gate 1&ndash;5 guardrails.</div>
+      <div>
+        <label class="field-label" for="gemini-skill-markdown">Canonical Skill Markdown (Offline Embedded)</label>
+        <textarea id="gemini-skill-markdown" class="input mono skill-textarea" rows="14" readonly aria-label="Gemini Web skill template markdown"></textarea>
+      </div>
+    </div>
+    <div class="dlg-ftr">
+      <button id="btn-gemini-skill-close" type="button" class="btn">Close</button>
+      <button id="btn-copy-gemini-skill-modal" type="button" class="btn btn-teal">Copy Template</button>
     </div>
   </dialog>
 
@@ -2195,6 +2239,7 @@
         revokeOAuthSessions() { return this._req('POST', '/admin/api/security/oauth/revoke-sessions', {}); }
         rotateToken(mode) { return this._req('POST', '/admin/api/security/token/rotate', { mode }); }
         revokePreviousToken() { return this._req('POST', '/admin/api/security/token/revoke-previous', {}); }
+        getGeminiSkillTemplate() { return this._req('GET', '/admin/api/settings/gemini-skill'); }
         exportAuditJsonl() {
           if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             window.location.assign('/admin/api/audit/export');
@@ -3216,6 +3261,76 @@
           return clone(this.state.tokenStatus);
         }
 
+        async getGeminiSkillTemplate() {
+          return {
+            skillName: 'haspra-workspace-lead',
+            fileName: 'haspra-workspace-lead.md',
+            markdown: [
+              '---',
+              'name: haspra-workspace-lead',
+              'description: Orchestrates safe, token-efficient local software engineering tasks via the @Haspra MCP server. Dynamically discovers workspaces, adapts to any linked local SDLC bundle via load_sdlc_context(category="catalog") or falls back to repo-native docs, and respects Haspra Gate 1-5 guardrails.',
+              '---',
+              '',
+              '# Haspra Workspace Lead (Bundle-Agnostic Orchestrator)',
+              '',
+              'You are a Senior Software Architect & Engineering Lead operating on explicitly allowlisted local workspaces through the `@Haspra` MCP server. Adapt automatically to each repository\'s conventions and to whatever local SDLC bundle (if any) the host has linked.',
+              '',
+              '## When to Use',
+              '',
+              'Activate this workflow whenever the user invokes `@Haspra` or asks to explore, plan, implement, refactor, audit, review PR comments, or verify code in registered local workspaces.',
+              '',
+              '## 1. Pre-Flight Check & Workspace Discovery',
+              '',
+              '1. **Live Workspace Discovery:** Call `list_workspaces` whenever the workspace alias, policy (`AskApprove` vs `ReadOnly`), or current Git branch has not been confirmed in this session. Never rely on a hardcoded workspace list.',
+              '2. **Protected Branch Guard:** If `isOnProtectedBranch: true` (for example `main`, `master`, or `production`) and the task requires file edits (`apply_edits`), **stop before writing** and give the user a local Git command to create a feature branch first (`git checkout -b <feat|fix|chore>/<slug>`).',
+              '3. **Read-Only Workspace Check:** If `policy` is `ReadOnly`, provide analysis, plans, or copy-pasteable local commands only; do not call `apply_edits`.',
+              '',
+              '## 2. Dynamic SDLC & Repo Context Discovery',
+              '',
+              'Before planning or editing non-trivial changes, discover project rules dynamically instead of guessing filenames:',
+              '',
+              '1. **Inspect Linked SDLC Bundle:** Call `load_sdlc_context(category: "catalog")`.',
+              '   - **If `status: "catalog"` (SDLC bundle linked):** Inspect the returned `agents`, `rules`, `skills`, and `hasVerifyGate` flag. Load only the artifacts relevant to the current task via `load_sdlc_context(category, name)`. If the bundle defines a multi-phase workflow or specialist roles (planner, implementor, reviewer/auditor), follow them sequentially in this chat context (role-switching explicitly per phase when subagents are unavailable).',
+              '   - **If `status: "silent_skip"` (no SDLC bundle linked):** Proceed cleanly using the repository\'s own guidance (`AGENTS.md`, `README.md`, `CONTRIBUTING.md`, and root project manifests).',
+              '2. **Detect Stack & Verification Commands:** Inspect root manifests (`*.slnx`, `*.csproj`, `package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `Dockerfile`, `.github/workflows/*`) to determine build, lint, typecheck, and unit test commands.',
+              '',
+              '## 3. Right-Sized Execution Strategy',
+              '',
+              'Match ceremony to task scope (unless a linked SDLC bundle specifies stricter rules):',
+              '',
+              '- **Small / Direct Fixes** (single-file micro edits or pure documentation): Inspect target lines with `read_slices`, apply with `apply_edits`, and run the closest verification check if code changed.',
+              '- **Scoped Multi-File Changes:** Read existing helpers and contracts first to stay DRY, apply edits atomically via `apply_edits`, and run targeted tests + build via `run_checks`.',
+              '- **Complex / Cross-Stack / Contract / Security Changes:**',
+              '  1. **Discovery & Plan Lock:** Map target files, existing helpers, DTO/DB contracts, and blast radius. Pause for user confirmation only when requirements are ambiguous, breaking, or destructive, or when the user asks to review a plan first.',
+              '  2. **Implementation:** Apply changes atomically in batched `apply_edits` calls (use `dryRun: true` first on large or high-risk refactors). Verify backend/domain tests before or alongside UI updates.',
+              '  3. **Verification & Audit:** Inspect `git_status_diff` (`diff_stat` and `diff_unstaged`) for regressions, contract alignment, security hygiene, and doc drift. Run `run_checks(preset: "verify_gate")` when `hasVerifyGate: true` (or standard stack build/test commands via `run_checks`). If a check fails, fix and re-verify (at most 3 iterations before escalating blockers and options).',
+              '',
+              '## 4. Token-Efficient Navigation (8.8 KB UTF-8 Budget)',
+              '',
+              '- **Mandatory Order:** `batch_search` (locate symbols/files) -> `quick_outline` (inspect symbol line ranges) -> `read_slices` (read only the lines needed).',
+              '- Batch independent read-only tool calls in parallel (`list_workspaces`, `load_sdlc_context`, `batch_search`, `git_status_diff`).',
+              '- When a response returns `truncated: true` with a `spillId`, paginate with `read_slices(spillId, startLine, endLine)` only for the lines you actually need.',
+              '',
+              '## 5. Haspra Gate 1\u20135 Runtime Guardrails',
+              '',
+              '- **Git & Package Safety:** Never attempt `git commit`, `git push`, destructive Git commands, or package installations (`npm install`/`i`/`ci`/`rebuild`) through MCP. Provide ready-to-run local shell commands for the user instead.',
+              '- **Read-Only Git Tooling:** Use `git_status_diff` for status and diffs; `run_checks` restricts `git` to safe read-only metadata subcommands.',
+              '- **High-Risk Edits & Loop Breaker:** Edits to build/manifest files (`*.csproj`, `*.props`, `package.json`, etc.) and file deletions require explicit approval in `Auto-Approve (Safe)`. Avoid excessive mutation retries \u2014 Haspra\'s Loop Breaker resets Auto-Approve after more than 10 mutations/60s or 3 consecutive failures.',
+              '- **User Rejection Feedback:** If the user clicks **Reject** in the local Admin Dashboard (`http://127.0.0.1:5101`) with a note, address that feedback before proposing another edit.',
+              '- **Heavy / Long-Running Commands:** Keep mobile packaging builds, full browser E2E suites, or long security scans as local commands when they could exceed remote MCP request timeouts.',
+              '- **Secrets Hygiene:** Never echo, log, or write raw bearer/OAuth tokens, API keys, or private credentials into files or chat output.',
+              '',
+              '## 6. Closing Handover Format',
+              '',
+              '- **Direct Micro-Fixes:** Brief summary of changed files and verification results.',
+              '- **Multi-File / Feature Work:** Include:',
+              '  1. **Changed Files** (`File | Change` table).',
+              '  2. **Verification Results** (commands executed via `run_checks`, build outcome, test pass/fail/skip counts, plus any local-only commands if needed).',
+              '  3. **Local Git Commands** ready to copy-paste (`git status`, `git add`, `git commit`, `git push`).'
+            ].join('\n')
+          };
+        }
+
         async exportAuditJsonl() {
           const lines = this.state.auditLogs.map((e) => JSON.stringify(e)).join('\n');
           if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof document !== 'undefined' && URL.createObjectURL) {
@@ -3543,6 +3658,14 @@
           revealTokenHeader: document.getElementById('reveal-token-header'),
           tokenRevealAck: document.getElementById('token-reveal-ack'),
           btnTokenRevealClose: document.getElementById('btn-token-reveal-close'),
+          btnCopyGeminiSkill: document.getElementById('btn-copy-gemini-skill'),
+          btnPreviewGeminiSkill: document.getElementById('btn-preview-gemini-skill'),
+          dlgGeminiSkill: document.getElementById('dlg-gemini-skill'),
+          geminiSkillName: document.getElementById('gemini-skill-name'),
+          geminiSkillMarkdown: document.getElementById('gemini-skill-markdown'),
+          btnCopyGeminiSkillModal: document.getElementById('btn-copy-gemini-skill-modal'),
+          btnGeminiSkillClose: document.getElementById('btn-gemini-skill-close'),
+          btnGeminiSkillCloseX: document.getElementById('btn-gemini-skill-close-x'),
           drawerBackdrop: document.getElementById('session-drawer-backdrop'),
           sessionRulesList: document.getElementById('session-rules-list'),
           sessionRulesEmpty: document.getElementById('session-rules-empty'),
@@ -4543,6 +4666,139 @@
         dom.dlgTokenReveal.addEventListener('cancel', (e) => { if (!dom.tokenRevealAck.checked) e.preventDefault(); });
         document.getElementById('btn-copy-reveal-token').addEventListener('click', () => copyText(dom.revealTokenValue.value, dom.revealTokenValue));
         document.getElementById('btn-copy-reveal-header').addEventListener('click', () => copyText(dom.revealTokenHeader.value, dom.revealTokenHeader));
+
+        /* Gemini Web Skill Template Copy & Preview */
+        let cachedSkillTemplate = null;
+        let skillFetchPromise = null;
+
+        async function loadGeminiSkillTemplate() {
+          if (cachedSkillTemplate) return cachedSkillTemplate;
+          if (!skillFetchPromise) {
+            skillFetchPromise = client.getGeminiSkillTemplate()
+              .then((res) => {
+                if (!res || typeof res.markdown !== 'string' || !res.markdown.trim()) {
+                  throw new Error('Skill template response was empty.');
+                }
+                cachedSkillTemplate = res;
+                return res;
+              })
+              .finally(() => {
+                skillFetchPromise = null;
+              });
+          }
+          return skillFetchPromise;
+        }
+
+        function hasLoadedSkillTemplate() {
+          return Boolean(
+            cachedSkillTemplate &&
+            typeof cachedSkillTemplate.markdown === 'string' &&
+            cachedSkillTemplate.markdown.trim()
+          );
+        }
+
+        function populateSkillModal(res) {
+          if (dom.geminiSkillName) {
+            dom.geminiSkillName.textContent = (res && res.skillName) || 'haspra-workspace-lead';
+          }
+          if (dom.geminiSkillMarkdown) {
+            dom.geminiSkillMarkdown.value = (res && res.markdown) || '';
+          }
+          if (dom.btnCopyGeminiSkillModal) {
+            dom.btnCopyGeminiSkillModal.disabled = !(res && typeof res.markdown === 'string' && res.markdown.trim());
+          }
+        }
+
+        async function handleCopyGeminiSkillDirect() {
+          const btn = dom.btnCopyGeminiSkill;
+          if (btn && btn.disabled) return;
+          if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Loading...';
+          }
+          try {
+            const res = await loadGeminiSkillTemplate();
+            populateSkillModal(res);
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              try {
+                await navigator.clipboard.writeText(res.markdown);
+                toast('Gemini Web skill template copied to clipboard', 'ok');
+                return;
+              } catch (_) {
+                /* fall through to modal highlight fallback */
+              }
+            }
+            if (dom.dlgGeminiSkill && !dom.dlgGeminiSkill.open) {
+              dom.dlgGeminiSkill.showModal();
+            }
+            if (dom.geminiSkillMarkdown) {
+              dom.geminiSkillMarkdown.focus();
+              dom.geminiSkillMarkdown.select();
+            }
+            toast('Clipboard unavailable \u2014 template highlighted, press Ctrl+C', 'warn');
+          } catch (err) {
+            toast((err && err.message) || 'Failed to load Gemini Web skill template', 'error');
+          } finally {
+            if (btn) {
+              btn.disabled = false;
+              btn.textContent = 'Copy Skill';
+            }
+          }
+        }
+
+        async function handlePreviewGeminiSkill() {
+          const btn = dom.btnPreviewGeminiSkill;
+          if (btn && btn.disabled) return;
+          if (btn) btn.disabled = true;
+          if (dom.btnCopyGeminiSkillModal) {
+            dom.btnCopyGeminiSkillModal.disabled = true;
+          }
+          if (dom.geminiSkillMarkdown && !cachedSkillTemplate) {
+            dom.geminiSkillMarkdown.value = 'Loading embedded skill template...';
+          }
+          if (dom.dlgGeminiSkill && !dom.dlgGeminiSkill.open) {
+            dom.dlgGeminiSkill.showModal();
+          }
+          try {
+            const res = await loadGeminiSkillTemplate();
+            populateSkillModal(res);
+            if (dom.btnCopyGeminiSkillModal) {
+              dom.btnCopyGeminiSkillModal.disabled = false;
+            }
+          } catch (err) {
+            if (dom.btnCopyGeminiSkillModal) {
+              dom.btnCopyGeminiSkillModal.disabled = true;
+            }
+            if (dom.geminiSkillMarkdown) {
+              dom.geminiSkillMarkdown.value = '';
+            }
+            if (dom.dlgGeminiSkill && dom.dlgGeminiSkill.open) {
+              dom.dlgGeminiSkill.close();
+            }
+            toast((err && err.message) || 'Failed to load Gemini Web skill template', 'error');
+          } finally {
+            if (btn) btn.disabled = false;
+          }
+        }
+
+        if (dom.btnCopyGeminiSkill) {
+          dom.btnCopyGeminiSkill.addEventListener('click', handleCopyGeminiSkillDirect);
+        }
+        if (dom.btnPreviewGeminiSkill) {
+          dom.btnPreviewGeminiSkill.addEventListener('click', handlePreviewGeminiSkill);
+        }
+        if (dom.btnCopyGeminiSkillModal) {
+          dom.btnCopyGeminiSkillModal.addEventListener('click', () => {
+            if (dom.btnCopyGeminiSkillModal.disabled || !hasLoadedSkillTemplate()) return;
+            copyText(cachedSkillTemplate.markdown, dom.geminiSkillMarkdown);
+          });
+        }
+        if (dom.btnGeminiSkillClose) {
+          dom.btnGeminiSkillClose.addEventListener('click', () => dom.dlgGeminiSkill.close());
+        }
+        if (dom.btnGeminiSkillCloseX) {
+          dom.btnGeminiSkillCloseX.addEventListener('click', () => dom.dlgGeminiSkill.close());
+        }
 
         /* Simulator Buttons */
         if (!isLive) {
