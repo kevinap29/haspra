@@ -451,8 +451,8 @@ export const TOOLS_DATA: ToolItem[] = [
 		badge: 'READ-ONLY',
 		tone: 'pill-emerald',
 		desc: {
-			en: 'Load Antigravity SDLC rules & skills context bundled for the active workspace.',
-			id: 'Memuat konteks aturan & skill Antigravity SDLC untuk workspace yang aktif.'
+			en: 'Discover available local SDLC artifacts (catalog) or load on-demand agent, rule, and skill markdown.',
+			id: 'Menemukan daftar artefak SDLC lokal (catalog) atau memuat markdown agent, rule, dan skill secara on-demand.'
 		}
 	},
 	{

@@ -475,6 +475,256 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
         var res = await mediator.SendAsync(new LoadSdlcContextQuery("agent", "dotnet-backend"));
         Assert.True(res.IsSuccess);
         Assert.Equal("silent_skip", res.Value!.Status);
+
+        var catalogRes = await mediator.SendAsync(new LoadSdlcContextQuery("catalog"));
+        Assert.True(catalogRes.IsSuccess);
+        Assert.Equal("silent_skip", catalogRes.Value!.Status);
+    }
+
+    [Fact]
+    public async Task LoadSdlcContext_Catalog_DiscoversFlatAndMixedLayouts_Deduplicates_BlocksSymlinkEscape_AndDetectsVerifyGate()
+    {
+        // Flat custom bundle layout
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "agents"));
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "rules"));
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "skills", "custom-api"));
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "scripts"));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "agents", "reviewer.md"), "# Reviewer");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "agents", ".hidden.md"), "# Invalid Name");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "rules", "TEAM_GUIDE.md"), "# Team Guide");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "skills", "custom-api", "SKILL.md"), "# Custom API");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "scripts", "verify-gate.mjs"), "console.log('ok');");
+
+        // Fallback layout + duplicate name (must deduplicate case-insensitively)
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "config", "agents"));
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "plugins", "antigravity-sdlc", "rules"));
+        Directory.CreateDirectory(Path.Combine(_fixture.SdlcDir, "config", "plugins", "antigravity-sdlc", "skills", "deploy-check"));
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "config", "agents", "REVIEWER.md"), "# Duplicate Reviewer");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "config", "agents", "planner.md"), "# Planner");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, "plugins", "antigravity-sdlc", "rules", "MONO_RULE.md"), "# Mono");
+        await File.WriteAllTextAsync(
+            Path.Combine(_fixture.SdlcDir, "config", "plugins", "antigravity-sdlc", "skills", "deploy-check", "SKILL.md"),
+            "# Deploy Check");
+
+        // Outside symlink escape attempt inside skills/ (must be ignored by catalog)
+        var outsideDir = Path.Combine(_fixture.TempRoot, "outside-catalog-secret");
+        Directory.CreateDirectory(outsideDir);
+        await File.WriteAllTextAsync(Path.Combine(outsideDir, "SKILL.md"), "# Escaped Secret");
+        var escapedLink = Path.Combine(_fixture.SdlcDir, "skills", "escape-skill");
+        try
+        {
+            Directory.CreateSymbolicLink(escapedLink, outsideDir);
+        }
+        catch (Exception) when (OperatingSystem.IsWindows())
+        {
+            // Symlink creation may require Developer Mode on Windows; skip link creation cleanly if unavailable
+        }
+
+        using var sp = _fixture.BuildServices();
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var res = await mediator.SendAsync(new LoadSdlcContextQuery("catalog"));
+        Assert.True(res.IsSuccess);
+        Assert.Equal("catalog", res.Value!.Status);
+        Assert.False(res.Value.Truncated);
+        Assert.True(res.Value.HasVerifyGate);
+        Assert.Equal(["planner", "reviewer"], res.Value.Agents);
+        Assert.Equal(["MONO_RULE", "TEAM_GUIDE"], res.Value.Rules);
+        Assert.Equal(["custom-api", "deploy-check"], res.Value.Skills);
+        Assert.DoesNotContain("escape-skill", res.Value.Skills!);
+    }
+
+    [Fact]
+    public async Task LoadSdlcContext_Catalog_ValidatesOptionalName_AndRequiresNameForArtifactLoads()
+    {
+        using var sp = _fixture.BuildServices();
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var missingAgentName = await mediator.SendAsync(new LoadSdlcContextQuery("agent", null));
+        Assert.True(missingAgentName.IsFailure);
+        Assert.Equal(HaspraErrorCodes.ValidationFailed, missingAgentName.Error!.ErrorCode);
+
+        var unsafeCatalogName = await mediator.SendAsync(new LoadSdlcContextQuery("catalog", "../secret"));
+        Assert.True(unsafeCatalogName.IsFailure);
+        Assert.Equal(HaspraErrorCodes.ValidationFailed, unsafeCatalogName.Error!.ErrorCode);
+
+        var safeOptionalName = await mediator.SendAsync(new LoadSdlcContextQuery("catalog", "all"));
+        Assert.True(safeOptionalName.IsSuccess);
+        Assert.Equal("catalog", safeOptionalName.Value!.Status);
+    }
+
+    [Fact]
+    public async Task LoadSdlcContext_Catalog_EnforcesInlineBudget_AndSpillsOverflow()
+    {
+        var agentsDir = Path.Combine(_fixture.SdlcDir, "agents");
+        Directory.CreateDirectory(agentsDir);
+        for (var i = 0; i < 40; i++)
+        {
+            await File.WriteAllTextAsync(Path.Combine(agentsDir, $"agent-long-name-{i:00}.md"), "# Agent");
+        }
+
+        using var sp = _fixture.BuildServices(o => o.SpillCache.MaxInlineBytes = 512);
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var res = await mediator.SendAsync(new LoadSdlcContextQuery("catalog"));
+        Assert.True(res.IsSuccess);
+        Assert.Equal("catalog", res.Value!.Status);
+        Assert.True(res.Value.Truncated);
+        Assert.False(string.IsNullOrWhiteSpace(res.Value.SpillId));
+        Assert.True(res.Value.Agents!.Count < 40);
+
+        var envelopeBytes = Encoding.UTF8.GetByteCount(
+            JsonSerializer.Serialize(res.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        Assert.True(envelopeBytes <= 512);
+
+        var spillPage = await mediator.SendAsync(new ReadSlicesQuery(SpillId: res.Value.SpillId, StartLine: 38, EndLine: 60));
+        Assert.True(spillPage.IsSuccess);
+        Assert.Contains("agent-long-name-39", spillPage.Value!.Chunks[0].Content);
+    }
+
+    [Fact]
+    public async Task LoadSdlcContext_Catalog_ExcludesInternalSymlinksAndJunctionsToSecretPaths()
+    {
+        var agentsDir = Path.Combine(_fixture.SdlcDir, "agents");
+        var safeSkillDir = Path.Combine(_fixture.SdlcDir, "skills", "safe-skill");
+        var leakSkillDir = Path.Combine(_fixture.SdlcDir, "skills", "leak-skill");
+        var configDir = Path.Combine(_fixture.SdlcDir, "config");
+        var gitDir = Path.Combine(_fixture.SdlcDir, ".git");
+
+        Directory.CreateDirectory(agentsDir);
+        Directory.CreateDirectory(safeSkillDir);
+        Directory.CreateDirectory(leakSkillDir);
+        Directory.CreateDirectory(configDir);
+        Directory.CreateDirectory(gitDir);
+
+        await File.WriteAllTextAsync(Path.Combine(agentsDir, "safe-agent.md"), "# Safe Agent");
+        await File.WriteAllTextAsync(Path.Combine(safeSkillDir, "SKILL.md"), "# Safe Skill");
+        await File.WriteAllTextAsync(Path.Combine(_fixture.SdlcDir, ".env"), "SAMPLE_FLAG=true\n");
+        await File.WriteAllTextAsync(Path.Combine(gitDir, "HEAD"), "ref: refs/heads/main\n");
+        await File.WriteAllTextAsync(Path.Combine(gitDir, "leak-git-agent.md"), "# Git Agent Trap");
+        await File.WriteAllTextAsync(Path.Combine(gitDir, "SKILL.md"), "# Git Skill Trap");
+
+        // Deterministic cross-platform internal directory links/junctions pointing into .git inside the bundle root
+        CreateDirectoryLinkOrJunction(Path.Combine(configDir, "agents"), gitDir);
+        CreateDirectoryLinkOrJunction(Path.Combine(_fixture.SdlcDir, "skills", "git-junction-skill"), gitDir);
+
+        // Internal file symlinks pointing to .env inside the bundle root (when OS permits file symlinks)
+        var agentFileLinkCreated = false;
+        var skillFileLinkCreated = false;
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(agentsDir, "leak-agent.md"), Path.Combine("..", ".env"));
+            agentFileLinkCreated = true;
+        }
+        catch (Exception) when (OperatingSystem.IsWindows())
+        {
+            // File symlink creation may require Developer Mode on Windows; junction + direct resolver checks still run below
+        }
+
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(leakSkillDir, "SKILL.md"), Path.Combine("..", "..", ".env"));
+            skillFileLinkCreated = true;
+        }
+        catch (Exception) when (OperatingSystem.IsWindows())
+        {
+            // File symlink creation may require Developer Mode on Windows
+        }
+
+        // Direct resolver verification: ensure canonical relative paths are passed to isSecretRelativePath
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var pathGuard = new WorkspacePathGuard(paths);
+        var inspectedPaths = new List<string>();
+        var directCatalog = SdlcBundleLayoutResolver.DiscoverContextCatalog(
+            _fixture.SdlcDir,
+            LoadSdlcContextQueryValidator.IsValidArtifactName,
+            rel =>
+            {
+                inspectedPaths.Add(rel);
+                return pathGuard.IsSecretPath(rel);
+            });
+
+        Assert.True(directCatalog.BundleExists);
+        Assert.Equal(["safe-agent"], directCatalog.Agents);
+        Assert.Equal(["safe-skill"], directCatalog.Skills);
+        Assert.Contains(".git/leak-git-agent.md", inspectedPaths);
+        Assert.Contains(".git/SKILL.md", inspectedPaths);
+        if (agentFileLinkCreated || skillFileLinkCreated)
+        {
+            Assert.Contains(".env", inspectedPaths);
+        }
+
+        // End-to-end mediator verification
+        using var sp = _fixture.BuildServices();
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var res = await mediator.SendAsync(new LoadSdlcContextQuery("catalog"));
+        Assert.True(res.IsSuccess, res.Error?.Message);
+        Assert.Equal("catalog", res.Value!.Status);
+        Assert.Equal(["safe-agent"], res.Value.Agents);
+        Assert.Equal(["safe-skill"], res.Value.Skills);
+        Assert.DoesNotContain("leak-agent", res.Value.Agents!);
+        Assert.DoesNotContain("leak-git-agent", res.Value.Agents!);
+        Assert.DoesNotContain("leak-skill", res.Value.Skills!);
+        Assert.DoesNotContain("git-junction-skill", res.Value.Skills!);
+    }
+
+    [Fact]
+    public async Task LoadSdlcContext_Catalog_RejectsProtectedBundleRoot_WithPathEscapeGate2()
+    {
+        using var sp = _fixture.BuildServices(o => o.SdlcBundlePath = _fixture.DataDir);
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var res = await mediator.SendAsync(new LoadSdlcContextQuery("catalog"));
+        Assert.True(res.IsFailure);
+        Assert.Equal(HaspraErrorCodes.PathEscape, res.Error!.ErrorCode);
+        Assert.Equal(2, res.Error.Gate);
+    }
+
+    [Fact]
+    public async Task LoadSdlcContext_RejectsMarkdownFileExceedingSpillCacheMaxFileBytes_WithPayloadTooLarge()
+    {
+        var rulesDir = Path.Combine(_fixture.SdlcDir, "rules");
+        Directory.CreateDirectory(rulesDir);
+
+        var oversizedContent = "# Oversized Rule\n" + new string('x', 4096);
+        await File.WriteAllTextAsync(Path.Combine(rulesDir, "HUGE_RULE.md"), oversizedContent, new UTF8Encoding(false));
+
+        const string okHeader = "# Ok Rule\n";
+        var okContent = okHeader + new string('a', 2048 - okHeader.Length);
+        await File.WriteAllTextAsync(Path.Combine(rulesDir, "OK_RULE.md"), okContent, new UTF8Encoding(false));
+
+        using var sp = _fixture.BuildServices(o => o.SpillCache.MaxFileBytes = 2048);
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        using var scope = sp.CreateScope();
+        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+
+        var oversizedRes = await mediator.SendAsync(new LoadSdlcContextQuery("rule", "HUGE_RULE"));
+        Assert.True(oversizedRes.IsFailure);
+        Assert.Equal(HaspraErrorCodes.PayloadTooLarge, oversizedRes.Error!.ErrorCode);
+        Assert.Equal(5, oversizedRes.Error.Gate);
+        Assert.Contains("2048", oversizedRes.Error.Message);
+
+        var okRes = await mediator.SendAsync(new LoadSdlcContextQuery("rule", "OK_RULE"));
+        Assert.True(okRes.IsSuccess, okRes.Error?.Message);
+        Assert.Equal("loaded", okRes.Value!.Status);
+        Assert.Contains("# Ok Rule", okRes.Value.Content);
     }
 
     [Fact]

@@ -7,6 +7,9 @@ headings:
   - id: gemini-oauth
     text: Gemini Web (Remote MCP + OAuth 2.1)
     level: 2
+  - id: gemini-skill
+    text: Enabling Guided SDLC Workflow in Gemini Web (Recommended Skill)
+    level: 2
   - id: static-pat
     text: CLI, Cursor & Antigravity (Static Bearer PAT)
     level: 2
@@ -17,6 +20,9 @@ keywords:
   - gemini
   - oauth
   - pkce
+  - skill
+  - sdlc
+  - catalog
   - pat
   - bearer
   - cursor
@@ -30,6 +36,21 @@ keywords:
 - Add Remote MCP Server URL: `https://haspra.example.com/mcp`
 - Enter the **OAuth Client ID** and **OAuth Client Secret** printed by `haspra setup`.
 - Approve the 120-second OAuth consent prompt inside `http://127.0.0.1:5101` to issue short-lived `haspra_at_*` tokens.
+
+## Enabling Guided SDLC Workflow in Gemini Web (Recommended Skill) {#gemini-skill}
+
+Haspra separates **Hard Guardrails** from **Soft Orchestration** so you are never locked into a single SDLC framework:
+
+- **Hard Guardrails (Automatic at Gate 2):** When `SdlcBundlePath` is linked, `sdlc-guardrails.mjs`, protected-branch locks, and `run_checks(preset: "verify_gate")` run automatically on your local daemon.
+- **Soft Orchestration (Bundle-Agnostic Skill):** Haspra sends bundle-agnostic `ServerInstructions` during MCP `initialize`, and ships an offline embedded Gemini Web skill template (`haspra-workspace-lead.md`) so every new chat automatically follows safe workspace discovery:
+  1. Open `http://127.0.0.1:5101` → **Workspaces & Security** → **Gemini Web OAuth 2.1 Connector**.
+  2. Click **Copy Skill** (or **Preview**) and paste the Markdown into **Gemini Web → Skills**.
+  3. On each `@Haspra` prompt, Gemini Web calls `list_workspaces` and `load_sdlc_context(category: "catalog")` — adapting cleanly to `SilentSkip` (repo `AGENTS.md`/`README.md`), your own custom SDLC folder, or a companion bundle without hardcoded filenames.
+
+```text
+@Haspra inspect workspace my-app and plan how to add rate limiting to the login endpoint.
+@Haspra fix the failing unit tests in workspace my-app and verify with run_checks.
+```
 
 ## CLI, Cursor & Antigravity (Static Bearer PAT) {#static-pat}
 

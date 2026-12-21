@@ -181,6 +181,22 @@ Open **`http://127.0.0.1:5101`** in your local browser *(in Edge/Chrome you can 
 3. On **`http://127.0.0.1:5101`**, inspect the **`oauth_authorize`** card (`Client ID`, `Redirect Host`, `PKCE: S256`, `Source IP`) → click **`Approve Connection`**.
 4. Your browser redirects back to Gemini Web → **Connected** (`Access 24h`, rotating `Refresh 30d`).
 
+#### Enabling Guided SDLC Workflow in Gemini Web (Install Skill — Recommended)
+Haspra separates **Hard Guardrails** from **Soft Orchestration** so the server never locks you into a specific SDLC methodology:
+- **Hard Guardrails (Automatic at Gate 2):** Whenever `SdlcBundlePath` is linked, `sdlc-guardrails.mjs`, protected-branch locks, and `run_checks(preset: "verify_gate")` are enforced automatically on the local host without any client-side setup.
+- **Soft Orchestration (Recommended Skill):** Because cloud AI clients start each new chat without reading your local workflow files automatically, install Haspra's bundle-agnostic skill ([`docs/skills/haspra-workspace-lead.md`](../skills/haspra-workspace-lead.md)) in **Gemini Web → Skills**:
+  1. Open **`http://127.0.0.1:5101`** → **Workspaces & Security** → **Gemini Web OAuth 2.1 Connector** card.
+  2. Click **`Copy Skill`** (or **`Preview`** to inspect the offline embedded Markdown) and paste it into a new Skill in Gemini Web.
+  3. On every `@Haspra` task, the skill automatically calls `list_workspaces` and `load_sdlc_context(category: "catalog")`:
+     - **`SilentSkip` (no bundle linked):** Follows each repository's `AGENTS.md`, `README.md`, and native build/test manifests.
+     - **Custom or companion SDLC bundle linked:** Discovers and loads only the relevant `agents`, `rules`, and `skills` returned by your local catalog, and uses `verify_gate` when `hasVerifyGate: true`.
+
+Example daily prompts once connected:
+```text
+@Haspra inspect workspace my-app and plan how to add rate limiting to the login endpoint.
+@Haspra fix the failing unit tests in workspace my-app and verify with run_checks.
+```
+
 ### B. Static Bearer PAT Clients (CLI / Cursor / Antigravity / `curl`)
 ```powershell
 curl.exe -sS https://<domain>/mcp `
@@ -215,7 +231,7 @@ Streamable HTTP JSON config:
 | **`quick_outline`** | Read-Only | `workspace`, `paths` (`1..30` relative paths) | Auto `ALLOWED`; returns symbol outlines `[startLine, endLine]` within `8.8 KB` budget. |
 | **`read_slices`** | Read-Only | (`workspace` + `slices`: `1..20`) **XOR** (`spillId`, `startLine?`, `endLine?`) | Auto `ALLOWED`; reads bounded line ranges or paginates `spillId`. |
 | **`git_status_diff`** | Read-Only | `workspace`, `mode` (`status`\|`diff_unstaged`\|`diff_staged`\|`diff_stat`), `path?` | Auto `ALLOWED`; strictly read-only git inspection with secret redaction. |
-| **`load_sdlc_context`** | Read-Only | `category` (`agent`\|`rule`\|`skill`), `name` | Auto `ALLOWED`; reads markdown from `SdlcBundlePath` (`silent_skip` when unconfigured). |
+| **`load_sdlc_context`** | Read-Only | `category` (`catalog`\|`agent`\|`rule`\|`skill`), `name?` *(omit for `catalog`)* | Auto `ALLOWED`; lists available `agents`/`rules`/`skills` + `hasVerifyGate` (`catalog`) or reads markdown from `SdlcBundlePath` (`silent_skip` when unconfigured). |
 | **`apply_edits`** | Mutating | `workspace`, `edits` (`1..50`: `path`, `op`=`edit`\|`create`\|`overwrite`\|`delete`, `content?`, `hunks?`), `dryRun?` | `dryRun: true` previews diff (`ALLOWED`). `dryRun: false` goes through Gates 2–5 (TOCTOU SHA-256 + `:5101` diff approval + atomic rollback). |
 | **`run_checks`** | CLI Execution | `workspace`, (`preset: "verify_gate"`, `presetFlags?`) **XOR** (`executable`: `dotnet`\|`npm`\|`node`\|`python`\|`git`, `arguments?`), `cwd?`, `timeoutSeconds?` | Direct `ArgumentList` (no shell), scrubbed env, `SdlcGuardrailBridge` + Gates 3–5 + `Force-Stop`. |
 

@@ -388,6 +388,15 @@ public static class AdminApiEndpoints
             return ToResult(res);
         });
 
+        // 24. Runtime Settings: Embedded Bundle-Agnostic Gemini Web Skill Template
+        api.MapGet("/settings/gemini-skill", () =>
+            Results.Json(
+                new GeminiSkillTemplateDto(
+                    SkillName: EmbeddedSkillTemplateProvider.SkillName,
+                    FileName: EmbeddedSkillTemplateProvider.TemplateFileName,
+                    Markdown: EmbeddedSkillTemplateProvider.GetGeminiWorkspaceSkillMarkdown()),
+                JsonOptions));
+
         return app;
     }
 
@@ -559,6 +568,7 @@ public static class AdminApiEndpoints
     public sealed record SetAutoApproveBody(string? Mode);
     public sealed record RotateModeBody(string? Mode);
     public sealed record SdlcBundlePathBody(string? Path = null);
+    public sealed record GeminiSkillTemplateDto(string SkillName, string FileName, string Markdown);
     public sealed record WorkspaceUpsertBody(
         string? Alias = null,
         string? RootPath = null,

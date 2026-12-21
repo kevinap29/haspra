@@ -12,6 +12,13 @@ public sealed record SdlcContextDirectoriesResult(
     bool HasRulesDir,
     bool HasSkillsDir);
 
+public sealed record SdlcContextCatalogResult(
+    bool BundleExists,
+    IReadOnlyList<string> Agents,
+    IReadOnlyList<string> Rules,
+    IReadOnlyList<string> Skills,
+    bool HasVerifyGate);
+
 public sealed record SdlcBundleInputValidation(
     bool IsValid,
     string Status,
@@ -29,6 +36,29 @@ public static class SdlcBundleLayoutResolver
     private const int MaxSymlinkHops = 32;
     private const string MonorepoPrefix = "plugins/antigravity-sdlc";
     private const string InstalledAntigravityPrefix = "config/plugins/antigravity-sdlc";
+
+    private static readonly string[] AgentCandidateDirs =
+    [
+        "agents",
+        $"{MonorepoPrefix}/agents",
+        $"{InstalledAntigravityPrefix}/agents",
+        "config/agents",
+        "antigravity/agents"
+    ];
+
+    private static readonly string[] RuleCandidateDirs =
+    [
+        "rules",
+        $"{MonorepoPrefix}/rules",
+        $"{InstalledAntigravityPrefix}/rules"
+    ];
+
+    private static readonly string[] SkillCandidateDirs =
+    [
+        "skills",
+        $"{MonorepoPrefix}/skills",
+        $"{InstalledAntigravityPrefix}/skills"
+    ];
 
     public static bool IsUncOrDevicePrefix(string path) =>
         path.Length >= 2 &&
@@ -359,31 +389,203 @@ public static class SdlcBundleLayoutResolver
             return new SdlcContextDirectoriesResult(false, false, false);
         }
 
-        string[] agentDirs =
-        [
-            "agents",
-            $"{MonorepoPrefix}/agents",
-            $"{InstalledAntigravityPrefix}/agents",
-            "config/agents",
-            "antigravity/agents"
-        ];
-        string[] ruleDirs =
-        [
-            "rules",
-            $"{MonorepoPrefix}/rules",
-            $"{InstalledAntigravityPrefix}/rules"
-        ];
-        string[] skillDirs =
-        [
-            "skills",
-            $"{MonorepoPrefix}/skills",
-            $"{InstalledAntigravityPrefix}/skills"
-        ];
-
         return new SdlcContextDirectoriesResult(
-            HasAgentsDir: HasContainedDirectoryFailClosed(canonicalRoot, agentDirs),
-            HasRulesDir: HasContainedDirectoryFailClosed(canonicalRoot, ruleDirs),
-            HasSkillsDir: HasContainedDirectoryFailClosed(canonicalRoot, skillDirs));
+            HasAgentsDir: HasContainedDirectoryFailClosed(canonicalRoot, AgentCandidateDirs),
+            HasRulesDir: HasContainedDirectoryFailClosed(canonicalRoot, RuleCandidateDirs),
+            HasSkillsDir: HasContainedDirectoryFailClosed(canonicalRoot, SkillCandidateDirs));
+    }
+
+    public static SdlcContextCatalogResult DiscoverContextCatalog(
+        string? bundleRoot,
+        Func<string, bool> isValidArtifactName,
+        Func<string, bool>? isSecretRelativePath = null,
+        string? homeDirectoryOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(isValidArtifactName);
+
+        var normalizedRoot = NormalizeBundleRoot(bundleRoot, homeDirectoryOverride);
+        if (string.IsNullOrWhiteSpace(normalizedRoot) || !Directory.Exists(normalizedRoot))
+        {
+            return new SdlcContextCatalogResult(false, [], [], [], false);
+        }
+
+        var canonicalRoot = ResolveCanonicalPath(normalizedRoot);
+        if (canonicalRoot is null || !Directory.Exists(canonicalRoot))
+        {
+            return new SdlcContextCatalogResult(false, [], [], [], false);
+        }
+
+        var agents = DiscoverMarkdownArtifacts(canonicalRoot, AgentCandidateDirs, isValidArtifactName, isSecretRelativePath);
+        var rules = DiscoverMarkdownArtifacts(canonicalRoot, RuleCandidateDirs, isValidArtifactName, isSecretRelativePath);
+        var skills = DiscoverSkillArtifacts(canonicalRoot, SkillCandidateDirs, isValidArtifactName, isSecretRelativePath);
+        var hasVerifyGate = ResolveScriptPath(normalizedRoot, "scripts", "verify-gate.mjs", homeDirectoryOverride) is not null;
+
+        return new SdlcContextCatalogResult(
+            BundleExists: true,
+            Agents: agents,
+            Rules: rules,
+            Skills: skills,
+            HasVerifyGate: hasVerifyGate);
+    }
+
+    private static IReadOnlyList<string> DiscoverMarkdownArtifacts(
+        string canonicalRoot,
+        IReadOnlyList<string> candidateDirs,
+        Func<string, bool> isValidArtifactName,
+        Func<string, bool>? isSecretRelativePath)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new List<string>();
+
+        foreach (var relativeDir in candidateDirs)
+        {
+            var segments = relativeDir.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0 || segments.Any(IsUnsafeRelativeSegment))
+            {
+                continue;
+            }
+
+            var dirContainment = ResolveContainedEntryUnderRoot(canonicalRoot, segments, expectDirectory: true);
+            if (dirContainment.Outcome != ContainedEntryOutcome.Found || string.IsNullOrWhiteSpace(dirContainment.CanonicalPath))
+            {
+                continue;
+            }
+
+            IEnumerable<string> files;
+            try
+            {
+                files = Directory.EnumerateFiles(dirContainment.CanonicalPath, "*.md", SearchOption.TopDirectoryOnly);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var file in files)
+            {
+                var fileName = Path.GetFileName(file);
+                if (!fileName.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || fileName.Length <= 3)
+                {
+                    continue;
+                }
+
+                var artifactName = fileName[..^3];
+                if (!isValidArtifactName(artifactName) || IsUnsafeRelativeSegment(fileName))
+                {
+                    continue;
+                }
+
+                var relCandidate = $"{relativeDir}/{fileName}";
+                if (isSecretRelativePath?.Invoke(relCandidate) == true)
+                {
+                    continue;
+                }
+
+                string[] fileSegments = [.. segments, fileName];
+                if (!IsContainedNonSecretFile(canonicalRoot, fileSegments, isSecretRelativePath))
+                {
+                    continue;
+                }
+
+                if (seen.Add(artifactName))
+                {
+                    names.Add(artifactName);
+                }
+            }
+        }
+
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        return names;
+    }
+
+    private static IReadOnlyList<string> DiscoverSkillArtifacts(
+        string canonicalRoot,
+        IReadOnlyList<string> candidateDirs,
+        Func<string, bool> isValidArtifactName,
+        Func<string, bool>? isSecretRelativePath)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var names = new List<string>();
+
+        foreach (var relativeDir in candidateDirs)
+        {
+            var segments = relativeDir.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0 || segments.Any(IsUnsafeRelativeSegment))
+            {
+                continue;
+            }
+
+            var dirContainment = ResolveContainedEntryUnderRoot(canonicalRoot, segments, expectDirectory: true);
+            if (dirContainment.Outcome != ContainedEntryOutcome.Found || string.IsNullOrWhiteSpace(dirContainment.CanonicalPath))
+            {
+                continue;
+            }
+
+            IEnumerable<string> subdirs;
+            try
+            {
+                subdirs = Directory.EnumerateDirectories(dirContainment.CanonicalPath, "*", SearchOption.TopDirectoryOnly);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var subdir in subdirs)
+            {
+                var skillName = Path.GetFileName(subdir);
+                if (!isValidArtifactName(skillName) || IsUnsafeRelativeSegment(skillName))
+                {
+                    continue;
+                }
+
+                var relCandidate = $"{relativeDir}/{skillName}/SKILL.md";
+                if (isSecretRelativePath?.Invoke(relCandidate) == true)
+                {
+                    continue;
+                }
+
+                string[] skillFileSegments = [.. segments, skillName, "SKILL.md"];
+                if (!IsContainedNonSecretFile(canonicalRoot, skillFileSegments, isSecretRelativePath))
+                {
+                    continue;
+                }
+
+                if (seen.Add(skillName))
+                {
+                    names.Add(skillName);
+                }
+            }
+        }
+
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        return names;
+    }
+
+    private static bool IsContainedNonSecretFile(
+        string canonicalRoot,
+        string[] segments,
+        Func<string, bool>? isSecretRelativePath)
+    {
+        var fileContainment = ResolveContainedEntryUnderRoot(canonicalRoot, segments, expectDirectory: false);
+        if (fileContainment.Outcome != ContainedEntryOutcome.Found ||
+            string.IsNullOrWhiteSpace(fileContainment.CanonicalPath))
+        {
+            return false;
+        }
+
+        var canonicalRel = Path.GetRelativePath(canonicalRoot, fileContainment.CanonicalPath).Replace('\\', '/');
+        if (Path.IsPathRooted(canonicalRel) || canonicalRel.StartsWith("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (canonicalRel != "." && isSecretRelativePath?.Invoke(canonicalRel) == true)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private static bool HasContainedDirectoryFailClosed(string canonicalRoot, IReadOnlyList<string> candidateDirs)

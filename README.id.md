@@ -56,7 +56,7 @@ sudo haspra service install
 haspra service install --user
 ```
 
-Lalu buka **`http://127.0.0.1:5101`** secara lokal (atau lewat `ssh -N -L 5101:127.0.0.1:5101 user@vps`), klik **`Alerts: OFF` → `Alerts: ON`** untuk mengaktifkan notifikasi desktop approval, lalu hubungkan klien MCP Anda.
+Lalu buka **`http://127.0.0.1:5101`** secara lokal (atau lewat `ssh -N -L 5101:127.0.0.1:5101 user@vps`), klik **`Alerts: OFF` → `Alerts: ON`** untuk mengaktifkan notifikasi desktop approval, hubungkan klien MCP Anda, dan opsional klik **`Copy Skill`** di kartu **Gemini Web OAuth 2.1 Connector** untuk memasang skill bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) di Gemini Web.
 
 ---
 
@@ -84,8 +84,8 @@ haspra update --restart
 
 - **Packaging Native Self-Contained Lintas-OS:** Rilis `.NET 10` non-AOT self-contained (`win-x64` unpacked multi-file bundle `haspra-win-x64-bundle.zip` dengan PE VersionInfo metadata + `haspra.exe` CLI + `haspraw.exe` WinExe daemon tanpa ekstraksi `%TEMP%`; `linux-x64`, `osx-arm64`, `osx-x64` single-file `.tar.gz`), seluruhnya sudah membawa Embedded Admin UI (`EmbeddedResource`) dan native SQLite (`e_sqlite3`).
 - **Isolasi Dual-Port Kestrel:**
-  - **`:5100` (MCP Publik & OAuth 2.1 via Tunnel/Reverse Proxy):** Allowlist rute eksplisit (`/mcp`, `/healthz`, `/.well-known/oauth-*`, `/oauth/*`), Dual-Auth Bearer (`haspra_at_*` OAuth 2.1 + `haspra_live_*` Static PAT), header discovery RFC 9728 `401`, validasi `AllowedHosts`/`Origin`, batas body `2 MiB`, dan rate-limit kegagalan auth per IP (`429`). Tidak pernah mengekspos `/` atau `/admin/*`.
-  - **`:5101` (Admin Dashboard & API Localhost-Only):** Allowlist `Host` loopback ketat (`127.0.0.1:5101`, `localhost:5101`, `[::1]:5101`), nol CORS, cek `Sec-Fetch-Site`, nonce `X-Haspra-Csrf` 256-bit per-boot, strict CSP dengan `<script nonce>` per-boot, Desktop Notification + badge tab `(N)`, modal konfigurasi live `SDLC Guardrail Bundle` (tersimpan atomik ke `config.json` + SSE `host_updated`), dan nol dependensi CDN eksternal.
+  - **`:5100` (MCP Publik & OAuth 2.1 via Tunnel/Reverse Proxy):** Allowlist rute eksplisit (`/mcp`, `/healthz`, `/.well-known/oauth-*`, `/oauth/*`), `ServerInstructions` MCP yang bundle-agnostic + discovery `load_sdlc_context(category: "catalog")`, Dual-Auth Bearer (`haspra_at_*` OAuth 2.1 + `haspra_live_*` Static PAT), header discovery RFC 9728 `401`, validasi `AllowedHosts`/`Origin`, batas body `2 MiB`, dan rate-limit kegagalan auth per IP (`429`). Tidak pernah mengekspos `/` atau `/admin/*`.
+  - **`:5101` (Admin Dashboard & API Localhost-Only):** Allowlist `Host` loopback ketat (`127.0.0.1:5101`, `localhost:5101`, `[::1]:5101`), nol CORS, cek `Sec-Fetch-Site`, nonce `X-Haspra-Csrf` 256-bit per-boot, strict CSP dengan `<script nonce>` per-boot, Desktop Notification + badge tab `(N)`, modal konfigurasi live `SDLC Guardrail Bundle` (tersimpan atomik ke `config.json` + SSE `host_updated`), salin/pratinjau 1-klik template Gemini Web Skill offline (`GET /admin/api/settings/gemini-skill`), dan nol dependensi CDN eksternal.
 - **5 Gerbang Keamanan (*5 Security Gates*):**
   1. **Gate 1:** Dual-Auth Bearer (`FixedTimeEquals`) + saklar darurat global `Pause All Calls`.
   2. **Gate 2 (Mutlak / Non-Overridable):** Allowlist workspace logis, batas path kanonik + guard symlink/Windows-ADS/8.3, kunci `.git/**`, Hard Secret Denylist, nested `.gitignore`, kunci tulis protected branch, dan bridge fail-closed `sdlc-guardrails.mjs`.

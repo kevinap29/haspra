@@ -31,6 +31,9 @@
     <EmbeddedResource Include="wwwroot\index.html" />
     <EmbeddedResource Include="wwwroot\css\*.css" />
     <EmbeddedResource Include="wwwroot\js\**\*.js" />
+    <EmbeddedResource Include="..\..\docs\skills\haspra-workspace-lead.md"
+                      Link="Resources\haspra-workspace-lead.md"
+                      LogicalName="Haspra.Host.Resources.haspra-workspace-lead.md" />
   </ItemGroup>
 
   <ItemGroup>

@@ -91,6 +91,7 @@ public static class HaspraHostEntryPoint
             .AddMcpServer(options =>
             {
                 options.ServerInfo = new() { Name = "haspra", Version = HaspraVersion.Current };
+                options.ServerInstructions = HaspraMcpTools.ServerInstructions;
             })
             .WithHttpTransport(options =>
             {

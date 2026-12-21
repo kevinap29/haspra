@@ -1,0 +1,20 @@
+title = "Haspra Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore gitignored local build/cache/venv directories under --no-git and synthetic secret-redaction test fixtures"
+paths = [
+  '''^graphify-out/''',
+  '''^video-studio/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)bin/''',
+  '''(^|/)obj/''',
+  '''(^|/)\.svelte-kit/''',
+  '''(^|/)\.venv/''',
+  '''(^|/)dist/''',
+  '''(^|/)build/''',
+  '''^tests/Haspra\.Tests/PathAndSecretGuardTests\.cs$''',
+  '''^tests/Haspra\.Tests/AtomicEditEngineTests\.cs$'''
+]

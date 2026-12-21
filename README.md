@@ -56,7 +56,7 @@ sudo haspra service install
 haspra service install --user
 ```
 
-Then open **`http://127.0.0.1:5101`** locally (or via `ssh -N -L 5101:127.0.0.1:5101 user@vps`), click **`Alerts: OFF` → `Alerts: ON`** to enable native Desktop Approval Notifications, and connect Gemini Web.
+Then open **`http://127.0.0.1:5101`** locally (or via `ssh -N -L 5101:127.0.0.1:5101 user@vps`), click **`Alerts: OFF` → `Alerts: ON`** to enable native Desktop Approval Notifications, connect Gemini Web, and optionally click **`Copy Skill`** on the **Gemini Web OAuth 2.1 Connector** card to install the bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) skill in Gemini Web.
 
 ---
 
@@ -84,8 +84,8 @@ haspra update --restart
 
 - **Cross-OS Self-Contained Native Packaging:** Non-AOT self-contained `.NET 10` releases (`win-x64` unpacked multi-file bundle `haspra-win-x64-bundle.zip` with PE VersionInfo metadata + `haspra.exe` CLI + `haspraw.exe` WinExe daemon and zero `%TEMP%` self-extraction; `linux-x64`, `osx-arm64`, `osx-x64` single-file `.tar.gz`), all with embedded Admin UI (`EmbeddedResource`) and bundled native SQLite (`e_sqlite3`).
 - **Dual-Port Kestrel Isolation:**
-  - **`:5100` (Public MCP & OAuth 2.1 via Tunnel/Reverse Proxy):** Explicit route allowlist (`/mcp`, `/healthz`, `/.well-known/oauth-*`, `/oauth/*`), Dual-Auth Bearer (`haspra_at_*` OAuth 2.1 + `haspra_live_*` Static PAT), RFC 9728 `401` discovery header, `AllowedHosts`/`Origin` validation, `2 MiB` body cap, and IP-based auth failure rate-limiting (`429`). Never exposes `/` or `/admin/*`.
-  - **`:5101` (Localhost-Only Admin Dashboard & API):** Strict loopback `Host` allowlist (`127.0.0.1:5101`, `localhost:5101`, `[::1]:5101`), zero CORS, `Sec-Fetch-Site` check, per-boot 256-bit `X-Haspra-Csrf` nonce, strict CSP with per-boot `<script nonce>`, Desktop Notification + `(N)` Tab Badge, live `SDLC Guardrail Bundle` configuration modal (persisted atomically to `config.json` with `host_updated` SSE), and zero external CDN dependencies.
+  - **`:5100` (Public MCP & OAuth 2.1 via Tunnel/Reverse Proxy):** Explicit route allowlist (`/mcp`, `/healthz`, `/.well-known/oauth-*`, `/oauth/*`), bundle-agnostic MCP `ServerInstructions` + `load_sdlc_context(category: "catalog")` discovery, Dual-Auth Bearer (`haspra_at_*` OAuth 2.1 + `haspra_live_*` Static PAT), RFC 9728 `401` discovery header, `AllowedHosts`/`Origin` validation, `2 MiB` body cap, and IP-based auth failure rate-limiting (`429`). Never exposes `/` or `/admin/*`.
+  - **`:5101` (Localhost-Only Admin Dashboard & API):** Strict loopback `Host` allowlist (`127.0.0.1:5101`, `localhost:5101`, `[::1]:5101`), zero CORS, `Sec-Fetch-Site` check, per-boot 256-bit `X-Haspra-Csrf` nonce, strict CSP with per-boot `<script nonce>`, Desktop Notification + `(N)` Tab Badge, live `SDLC Guardrail Bundle` configuration modal (persisted atomically to `config.json` with `host_updated` SSE), 1-click offline Gemini Web Skill copy/preview (`GET /admin/api/settings/gemini-skill`), and zero external CDN dependencies.
 - **5 Security Gates:**
   1. **Gate 1:** Dual-Auth Bearer (`FixedTimeEquals`) + Global `Pause All Calls` kill switch.
   2. **Gate 2 (Non-Overridable):** Logical workspace allowlist, canonical path boundary & symlink/Windows-ADS/8.3 guard, `.git/**` lock, Hard Secret Denylist, nested `.gitignore`, protected branch write lock, and fail-closed `sdlc-guardrails.mjs` bridge.

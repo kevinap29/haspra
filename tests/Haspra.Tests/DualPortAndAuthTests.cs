@@ -181,13 +181,39 @@ public sealed class DualPortAndAuthTests : IDisposable
         var pat = BearerTokenAuthService.GenerateToken("haspra_live_", 32);
         await authSvc.RotateStaticTokenForTestingAsync(pat, keepPreviousWithGrace: false);
 
-        // 1. initialize
+        // 1. initialize (includes bundle-agnostic ServerInstructions)
         using var initRes = await client.SendAsync(BuildMcpRequest(
             """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"xunit","version":"1.0"}}}""",
             bearerToken: pat));
         Assert.Equal(HttpStatusCode.OK, initRes.StatusCode);
         using var initDoc = await ParseMcpJsonRpcAsync(initRes);
-        Assert.Equal("haspra", initDoc.RootElement.GetProperty("result").GetProperty("serverInfo").GetProperty("name").GetString());
+        var initResult = initDoc.RootElement.GetProperty("result");
+        Assert.Equal("haspra", initResult.GetProperty("serverInfo").GetProperty("name").GetString());
+        var serverInstructions = initResult.GetProperty("instructions").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(serverInstructions));
+        Assert.Contains("load_sdlc_context", serverInstructions, StringComparison.Ordinal);
+        Assert.Contains("catalog", serverInstructions, StringComparison.Ordinal);
+        Assert.DoesNotContain("antigravity-custom-agents", serverInstructions, StringComparison.OrdinalIgnoreCase);
+
+        // 1b. tools/list verifies load_sdlc_context requires category while name is optional
+        using var toolsListRes = await client.SendAsync(BuildMcpRequest(
+            """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""",
+            bearerToken: pat));
+        Assert.Equal(HttpStatusCode.OK, toolsListRes.StatusCode);
+        using var toolsListDoc = await ParseMcpJsonRpcAsync(toolsListRes);
+        var loadSdlcTool = toolsListDoc.RootElement
+            .GetProperty("result")
+            .GetProperty("tools")
+            .EnumerateArray()
+            .Single(t => t.GetProperty("name").GetString() == "load_sdlc_context");
+        var requiredProps = loadSdlcTool
+            .GetProperty("inputSchema")
+            .GetProperty("required")
+            .EnumerateArray()
+            .Select(e => e.GetString())
+            .ToArray();
+        Assert.Contains("category", requiredProps);
+        Assert.DoesNotContain("name", requiredProps);
 
         // 2. Call all 6 read-only tools over HTTP POST /mcp
         var (wsErr, wsText) = await CallMcpToolAsync(client, pat, "list_workspaces", new { });
@@ -227,6 +253,19 @@ public sealed class DualPortAndAuthTests : IDisposable
         });
         Assert.False(gitErr);
         Assert.Contains("feature/e2e", gitText);
+
+        var (catalogErr, catalogText) = await CallMcpToolAsync(client, pat, "load_sdlc_context", new
+        {
+            category = "catalog"
+        });
+        Assert.False(catalogErr);
+        using (var catalogJson = JsonDocument.Parse(catalogText))
+        {
+            Assert.Equal("catalog", catalogJson.RootElement.GetProperty("status").GetString());
+            var rules = catalogJson.RootElement.GetProperty("rules").EnumerateArray().Select(e => e.GetString()).ToArray();
+            Assert.Contains("SAMPLE_RULE", rules);
+            Assert.False(catalogJson.RootElement.GetProperty("hasVerifyGate").GetBoolean());
+        }
 
         var (sdlcErr, sdlcText) = await CallMcpToolAsync(client, pat, "load_sdlc_context", new
         {

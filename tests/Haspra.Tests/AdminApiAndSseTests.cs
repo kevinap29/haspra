@@ -822,6 +822,42 @@ public sealed class AdminApiAndSseTests : IDisposable
             clearedConfig.RootElement.GetProperty("Haspra").GetProperty("SdlcBundlePath").ValueKind);
     }
 
+    [Fact]
+    public async Task GeminiSkillTemplateEndpoint_ServesEmbeddedTemplateOn5101_AndBlocks5100AndCrossSite()
+    {
+        var client = _factory.CreateClient();
+
+        // 1. Port :5100 MUST reject /admin/api/settings/gemini-skill with 404
+        using (var mcpRes = await client.GetAsync("http://127.0.0.1:5100/admin/api/settings/gemini-skill"))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, mcpRes.StatusCode);
+        }
+
+        // 2. Port :5101 MUST block Sec-Fetch-Site: cross-site with 403
+        using (var crossSiteReq = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:5101/admin/api/settings/gemini-skill"))
+        {
+            crossSiteReq.Headers.Add("Sec-Fetch-Site", "cross-site");
+            using var crossSiteRes = await client.SendAsync(crossSiteReq);
+            Assert.Equal(HttpStatusCode.Forbidden, crossSiteRes.StatusCode);
+        }
+
+        // 3. Port :5101 returns canonical offline embedded skill template with CORP + no-store
+        using (var okRes = await client.GetAsync("http://127.0.0.1:5101/admin/api/settings/gemini-skill"))
+        {
+            Assert.Equal(HttpStatusCode.OK, okRes.StatusCode);
+            Assert.True(okRes.Headers.CacheControl?.NoStore);
+            Assert.Equal("same-origin", okRes.Headers.GetValues("Cross-Origin-Resource-Policy").Single());
+
+            using var doc = JsonDocument.Parse(await okRes.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            Assert.Equal(EmbeddedSkillTemplateProvider.SkillName, root.GetProperty("skillName").GetString());
+            Assert.Equal(EmbeddedSkillTemplateProvider.TemplateFileName, root.GetProperty("fileName").GetString());
+            var markdown = root.GetProperty("markdown").GetString();
+            Assert.Equal(EmbeddedSkillTemplateProvider.GetGeminiWorkspaceSkillMarkdown(), markdown);
+            Assert.DoesNotContain("antigravity-custom-agents", markdown!, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     private static void RunGit(string cwd, params string[] args)
     {
         var psi = new ProcessStartInfo
