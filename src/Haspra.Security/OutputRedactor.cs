@@ -6,26 +6,47 @@ namespace Haspra.Security;
 public sealed partial class OutputRedactor : IOutputRedactor
 {
     private const string RedactedPlaceholder = "[REDACTED]";
+    private const int MatchTimeoutMs = 2000;
 
-    [GeneratedRegex(@"haspra_(?:live|at|rt|secret|code|poll)_[A-Za-z0-9_\-]+", RegexOptions.Compiled)]
+    [GeneratedRegex(
+        @"haspra_(?:live|at|rt|secret|code|poll)_[A-Za-z0-9_\-]+",
+        RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: MatchTimeoutMs)]
     private static partial Regex HaspraTokenRegex();
 
-    [GeneratedRegex(@"(?i)(Authorization\s*:\s*Bearer\s+)[A-Za-z0-9._\-~+/=]+", RegexOptions.Compiled)]
+    [GeneratedRegex(
+        @"(Authorization(?>\s*):(?>\s*)Bearer(?>\s+))[A-Za-z0-9._\-~+/=]+",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
+        matchTimeoutMilliseconds: MatchTimeoutMs)]
     private static partial Regex AuthBearerRegex();
 
-    [GeneratedRegex(@"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----", RegexOptions.Compiled)]
+    [GeneratedRegex(
+        @"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:(?!-----BEGIN )[\s\S]){0,65536}?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----",
+        RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: MatchTimeoutMs)]
     private static partial Regex PrivateKeyBlockRegex();
 
-    [GeneratedRegex(@"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", RegexOptions.Compiled)]
+    [GeneratedRegex(
+        @"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----",
+        RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: MatchTimeoutMs)]
     private static partial Regex PrivateKeyHeaderRegex();
 
     public string Redact(string input)
     {
         if (string.IsNullOrEmpty(input)) return input;
-        var result = PrivateKeyBlockRegex().Replace(input, RedactedPlaceholder);
-        result = PrivateKeyHeaderRegex().Replace(result, RedactedPlaceholder);
-        result = AuthBearerRegex().Replace(result, $"$1{RedactedPlaceholder}");
-        result = HaspraTokenRegex().Replace(result, RedactedPlaceholder);
-        return result;
+
+        try
+        {
+            var result = PrivateKeyBlockRegex().Replace(input, RedactedPlaceholder);
+            result = PrivateKeyHeaderRegex().Replace(result, RedactedPlaceholder);
+            result = AuthBearerRegex().Replace(result, $"$1{RedactedPlaceholder}");
+            result = HaspraTokenRegex().Replace(result, RedactedPlaceholder);
+            return result;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return RedactedPlaceholder;
+        }
     }
 }

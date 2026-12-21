@@ -195,7 +195,7 @@ Semua tool menerima alias `workspace` (tidak pernah menerima path absolut bebas 
 | `quick_outline` | Read-Only (Auto) | Ekstraksi peta simbol `[startLine, endLine]` untuk C#, TS/JS, Svelte, HTML/Razor, SQL, Python, JSON/YAML menggunakan **managed regex + brace/indent block scanner ringan** (nol dependensi Roslyn/Tree-sitter native agar binary tetap ramping & `< 20ms`/file). |
 | `read_slices` | Read-Only (Auto) | Membaca potongan rentang baris spesifik per file dalam batas budget `8.8 KB UTF-8`. Juga mendukung parameter `spillId` (`{ spillId, startLine, endLine }`, validasi regex ketat `^sp_[0-9]{8}_[a-z0-9]{6,16}$`) untuk membaca lanjutan output spill secara aman tanpa path OS. |
 | `git_status_diff` | Read-Only (Auto) | Menjalankan `git status -s` dan `git diff` (staged/unstaged/stat) khusus read-only dengan `ArgumentList` langsung dan selalu menyisipkan separator `--` sebelum argumen `path` (mencegah *flag injection*). |
-| `load_sdlc_context` | Read-Only (Auto) | Membaca on-demand `agents/*.md`, `rules/*.md`, atau `skills/*/SKILL.md` dari `SdlcBundlePath` (hanya subdirektori allowlist tersebut; `name` wajib lulus regex ketat `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` tanpa `/`/`\`/`..` + cek canonical path; Silent Skip jika `SdlcBundlePath` kosong/tidak ada). |
+| `load_sdlc_context` | Read-Only (Auto) | Memindai katalog artefak (`category: "catalog"`, mengembalikan daftar `agents`/`rules`/`skills` + `hasVerifyGate`) atau membaca on-demand `agents/*.md`, `rules/*.md`, maupun `skills/*/SKILL.md` dari `SdlcBundlePath` (hanya subdirektori allowlist tersebut; `name` opsional untuk `catalog` dan wajib lulus regex ketat `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` tanpa `/`/`\`/`..` + cek containment canonical/symlink fail-closed; Silent Skip jika `SdlcBundlePath` kosong/tidak ada). Server MCP juga mengirim `ServerInstructions` bundle-agnostic saat `initialize`. |
 | `apply_edits` | Mutasi (**Approval Gate**; `dryRun: true` = Read-Only) | Multi-file/multi-hunk atomik (`edit`, `create`, `overwrite`, `delete`, `dryRun`). Maks `50` file/batch, `50` hunk/file, `2 MiB`/file; tolak duplikat `path` dalam 1 batch & file biner (`NUL` byte pada 8 KB awal). Precondition: `create` wajib gagal jika file sudah ada (`FILE_ALREADY_EXISTS`); `edit`/`delete` wajib gagal jika file tidak ada (`FILE_NOT_FOUND`); `delete` menolak direktori (`DIRECTORY_DELETE_FORBIDDEN`). Hitung `BaseFileHash` (SHA-256) saat pre-check, validasi seluruh target unik, pertahankan CRLF/LF & UTF-8 BOM, commit via temp-file + atomic rename + **best-effort journaled rollback** bila file ke-N gagal commit. |
 | `run_checks` | Eksekusi (**Approval Gate**) | Menjalankan command allowlist (`dotnet`, `npm`, `node`, `python`, `git` read-only) atau preset `verify_gate` (`verify-gate.mjs`) menggunakan `ProcessStartInfo.ArgumentList` tanpa shell wrapper (`UseShellExecute = false`), env tersanitasi, timeout default `120s` (maks `600s`), output buffer cap `2 MiB` (tail 50 baris untuk SSE), dan wajib lolos `SdlcGuardrailBridge`. |
 
@@ -268,17 +268,24 @@ interface GitStatusDiffOutput {
   spillId?: string;
 }
 
-// 6. load_sdlc_context (Silent Skip bila SdlcBundlePath kosong)
+// 6. load_sdlc_context (Silent Skip bila SdlcBundlePath kosong; category="catalog" untuk discovery dinamis)
 interface LoadSdlcContextInput {
-  category: "agent" | "rule" | "skill";
-  name: string;                     // mis. "dotnet-backend", "ENGINEERING_RULES", "dotnet-cqrs-patterns"
+  category: "catalog" | "agent" | "rule" | "skill";
+  name?: string;                    // wajib untuk agent/rule/skill; opsional untuk catalog
 }
 interface LoadSdlcContextOutput {
-  status: "loaded" | "silent_skip";
+  status: "loaded" | "catalog" | "silent_skip";
   resolvedRelativePath?: string;
   content?: string;
   truncated?: boolean;
   spillId?: string;
+  totalLines?: number;
+  totalBytes?: number;
+  hint?: string;
+  agents?: string[];                // terisi saat status === "catalog"
+  rules?: string[];                 // terisi saat status === "catalog"
+  skills?: string[];                // terisi saat status === "catalog"
+  hasVerifyGate?: boolean;          // terisi saat status === "catalog"
 }
 
 // 7. apply_edits (dryRun: true -> hanya Gate 1+2+Pre-Check, return preview diff tanpa menulis disk / tanpa Gate 4)
@@ -603,6 +610,7 @@ Detail lengkap desain visual, interaksi, dan 7 skenario simulator ada di [Haspra
 | `GET /admin/api/audit/export` | Mengunduh log audit dari SQLite `audit_entries` dalam format `application/x-ndjson` (`.jsonl`). Catatan: tombol `Clear` di UI Live Audit Trail hanya membersihkan tampilan buffer lokal browser (tidak pernah menghapus baris audit di SQLite demi integritas jejak audit). |
 | `POST /admin/api/settings/sdlc-bundle/validate` | Body `{ "path": string \| null }`; validasi *dry-run* `SdlcBundlePath` (menolak UNC/device/relative non-`~`), mengembalikan `SdlcBundleStatusDto` (`status`, `hasGuardrailsScript`, `hasVerifyGateScript`, `hasAgentsDir`, `hasRulesDir`, `hasSkillsDir`, `nodeAvailable`, `warning?`, `error?`). |
 | `PUT /admin/api/settings/sdlc-bundle` | Body `{ "path": string \| null }`; memvalidasi & menerapkan `SdlcBundlePath` secara *live* tanpa restart, menulis atomik ke `config.json`, mencatat audit `admin_settings`, serta memancarkan SSE `audit_entry` + `host_updated`. |
+| `GET /admin/api/settings/gemini-skill` | Mengembalikan template skill Gemini Web bundle-agnostic yang tertanam offline (`{ "skillName", "fileName", "markdown" }`) dari `EmbeddedSkillTemplateProvider` untuk tombol 1-klik **Copy Skill** / **Preview** di `:5101` (`404` di `:5100`, `403` pada `Sec-Fetch-Site: cross-site`). |
 
 ### Kontrak Error HTTP Admin API (`/admin/api/*`)
 Semua respons error `4xx`/`5xx` dari `/admin/api/*` (validasi FluentValidation `400`, CSRF/Host ditolak `403`, tidak ditemukan `404`, konflik alias/approval expired `409`) mengembalikan JSON seragam yang cocok langsung dengan `LiveHaspraClient`:

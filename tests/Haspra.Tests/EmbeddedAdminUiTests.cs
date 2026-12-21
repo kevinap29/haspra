@@ -211,6 +211,14 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         // SDLC Bundle runtime settings modal markers
         Assert.Contains("id=\"btn-configure-sdlc\"", html, StringComparison.Ordinal);
         Assert.Contains("id=\"dlg-sdlc-bundle\"", html, StringComparison.Ordinal);
+
+        // Gemini Web Skill 1-click onboarding markers
+        Assert.Contains("id=\"btn-copy-gemini-skill\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"btn-preview-gemini-skill\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"dlg-gemini-skill\"", html, StringComparison.Ordinal);
+        Assert.Contains("id=\"gemini-skill-markdown\"", html, StringComparison.Ordinal);
+        Assert.Contains("/admin/api/settings/gemini-skill", assetBodies["js/api-client.js"], StringComparison.Ordinal);
+        Assert.Contains("getGeminiSkillTemplate", assetBodies["js/ui/credentials.js"], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -230,6 +238,7 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
         string[] blockedMcpPaths =
         [
             "/admin/api/state",
+            "/admin/api/settings/gemini-skill",
             "/admin/assets/js/main.js",
             "/admin/assets/css/tokens.css",
             "/unknown",
@@ -471,6 +480,50 @@ public sealed partial class EmbeddedAdminUiTests : IDisposable
 
         Assert.NotEmpty(actualCssJsResources);
         Assert.Equal(expectedResources, actualCssJsResources);
+    }
+
+    [Fact]
+    public void EmbeddedSkillTemplateProvider_LoadsBundleAgnosticCanonicalTemplate_MatchingDocsSource()
+    {
+        var markdown = EmbeddedSkillTemplateProvider.GetGeminiWorkspaceSkillMarkdown();
+
+        Assert.False(string.IsNullOrWhiteSpace(markdown));
+        Assert.Contains("name: haspra-workspace-lead", markdown, StringComparison.Ordinal);
+        Assert.Contains("description:", markdown, StringComparison.Ordinal);
+        Assert.Contains("list_workspaces", markdown, StringComparison.Ordinal);
+        Assert.Contains("load_sdlc_context(category: \"catalog\")", markdown, StringComparison.Ordinal);
+        Assert.Contains("silent_skip", markdown, StringComparison.Ordinal);
+        Assert.Contains("batch_search", markdown, StringComparison.Ordinal);
+        Assert.Contains("quick_outline", markdown, StringComparison.Ordinal);
+        Assert.Contains("read_slices", markdown, StringComparison.Ordinal);
+        Assert.Contains("apply_edits", markdown, StringComparison.Ordinal);
+        Assert.Contains("run_checks", markdown, StringComparison.Ordinal);
+
+        // Must remain 100% bundle-agnostic and free of local machine paths
+        Assert.DoesNotContain("antigravity-custom-agents", markdown, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("ENGINEERING_RULES", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("file:///", markdown, StringComparison.OrdinalIgnoreCase);
+
+        // Verify parity with canonical docs/skills/haspra-workspace-lead.md when running inside repo tree
+        var probe = new DirectoryInfo(AppContext.BaseDirectory);
+        string? repoDocsTemplate = null;
+        while (probe is not null)
+        {
+            var candidate = Path.Combine(probe.FullName, "docs", "skills", EmbeddedSkillTemplateProvider.TemplateFileName);
+            if (File.Exists(candidate))
+            {
+                repoDocsTemplate = candidate;
+                break;
+            }
+
+            probe = probe.Parent;
+        }
+
+        Assert.NotNull(repoDocsTemplate);
+        var diskContent = File.ReadAllText(repoDocsTemplate!, Encoding.UTF8);
+        Assert.Equal(
+            diskContent.Replace("\r\n", "\n", StringComparison.Ordinal),
+            markdown.Replace("\r\n", "\n", StringComparison.Ordinal));
     }
 
     public void Dispose()

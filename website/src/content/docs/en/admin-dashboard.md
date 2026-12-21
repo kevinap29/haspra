@@ -40,6 +40,7 @@ Click **Alerts: OFF** → **Alerts: ON** in the top bar to enable native browser
 - Toggle workspace mode between `AskApprove` and `ReadOnly`.
 - Configure `AutoApproveOverride` (`FollowGlobal`, `AlwaysAsk`, `Safe`) and temporary in-memory Session Rules.
 - Update `SdlcBundlePath` atomically via the SDLC modal (broadcasts `host_updated` over SSE).
+- Copy or preview the offline embedded bundle-agnostic Gemini Web skill (`haspra-workspace-lead.md` via `GET /admin/api/settings/gemini-skill`) directly from the **Gemini Web OAuth 2.1 Connector** card.
 
 <Callout tone="info" title="SDLC Guardrail Bundle Is 100% Optional">
 Haspra runs normally without an SDLC bundle (<code>SilentSkip</code>) and all 5 core security gates stay fully active. Enable it anytime using one of two approaches:

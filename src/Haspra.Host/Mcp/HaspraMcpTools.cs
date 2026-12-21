@@ -43,6 +43,15 @@ public sealed class HaspraMcpTools(
     IOutputRedactor outputRedactor,
     ILogger<HaspraMcpTools> logger)
 {
+    internal const string ServerInstructions =
+        "Haspra exposes explicitly allowlisted local workspaces under 5-gate security guardrails. " +
+        "Workflow guidance: " +
+        "(1) Call list_workspaces first to inspect active workspace aliases, policies, and protected branch status; do not call apply_edits when isOnProtectedBranch is true. " +
+        "(2) Navigate code within the 8.8 KB UTF-8 budget using batch_search -> quick_outline -> read_slices (paginate oversized outputs with spillId only for needed line ranges). " +
+        "(3) Call load_sdlc_context(category: \"catalog\") to check whether the host has linked a local SDLC bundle; if status is \"catalog\", load only the relevant agents, rules, or skills returned by the catalog; if status is \"silent_skip\", follow the workspace's AGENTS.md, README.md, and manifest conventions. " +
+        "(4) Apply multi-file edits atomically with apply_edits (use dryRun: true to preview risky or wide refactors) and verify changes with run_checks (or preset \"verify_gate\" when hasVerifyGate is true). " +
+        "(5) Never attempt git commit, git push, destructive git commands, or package installs through MCP; provide local commands for the user instead.";
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     [McpServerTool(Name = "list_workspaces")]
@@ -116,10 +125,10 @@ public sealed class HaspraMcpTools(
             () => mediator.SendAsync(new GitStatusDiffQuery(workspace, mode, path), ct));
 
     [McpServerTool(Name = "load_sdlc_context")]
-    [Description("Load SDLC agent, rule, or skill markdown from configured SdlcBundlePath (returns silent_skip when unset).")]
+    [Description("Inspect available SDLC artifacts (category='catalog') or load a specific 'agent', 'rule', or 'skill' markdown from configured SdlcBundlePath (returns silent_skip when unset).")]
     public Task<CallToolResult> LoadSdlcContextAsync(
-        [Description("SDLC category: 'agent', 'rule', or 'skill'.")] string category,
-        [Description("Artifact name matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$.")] string name,
+        [Description("SDLC category: 'catalog' (list available artifacts), 'agent', 'rule', or 'skill'.")] string category,
+        [Description("Artifact name matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ (required for 'agent', 'rule', 'skill'; omit for 'catalog').")] string? name = null,
         CancellationToken ct = default) =>
         ExecuteToolAsync(
             "load_sdlc_context",

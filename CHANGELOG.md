@@ -5,6 +5,25 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.4] - 2026-12-21
+
+### Added
+- **Bundle-agnostic MCP `ServerInstructions` & dynamic SDLC catalog discovery (`HaspraHostEntryPoint`, `HaspraMcpTools`, `LoadSdlcContextSlice`, `SdlcBundleLayoutResolver`):**
+  - Published bundle-agnostic `ServerInstructions` during MCP `initialize` guiding remote clients to discover workspaces via `list_workspaces`, navigate within the 8.8 KB UTF-8 budget (`batch_search` -> `quick_outline` -> `read_slices`), and inspect any linked SDLC bundle dynamically without hardcoded filenames or local paths.
+  - Extended `load_sdlc_context` with `category: "catalog"` (optional `name`) backed by `SdlcBundleLayoutResolver.DiscoverContextCatalog`, returning sorted, case-insensitively deduplicated `agents`, `rules`, `skills`, and `hasVerifyGate` across flat, monorepo, and installed layouts with 8.8 KB UTF-8 inline budget + `spillId` pagination (`silent_skip` when unconfigured).
+- **Offline embedded Gemini Web Skill onboarding (`docs/skills/haspra-workspace-lead.md`, `EmbeddedSkillTemplateProvider`, `AdminApiEndpoints`, Admin UI `:5101`):**
+  - Added canonical bundle-agnostic skill template (`haspra-workspace-lead.md`) embedded directly into `Haspra.Host` as an offline `EmbeddedResource` (zero loose files in release bundles) and served via localhost-only `GET /admin/api/settings/gemini-skill` (`404` on `:5100`, `403` on `Sec-Fetch-Site: cross-site`, `Cache-Control: no-store`, `CORP: same-origin`).
+  - Added 1-click **Copy Skill** (with automatic modal highlight fallback when Clipboard API is unavailable) and **Preview** modal (`#dlg-gemini-skill`, with copy-button loading guard) on the **Gemini Web OAuth 2.1 Connector** card in `:5101`.
+- **Expanded security & onboarding test coverage + local Gitleaks hygiene:** Added 12 xUnit tests across `ReadOnlyToolsAndSpillTests`, `PathAndSecretGuardTests`, `DualPortAndAuthTests`, `AdminApiAndSseTests`, and `EmbeddedAdminUiTests` (total suite: **616/616 passing**), plus `.gitleaks.toml` for clean `--no-git` local secret scans.
+
+### Security
+- **Defense-in-depth `OutputRedactor` ReDoS & fail-closed timeout hardening (`OutputRedactor`):** Replaced redundant `RegexOptions.Compiled` across all 4 `[GeneratedRegex]` patterns with `RegexOptions.CultureInvariant` and `matchTimeoutMilliseconds: 2000`, made `AuthBearerRegex` whitespace atomic, bounded private key header labels (`[A-Z0-9 ]{0,40}`) and body scans (`(?:(?!-----BEGIN )[\s\S]){0,65536}?`) to guarantee linear O(N) scanning without O(N^2) backtracking on repeated unclosed headers, and caught `RegexMatchTimeoutException` fail-closed returning `"[REDACTED]"`.
+- **Bounded `.gitignore` parsing & zero-JIT dynamic rules (`NestedGitIgnoreMatcher`):** Replaced unbounded `File.ReadAllLines` with chunked bounded streaming (`MaxGitIgnoreFileBytes = 256 KiB` pre-check + streaming cap), capped total compiled rules at `MaxRulesPerWorkspace = 4,000` with accurate loaded `FileCount`, removed `RegexOptions.Compiled` from dynamic per-rule regexes to eliminate IL/JIT bloat, and collapsed `***+` -> `**` in `BuildRegex`.
+- **Catalog root guard, canonical secret filtering & bounded SDLC markdown reads (`LoadSdlcContextSlice`, `SdlcBundleLayoutResolver`):** Enforced `pathGuard.ValidateWorkspaceRootPath` in `HandleCatalogAsync` (Gate 2 parity with `agent`/`rule`/`skill`), added `IsContainedNonSecretFile` to re-check `isSecretRelativePath` against canonical relative paths after internal symlink/junction resolution, and replaced unbounded `File.ReadAllTextAsync` with streaming `ReadBoundedUtf8TextAsync` capped at `SpillCache.MaxFileBytes` (returning `PAYLOAD_TOO_LARGE`, Gate 5).
+
+### Changed
+- **Bilingual documentation sync & release version bump (`v1.0.4`):** Updated EN/ID docs (`README.md`, `README.id.md`, `docs/Haspra Specification.md`, `docs/{en,id}/installation-and-usage.md`, website docs), `HaspraVersion.FallbackVersion`, website metadata (`APP_VERSION`, `package.json`, static demo), and the bilingual `/changelog` catalog to `v1.0.4`.
+
 ## [1.0.3] - 2026-12-20
 
 ### Security
@@ -73,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.0.4]: https://github.com/kevinap29/haspra/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/kevinap29/haspra/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/kevinap29/haspra/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/kevinap29/haspra/compare/v1.0.0...v1.0.1

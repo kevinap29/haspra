@@ -8,6 +8,8 @@ namespace Haspra.Security;
 public sealed class NestedGitIgnoreMatcher : IGitIgnoreMatcher
 {
     private const int MaxDepth = 8;
+    internal const int MaxGitIgnoreFileBytes = 256 * 1024;
+    internal const int MaxRulesPerWorkspace = 4_000;
     private static readonly TimeSpan RuleMatchTimeout = TimeSpan.FromMilliseconds(100);
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
@@ -77,18 +79,92 @@ public sealed class NestedGitIgnoreMatcher : IGitIgnoreMatcher
         }
 
         var rules = new List<CompiledRule>();
+        var loadedFileCount = 0;
         foreach (var (scope, filePath) in ignoreFiles)
         {
-            string[] lines;
-            try { lines = File.ReadAllLines(filePath); } catch { continue; }
+            if (rules.Count >= MaxRulesPerWorkspace)
+            {
+                break;
+            }
+
+            var lines = TryReadBoundedLines(filePath, MaxGitIgnoreFileBytes);
+            if (lines is null)
+            {
+                continue;
+            }
+
+            loadedFileCount++;
             foreach (var rawLine in lines)
             {
+                if (rules.Count >= MaxRulesPerWorkspace)
+                {
+                    break;
+                }
+
                 var rule = TryCompileRule(scope, rawLine);
-                if (rule is not null) rules.Add(rule);
+                if (rule is not null)
+                {
+                    rules.Add(rule);
+                }
             }
         }
 
-        return new CompiledIgnoreSet(ignoreFiles.Count, rules);
+        return new CompiledIgnoreSet(loadedFileCount, rules);
+    }
+
+    private static List<string>? TryReadBoundedLines(string filePath, int maxBytes)
+    {
+        try
+        {
+            using var fs = new FileStream(
+                filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite,
+                bufferSize: 8192,
+                useAsync: false);
+
+            if (fs.CanSeek && fs.Length > maxBytes)
+            {
+                return null;
+            }
+
+            var initialCapacity = fs.CanSeek ? (int)Math.Min(fs.Length, maxBytes) : 8192;
+            using var ms = new MemoryStream(initialCapacity);
+            var buffer = new byte[8192];
+            long totalRead = 0;
+
+            while (true)
+            {
+                var read = fs.Read(buffer, 0, buffer.Length);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                totalRead += read;
+                if (totalRead > maxBytes)
+                {
+                    return null;
+                }
+
+                ms.Write(buffer, 0, read);
+            }
+
+            ms.Position = 0;
+            using var reader = new StreamReader(ms, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var lines = new List<string>();
+            while (reader.ReadLine() is { } line)
+            {
+                lines.Add(line);
+            }
+
+            return lines;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     private static CompiledRule? TryCompileRule(string scopePrefix, string rawLine)
@@ -112,13 +188,19 @@ public sealed class NestedGitIgnoreMatcher : IGitIgnoreMatcher
         var hasSlash = trimmed.Contains('/');
         var regexPattern = BuildRegex(trimmed, anchored || hasSlash);
         var options = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? RegexOptions.Compiled | RegexOptions.IgnoreCase : RegexOptions.Compiled;
+            ? RegexOptions.CultureInvariant | RegexOptions.IgnoreCase
+            : RegexOptions.CultureInvariant;
 
         return new CompiledRule(scopePrefix, negated, directoryOnly, new Regex(regexPattern, options, RuleMatchTimeout));
     }
 
     private static string BuildRegex(string pattern, bool anchoredToScope)
     {
+        while (pattern.Contains("***", StringComparison.Ordinal))
+        {
+            pattern = pattern.Replace("***", "**", StringComparison.Ordinal);
+        }
+
         var sb = new StringBuilder();
         sb.Append('^');
         if (!anchoredToScope) sb.Append("(?:.*/)?");

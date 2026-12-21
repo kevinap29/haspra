@@ -40,6 +40,7 @@ Klik tombol **Alerts: OFF** → **Alerts: ON** di bilah atas untuk mengaktifkan 
 - Ubah mode workspace antara `AskApprove` dan `ReadOnly`.
 - Atur `AutoApproveOverride` (`FollowGlobal`, `AlwaysAsk`, `Safe`) serta Session Rules sementara di memori.
 - Perbarui jalur `SdlcBundlePath` secara atomik melalui modal SDLC (mengirim event SSE `host_updated`).
+- Salin atau pratinjau template Gemini Web Skill bundle-agnostic yang tertanam offline (`haspra-workspace-lead.md` via `GET /admin/api/settings/gemini-skill`) langsung dari kartu **Gemini Web OAuth 2.1 Connector**.
 
 <Callout tone="info" title="SDLC Guardrail Bundle Bersifat 100% Opsional">
 Haspra tetap berjalan normal tanpa bundel SDLC (<code>SilentSkip</code>) dengan seluruh 5 gerbang keamanan inti tetap aktif. Anda dapat memakainya lewat 2 cara:

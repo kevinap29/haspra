@@ -90,6 +90,7 @@ export class LiveHaspraClient {
   revokePreviousToken() { return this._req('POST', '/admin/api/security/token/revoke-previous', {}); }
   validateSdlcBundle(path) { return this._req('POST', '/admin/api/settings/sdlc-bundle/validate', { path }); }
   updateSdlcBundle(path) { return this._req('PUT', '/admin/api/settings/sdlc-bundle', { path }); }
+  getGeminiSkillTemplate() { return this._req('GET', '/admin/api/settings/gemini-skill'); }
 
   exportAuditJsonl() {
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {

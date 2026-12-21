@@ -2,6 +2,121 @@ import { formatCountdown, formatDateTime, getOAuthStatus } from '../utils.js';
 
 export function createCredentialsController(ctx) {
   const { ui, dom, toast, copyText } = ctx;
+  let cachedSkillTemplate = null;
+  let skillFetchPromise = null;
+
+  async function loadGeminiSkillTemplate() {
+    if (cachedSkillTemplate) return cachedSkillTemplate;
+    if (!skillFetchPromise) {
+      skillFetchPromise = ctx.client.getGeminiSkillTemplate()
+        .then((res) => {
+          if (!res || typeof res.markdown !== 'string' || !res.markdown.trim()) {
+            throw new Error('Skill template response was empty.');
+          }
+          cachedSkillTemplate = res;
+          return res;
+        })
+        .finally(() => {
+          skillFetchPromise = null;
+        });
+    }
+    return skillFetchPromise;
+  }
+
+  function hasLoadedSkillTemplate() {
+    return Boolean(
+      cachedSkillTemplate &&
+      typeof cachedSkillTemplate.markdown === 'string' &&
+      cachedSkillTemplate.markdown.trim()
+    );
+  }
+
+  function populateSkillModal(res) {
+    if (dom.geminiSkillName) {
+      dom.geminiSkillName.textContent = (res && res.skillName) || 'haspra-workspace-lead';
+    }
+    if (dom.geminiSkillMarkdown) {
+      dom.geminiSkillMarkdown.value = (res && res.markdown) || '';
+    }
+    if (dom.btnCopyGeminiSkillModal) {
+      dom.btnCopyGeminiSkillModal.disabled = !(res && typeof res.markdown === 'string' && res.markdown.trim());
+    }
+  }
+
+  async function handleCopyGeminiSkillDirect() {
+    const btn = dom.btnCopyGeminiSkill;
+    if (btn && btn.disabled) return;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Loading...';
+    }
+    try {
+      const res = await loadGeminiSkillTemplate();
+      populateSkillModal(res);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(res.markdown);
+          toast('Gemini Web skill template copied to clipboard', 'ok');
+          return;
+        } catch (_) {
+          /* fall through to modal highlight fallback */
+        }
+      }
+      if (dom.dlgGeminiSkill && !dom.dlgGeminiSkill.open) {
+        dom.dlgGeminiSkill.showModal();
+      }
+      if (dom.geminiSkillMarkdown) {
+        dom.geminiSkillMarkdown.focus();
+        dom.geminiSkillMarkdown.select();
+      }
+      toast('Clipboard unavailable \u2014 template highlighted, press Ctrl+C', 'warn');
+    } catch (err) {
+      toast((err && err.message) || 'Failed to load Gemini Web skill template', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Copy Skill';
+      }
+    }
+  }
+
+  async function handlePreviewGeminiSkill() {
+    const btn = dom.btnPreviewGeminiSkill;
+    if (btn && btn.disabled) return;
+    if (btn) btn.disabled = true;
+    if (dom.btnCopyGeminiSkillModal) {
+      dom.btnCopyGeminiSkillModal.disabled = true;
+    }
+    if (dom.geminiSkillMarkdown && !cachedSkillTemplate) {
+      dom.geminiSkillMarkdown.value = 'Loading embedded skill template...';
+    }
+    if (dom.dlgGeminiSkill && !dom.dlgGeminiSkill.open) {
+      dom.dlgGeminiSkill.showModal();
+    }
+    try {
+      const res = await loadGeminiSkillTemplate();
+      populateSkillModal(res);
+      if (dom.btnCopyGeminiSkillModal) {
+        dom.btnCopyGeminiSkillModal.disabled = false;
+      }
+    } catch (err) {
+      if (dom.btnCopyGeminiSkillModal) {
+        dom.btnCopyGeminiSkillModal.disabled = true;
+      }
+      if (dom.geminiSkillMarkdown) {
+        dom.geminiSkillMarkdown.value = '';
+      }
+      if (dom.dlgGeminiSkill && dom.dlgGeminiSkill.open) {
+        dom.dlgGeminiSkill.close();
+      }
+      toast((err && err.message) || 'Failed to load Gemini Web skill template', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+      if (dom.btnCopyGeminiSkillModal) {
+        dom.btnCopyGeminiSkillModal.disabled = !hasLoadedSkillTemplate();
+      }
+    }
+  }
 
   function renderCredentials() {
     const st = ui.state;
@@ -185,6 +300,25 @@ export function createCredentialsController(ctx) {
     dom.dlgTokenReveal.addEventListener('cancel', (e) => { if (!dom.tokenRevealAck.checked) e.preventDefault(); });
     document.getElementById('btn-copy-reveal-token').addEventListener('click', () => copyText(dom.revealTokenValue.value, dom.revealTokenValue));
     document.getElementById('btn-copy-reveal-header').addEventListener('click', () => copyText(dom.revealTokenHeader.value, dom.revealTokenHeader));
+
+    if (dom.btnCopyGeminiSkill) {
+      dom.btnCopyGeminiSkill.addEventListener('click', handleCopyGeminiSkillDirect);
+    }
+    if (dom.btnPreviewGeminiSkill) {
+      dom.btnPreviewGeminiSkill.addEventListener('click', handlePreviewGeminiSkill);
+    }
+    if (dom.btnCopyGeminiSkillModal) {
+      dom.btnCopyGeminiSkillModal.addEventListener('click', () => {
+        if (dom.btnCopyGeminiSkillModal.disabled || !hasLoadedSkillTemplate()) return;
+        copyText(cachedSkillTemplate.markdown, dom.geminiSkillMarkdown);
+      });
+    }
+    if (dom.btnGeminiSkillClose) {
+      dom.btnGeminiSkillClose.addEventListener('click', () => dom.dlgGeminiSkill.close());
+    }
+    if (dom.btnGeminiSkillCloseX) {
+      dom.btnGeminiSkillCloseX.addEventListener('click', () => dom.dlgGeminiSkill.close());
+    }
   }
 
   return {

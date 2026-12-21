@@ -181,6 +181,22 @@ Buka **`http://127.0.0.1:5101`** di browser lokal *(di Edge/Chrome Anda juga bis
 3. Di tab Dashboard **`http://127.0.0.1:5101`**, muncul kartu **`oauth_authorize`** → verifikasi `Client ID`, `Redirect Host`, `PKCE: S256`, & `Source IP` → klik **`Approve Connection`**.
 4. Browser otomatis redirect balik ke Gemini Web → status **Connected** (`Access 24h`, `Refresh 30d` auto-rotate).
 
+#### Mengaktifkan Alur SDLC di Gemini Web (Pasang Skill — Disarankan)
+Haspra memisahkan **Hard Guardrail** dan **Soft Orchestration** sehingga server tidak mengunci Anda ke satu metodologi SDLC tertentu:
+- **Hard Guardrail (Otomatis di Gate 2):** Saat `SdlcBundlePath` tertaut, `sdlc-guardrails.mjs`, kunci protected branch, dan `run_checks(preset: "verify_gate")` otomatis ditegakkan di host lokal tanpa perlu konfigurasi sisi klien.
+- **Soft Orchestration (Pasang Skill):** Karena klien AI cloud membuka setiap chat baru tanpa otomatis membaca file workflow lokal Anda, pasang skill bundle-agnostic bawaan Haspra ([`docs/skills/haspra-workspace-lead.md`](../skills/haspra-workspace-lead.md)) di **Gemini Web → Skills**:
+  1. Buka **`http://127.0.0.1:5101`** → **Workspaces & Security** → kartu **Gemini Web OAuth 2.1 Connector**.
+  2. Klik **`Copy Skill`** (atau **`Preview`** untuk melihat Markdown tertanam offline) lalu tempel ke Skill baru di Gemini Web.
+  3. Di setiap tugas `@Haspra`, skill ini otomatis memanggil `list_workspaces` dan `load_sdlc_context(category: "catalog")`:
+     - **`SilentSkip` (tanpa bundle):** Mengikuti `AGENTS.md`, `README.md`, dan manifest build/test bawaan tiap repo.
+     - **Bundle SDLC custom atau repo pendamping tertaut:** Menemukan dan memuat `agents`, `rules`, dan `skills` aktual yang dikembalikan katalog lokal Anda, serta memakai `verify_gate` saat `hasVerifyGate: true`.
+
+Contoh prompt harian setelah terhubung:
+```text
+@Haspra analisa workspace my-app dan buatkan rencana penambahan rate limiting di endpoint login.
+@Haspra perbaiki unit test yang gagal di workspace my-app lalu verifikasi lewat run_checks.
+```
+
 ### B. Client Static Bearer PAT (CLI / Cursor / Antigravity / `curl`)
 ```powershell
 curl.exe -sS https://<domain>/mcp `
@@ -215,7 +231,7 @@ Konfigurasi Streamable HTTP JSON:
 | **`quick_outline`** | Read-Only | `workspace`, `paths` (`1..30` path relatif) | Otomatis `ALLOWED`; ringkasan simbol `[startLine, endLine]` dalam budget `8.8 KB`. |
 | **`read_slices`** | Read-Only | (`workspace` + `slices`: `1..20`) **XOR** (`spillId`, `startLine?`, `endLine?`) | Otomatis `ALLOWED`; baca range baris spesifik atau paginasi `spillId`. |
 | **`git_status_diff`** | Read-Only | `workspace`, `mode` (`status`\|`diff_unstaged`\|`diff_staged`\|`diff_stat`), `path?` | Otomatis `ALLOWED`; read-only git dengan redaksi secret. |
-| **`load_sdlc_context`** | Read-Only | `category` (`agent`\|`rule`\|`skill`), `name` | Otomatis `ALLOWED`; baca markdown dari `SdlcBundlePath` (`silent_skip` jika kosong). |
+| **`load_sdlc_context`** | Read-Only | `category` (`catalog`\|`agent`\|`rule`\|`skill`), `name?` *(kosongkan untuk `catalog`)* | Otomatis `ALLOWED`; mengembalikan daftar `agents`/`rules`/`skills` + `hasVerifyGate` (`catalog`) atau baca markdown dari `SdlcBundlePath` (`silent_skip` jika kosong). |
 | **`apply_edits`** | Mutasi | `workspace`, `edits` (`1..50`: `path`, `op`=`edit`\|`create`\|`overwrite`\|`delete`, `content?`, `hunks?`), `dryRun?` | `dryRun: true` hanya preview diff (`ALLOWED`). `dryRun: false` lewat Gate 2–5 (TOCTOU SHA-256 + diff approval `:5101` + rollback atomik). |
 | **`run_checks`** | Eksekusi CLI | `workspace`, (`preset: "verify_gate"`, `presetFlags?`) **XOR** (`executable`: `dotnet`\|`npm`\|`node`\|`python`\|`git`, `arguments?`), `cwd?`, `timeoutSeconds?` | Direct `ArgumentList` tanpa shell, scrubbed env, lewat `SdlcGuardrailBridge` + Gate 3–5 + `Force-Stop`. |
 

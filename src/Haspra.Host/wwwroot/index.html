@@ -272,6 +272,15 @@
                 <span id="oauth-token-policy" class="mono">Access 24h · Refresh 30d · Local (:5101)</span>
               </div>
 
+              <div class="kv-row">
+                <span style="color:var(--text-secondary);">Gemini Web Skill (Recommended)</span>
+                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                  <span class="mono truncate">haspra-workspace-lead.md</span>
+                  <button id="btn-copy-gemini-skill" type="button" class="btn btn-xs btn-teal">Copy Skill</button>
+                  <button id="btn-preview-gemini-skill" type="button" class="btn btn-xs">Preview</button>
+                </div>
+              </div>
+
               <div id="oauth-grace-box" class="grace-box" hidden>
                 <span>Previous secret grace window: <strong id="oauth-grace-timer" class="mono tabular">--:--</strong></span>
                 <button id="btn-oauth-revoke-prev" type="button" class="btn btn-xs btn-rose-outline">Revoke Previous Now</button>
@@ -508,6 +517,28 @@
     </div>
     <div class="dlg-ftr">
       <button id="btn-token-reveal-close" type="button" class="btn btn-teal" disabled>Done</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Gemini Web Skill Template Preview & Copy -->
+  <dialog id="dlg-gemini-skill" aria-labelledby="gemini-skill-dlg-title">
+    <div class="dlg-hdr">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+        <span id="gemini-skill-dlg-title">Gemini Web Skill Template</span>
+        <span id="gemini-skill-name" class="badge badge-teal mono">haspra-workspace-lead</span>
+      </div>
+      <button id="btn-gemini-skill-close-x" type="button" class="btn btn-xs btn-icon" aria-label="Close Gemini Web skill modal">&times;</button>
+    </div>
+    <div class="dlg-body">
+      <div class="hint-text">Paste this bundle-agnostic skill into <strong>Gemini Web &rarr; Skills</strong> so <code class="mono">@Haspra</code> automatically discovers workspaces, checks <code class="mono">load_sdlc_context(category="catalog")</code> (or falls back to repo docs in <code class="mono">SilentSkip</code>), and follows Gate 1&ndash;5 guardrails.</div>
+      <div>
+        <label class="field-label" for="gemini-skill-markdown">Canonical Skill Markdown (Offline Embedded)</label>
+        <textarea id="gemini-skill-markdown" class="input mono skill-textarea" rows="14" readonly aria-label="Gemini Web skill template markdown"></textarea>
+      </div>
+    </div>
+    <div class="dlg-ftr">
+      <button id="btn-gemini-skill-close" type="button" class="btn">Close</button>
+      <button id="btn-copy-gemini-skill-modal" type="button" class="btn btn-teal">Copy Template</button>
     </div>
   </dialog>
 

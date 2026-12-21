@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Haspra.Core.Common;
 using Haspra.Security;
 using Xunit;
@@ -177,6 +178,61 @@ public sealed class PathAndSecretGuardTests : IDisposable
     }
 
     [Fact]
+    public void NestedGitIgnoreMatcher_SkipsOversizedGitIgnoreFile_Over256KiB()
+    {
+        var oversizedBuilder = new StringBuilder(NestedGitIgnoreMatcher.MaxGitIgnoreFileBytes + 4096);
+        oversizedBuilder.AppendLine("*.huge");
+        while (oversizedBuilder.Length <= NestedGitIgnoreMatcher.MaxGitIgnoreFileBytes + 1024)
+        {
+            oversizedBuilder.AppendLine("# padding comment line to exceed 256 KiB per-file limit");
+        }
+
+        File.WriteAllText(Path.Combine(_fixture.WorkspaceDir, ".gitignore"), oversizedBuilder.ToString());
+
+        var subDir = Path.Combine(_fixture.WorkspaceDir, "packages", "web");
+        Directory.CreateDirectory(subDir);
+        File.WriteAllText(Path.Combine(subDir, ".gitignore"), "dist/\n*.tmp\n");
+
+        var matcher = new NestedGitIgnoreMatcher();
+        Assert.False(matcher.IsIgnored(_fixture.WorkspaceDir, "artifact.huge", isDirectory: false));
+        Assert.True(matcher.IsIgnored(_fixture.WorkspaceDir, "packages/web/dist/app.js", isDirectory: false));
+        Assert.True(matcher.IsIgnored(_fixture.WorkspaceDir, "packages/web/cache.tmp", isDirectory: false));
+
+        var stats = matcher.GetStats(_fixture.WorkspaceDir);
+        Assert.Equal(1, stats.FileCount);
+        Assert.Equal(2, stats.RuleCount);
+    }
+
+    [Fact]
+    public void NestedGitIgnoreMatcher_EnforcesMax4000RulesPerWorkspace()
+    {
+        var rootRules = new StringBuilder();
+        for (var i = 0; i < 4200; i++)
+        {
+            rootRules.Append("r").Append(i.ToString("0000")).AppendLine(".log");
+        }
+
+        File.WriteAllText(Path.Combine(_fixture.WorkspaceDir, ".gitignore"), rootRules.ToString());
+
+        var subDir = Path.Combine(_fixture.WorkspaceDir, "sub");
+        Directory.CreateDirectory(subDir);
+        File.WriteAllText(Path.Combine(subDir, ".gitignore"), "extra.log\n");
+
+        var matcher = new NestedGitIgnoreMatcher();
+        var sw = Stopwatch.StartNew();
+        var stats = matcher.GetStats(_fixture.WorkspaceDir);
+        sw.Stop();
+
+        Assert.Equal(NestedGitIgnoreMatcher.MaxRulesPerWorkspace, stats.RuleCount);
+        Assert.Equal(1, stats.FileCount);
+        Assert.True(matcher.IsIgnored(_fixture.WorkspaceDir, "r0000.log", isDirectory: false));
+        Assert.True(matcher.IsIgnored(_fixture.WorkspaceDir, "r3999.log", isDirectory: false));
+        Assert.False(matcher.IsIgnored(_fixture.WorkspaceDir, "r4000.log", isDirectory: false));
+        Assert.False(matcher.IsIgnored(_fixture.WorkspaceDir, "sub/extra.log", isDirectory: false));
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"Compiling 4000 rules took too long: {sw.Elapsed}");
+    }
+
+    [Fact]
     public void OutputRedactor_ScrubsAllTokenTypesBearerAndPrivateKeys()
     {
         var redactor = new OutputRedactor();
@@ -202,6 +258,51 @@ public sealed class PathAndSecretGuardTests : IDisposable
         Assert.DoesNotContain("haspra_poll_", redacted);
         Assert.DoesNotContain("secret-jwt-token-here", redacted);
         Assert.DoesNotContain("MIIEowIBAAKCAQEA1234567890", redacted);
+        Assert.Contains("[REDACTED]", redacted);
+    }
+
+    [Fact]
+    public void OutputRedactor_ManyUnclosedPrivateKeyHeaders_RunsLinearTime_AndScrubsAllHeaders()
+    {
+        var redactor = new OutputRedactor();
+        var sb = new StringBuilder();
+        for (var i = 0; i < 1000; i++)
+        {
+            sb.AppendLine("-----BEGIN PRIVATE KEY-----");
+        }
+
+        sb.AppendLine("Token: haspra_live_LinearCheck99887766");
+        sb.AppendLine("Authorization   :   Bearer   linear-bearer-secret-token");
+        sb.AppendLine("-----BEGIN RSA PRIVATE KEY-----");
+        sb.AppendLine("MIIEowIBAAKCAQEA9876543210");
+        sb.AppendLine("-----END RSA PRIVATE KEY-----");
+
+        var sw = Stopwatch.StartNew();
+        var redacted = redactor.Redact(sb.ToString());
+        sw.Stop();
+
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"OutputRedactor took too long: {sw.Elapsed}");
+        Assert.DoesNotContain("-----BEGIN", redacted);
+        Assert.DoesNotContain("PRIVATE KEY", redacted);
+        Assert.DoesNotContain("haspra_live_", redacted);
+        Assert.DoesNotContain("linear-bearer-secret-token", redacted);
+        Assert.DoesNotContain("MIIEowIBAAKCAQEA9876543210", redacted);
+        Assert.Contains("[REDACTED]", redacted);
+    }
+
+    [Fact]
+    public void OutputRedactor_OversizedPrivateKeyBodyBeyond64KiB_StillScrubsHeaderWithoutHang()
+    {
+        var redactor = new OutputRedactor();
+        var oversizedBody = new string('A', 70 * 1024);
+        var payload = $"-----BEGIN RSA PRIVATE KEY-----\n{oversizedBody}\n-----END RSA PRIVATE KEY-----\n";
+
+        var sw = Stopwatch.StartNew();
+        var redacted = redactor.Redact(payload);
+        sw.Stop();
+
+        Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"OutputRedactor took too long: {sw.Elapsed}");
+        Assert.DoesNotContain("-----BEGIN RSA PRIVATE KEY-----", redacted);
         Assert.Contains("[REDACTED]", redacted);
     }
 

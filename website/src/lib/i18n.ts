@@ -187,7 +187,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Semantic Versioning releases, security hardening patches, and cross-platform packaging updates for the local workspace MCP daemon.',
 		changelogGithubReleases: 'GitHub Releases',
-		changelogTestsPassing: '604/604 Tests Passing',
+		changelogTestsPassing: '616/616 Tests Passing',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'All',
 		changelogCatSecurity: 'Security',
@@ -296,7 +296,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Rilis Semantic Versioning, patch penguatan keamanan, serta pembaruan paket lintas platform untuk daemon MCP workspace lokal.',
 		changelogGithubReleases: 'Rilis GitHub',
-		changelogTestsPassing: '604/604 Tes Lolos',
+		changelogTestsPassing: '616/616 Tes Lolos',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'Semua',
 		changelogCatSecurity: 'Keamanan',
@@ -451,8 +451,8 @@ export const TOOLS_DATA: ToolItem[] = [
 		badge: 'READ-ONLY',
 		tone: 'pill-emerald',
 		desc: {
-			en: 'Load Antigravity SDLC rules & skills context bundled for the active workspace.',
-			id: 'Memuat konteks aturan & skill Antigravity SDLC untuk workspace yang aktif.'
+			en: 'Discover available local SDLC artifacts (catalog) or load on-demand agent, rule, and skill markdown.',
+			id: 'Menemukan daftar artefak SDLC lokal (catalog) atau memuat markdown agent, rule, dan skill secara on-demand.'
 		}
 	},
 	{

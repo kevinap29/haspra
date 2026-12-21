@@ -31,6 +31,19 @@ dialog::backdrop {
   background: rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(2px);
 }
+#dlg-gemini-skill {
+  width: min(640px, calc(100vw - 24px));
+}
+.skill-textarea {
+  width: 100%;
+  min-height: 240px;
+  resize: vertical;
+  line-height: 1.45;
+  font-size: 11.5px;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
 
 .dlg-hdr {
   display: flex;

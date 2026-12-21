@@ -48,11 +48,134 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.0.4',
+		version: 'v1.0.4',
+		date: '2026-12-21',
+		tests: '616/616',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.4`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.3...v1.0.4`,
+		compareLabel: 'v1.0.3...v1.0.4',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.0.4/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Bundle-Agnostic SDLC Discovery, Embedded Gemini Web Skill Onboarding & Defense-in-Depth Hardening',
+			id: 'Discovery SDLC Bundle-Agnostic, Onboarding Skill Gemini Web Tertanam & Penguatan Defense-in-Depth'
+		},
+		groups: [
+			{
+				category: 'added',
+				items: [
+					{
+						lead: {
+							en: 'Bundle-agnostic MCP `ServerInstructions` & dynamic SDLC catalog discovery (`HaspraHostEntryPoint`, `HaspraMcpTools`, `LoadSdlcContextSlice`, `SdlcBundleLayoutResolver`):',
+							id: 'MCP `ServerInstructions` bundle-agnostic & discovery katalog SDLC dinamis (`HaspraHostEntryPoint`, `HaspraMcpTools`, `LoadSdlcContextSlice`, `SdlcBundleLayoutResolver`):'
+						},
+						text: {
+							en: 'Enabled remote MCP clients to discover workspaces and inspect any linked SDLC bundle dynamically without hardcoded filenames or local paths:',
+							id: 'Memungkinkan klien MCP jarak jauh menemukan workspace dan memeriksa bundel SDLC tertaut secara dinamis tanpa nama file atau path lokal yang di-hardcode:'
+						},
+						subItems: [
+							{
+								en: 'Published bundle-agnostic `ServerInstructions` during MCP `initialize` guiding remote clients to discover workspaces via `list_workspaces`, navigate within the 8.8 KB UTF-8 budget (`batch_search` -> `quick_outline` -> `read_slices`), and inspect any linked SDLC bundle dynamically without hardcoded filenames or local paths.',
+								id: 'Menerbitkan `ServerInstructions` bundle-agnostic saat MCP `initialize` untuk memandu klien jarak jauh menemukan workspace melalui `list_workspaces`, menavigasi dalam anggaran 8,8 KB UTF-8 (`batch_search` -> `quick_outline` -> `read_slices`), serta memeriksa bundel SDLC tertaut secara dinamis tanpa nama file atau path lokal yang di-hardcode.'
+							},
+							{
+								en: 'Extended `load_sdlc_context` with `category: "catalog"` (optional `name`) backed by `SdlcBundleLayoutResolver.DiscoverContextCatalog`, returning sorted, case-insensitively deduplicated `agents`, `rules`, `skills`, and `hasVerifyGate` across flat, monorepo, and installed layouts with 8.8 KB UTF-8 inline budget + `spillId` pagination (`silent_skip` when unconfigured).',
+								id: 'Memperluas `load_sdlc_context` dengan `category: "catalog"` (opsional `name`) berbasis `SdlcBundleLayoutResolver.DiscoverContextCatalog`, mengembalikan `agents`, `rules`, `skills`, dan `hasVerifyGate` yang terurut serta bebas duplikat case-insensitive di lintas tata letak flat, monorepo, dan terinstal dengan anggaran inline 8,8 KB UTF-8 + paginasi `spillId` (`silent_skip` saat belum dikonfigurasi).'
+							}
+						]
+					},
+					{
+						lead: {
+							en: 'Offline embedded Gemini Web Skill onboarding (`docs/skills/haspra-workspace-lead.md`, `EmbeddedSkillTemplateProvider`, `AdminApiEndpoints`, Admin UI `:5101`):',
+							id: 'Onboarding Gemini Web Skill tertanam offline (`docs/skills/haspra-workspace-lead.md`, `EmbeddedSkillTemplateProvider`, `AdminApiEndpoints`, Admin UI `:5101`):'
+						},
+						text: {
+							en: 'Shipped a canonical offline skill template inside the host binary with 1-click copy and preview controls in the local Admin Console:',
+							id: 'Menyertakan templat skill offline kanonis di dalam biner host lengkap dengan tombol salin 1-klik dan pratinjau di Konsol Admin lokal:'
+						},
+						subItems: [
+							{
+								en: 'Added canonical bundle-agnostic skill template (`haspra-workspace-lead.md`) embedded directly into `Haspra.Host` as an offline `EmbeddedResource` (zero loose files in release bundles) and served via localhost-only `GET /admin/api/settings/gemini-skill` (`404` on `:5100`, `403` on `Sec-Fetch-Site: cross-site`, `Cache-Control: no-store`, `CORP: same-origin`).',
+								id: 'Menambahkan templat skill kanonis bundle-agnostic (`haspra-workspace-lead.md`) yang ditanam langsung ke `Haspra.Host` sebagai `EmbeddedResource` offline (tanpa file lepas di bundle rilis) dan disajikan melalui endpoint khusus localhost `GET /admin/api/settings/gemini-skill` (`404` pada `:5100`, `403` pada `Sec-Fetch-Site: cross-site`, `Cache-Control: no-store`, `CORP: same-origin`).'
+							},
+							{
+								en: 'Added 1-click Copy Skill (with automatic modal highlight fallback when Clipboard API is unavailable) and Preview modal (`#dlg-gemini-skill`, with copy-button loading guard) on the Gemini Web OAuth 2.1 Connector card in `:5101`.',
+								id: 'Menambahkan tombol 1-klik Copy Skill (dengan fallback sorotan modal otomatis saat Clipboard API tidak tersedia) dan modal Preview (`#dlg-gemini-skill`, dengan guard loading pada tombol salin) pada kartu Gemini Web OAuth 2.1 Connector di `:5101`.'
+							}
+						]
+					},
+					{
+						lead: {
+							en: 'Expanded security & onboarding test coverage + local Gitleaks hygiene:',
+							id: 'Perluasan cakupan tes keamanan & onboarding + higienitas Gitleaks lokal:'
+						},
+						text: {
+							en: 'Added 12 xUnit tests across `ReadOnlyToolsAndSpillTests`, `PathAndSecretGuardTests`, `DualPortAndAuthTests`, `AdminApiAndSseTests`, and `EmbeddedAdminUiTests` (total suite: `616/616 passing`), plus `.gitleaks.toml` for clean `--no-git` local secret scans.',
+							id: 'Menambahkan 12 tes xUnit pada `ReadOnlyToolsAndSpillTests`, `PathAndSecretGuardTests`, `DualPortAndAuthTests`, `AdminApiAndSseTests`, dan `EmbeddedAdminUiTests` (total suite: `616/616 lolos`), serta `.gitleaks.toml` untuk pemindaian rahasia lokal `--no-git` yang bersih.'
+						}
+					}
+				]
+			},
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: 'Defense-in-depth `OutputRedactor` ReDoS & fail-closed timeout hardening (`OutputRedactor`):',
+							id: 'Penguatan ReDoS berlapis & timeout fail-closed `OutputRedactor` (`OutputRedactor`):'
+						},
+						text: {
+							en: 'Replaced redundant `RegexOptions.Compiled` across all 4 `[GeneratedRegex]` patterns with `RegexOptions.CultureInvariant` and `matchTimeoutMilliseconds: 2000`, made `AuthBearerRegex` whitespace atomic, bounded private key header labels (`[A-Z0-9 ]{0,40}`) and body scans (`(?:(?!-----BEGIN )[\\s\\S]){0,65536}?`) to guarantee linear O(N) scanning without O(N^2) backtracking on repeated unclosed headers, and caught `RegexMatchTimeoutException` fail-closed returning `"[REDACTED]"`.',
+							id: 'Mengganti `RegexOptions.Compiled` yang redundan di seluruh 4 pola `[GeneratedRegex]` dengan `RegexOptions.CultureInvariant` dan `matchTimeoutMilliseconds: 2000`, menjadikan spasi `AuthBearerRegex` atomik, membatasi label header private key (`[A-Z0-9 ]{0,40}`) dan pemindaian bodi (`(?:(?!-----BEGIN )[\\s\\S]){0,65536}?`) guna menjamin pemindaian linear O(N) tanpa backtracking O(N^2) pada header tak tertutup berulang, serta menangkap `RegexMatchTimeoutException` secara fail-closed dengan mengembalikan `"[REDACTED]"`.'
+						}
+					},
+					{
+						lead: {
+							en: 'Bounded `.gitignore` parsing & zero-JIT dynamic rules (`NestedGitIgnoreMatcher`):',
+							id: 'Parsing `.gitignore` terbatas & aturan dinamis tanpa JIT (`NestedGitIgnoreMatcher`):'
+						},
+						text: {
+							en: 'Replaced unbounded `File.ReadAllLines` with chunked bounded streaming (`MaxGitIgnoreFileBytes = 256 KiB` pre-check + streaming cap), capped total compiled rules at `MaxRulesPerWorkspace = 4,000` with accurate loaded `FileCount`, removed `RegexOptions.Compiled` from dynamic per-rule regexes to eliminate IL/JIT bloat, and collapsed `***+` -> `**` in `BuildRegex`.',
+							id: 'Mengganti `File.ReadAllLines` tanpa batas dengan streaming potongan terbatas (pra-cek `MaxGitIgnoreFileBytes = 256 KiB` + batas streaming), membatasi total aturan terkompilasi pada `MaxRulesPerWorkspace = 4.000` dengan `FileCount` termuat yang akurat, menghapus `RegexOptions.Compiled` dari regex dinamis per-aturan untuk menghilangkan pembengkakan IL/JIT, serta menyederhanakan `***+` -> `**` pada `BuildRegex`.'
+						}
+					},
+					{
+						lead: {
+							en: 'Catalog root guard, canonical secret filtering & bounded SDLC markdown reads (`LoadSdlcContextSlice`, `SdlcBundleLayoutResolver`):',
+							id: 'Penjaga akar katalog, penyaringan rahasia kanonis & pembacaan markdown SDLC terbatas (`LoadSdlcContextSlice`, `SdlcBundleLayoutResolver`):'
+						},
+						text: {
+							en: 'Enforced `pathGuard.ValidateWorkspaceRootPath` in `HandleCatalogAsync` (Gate 2 parity with `agent`/`rule`/`skill`), added `IsContainedNonSecretFile` to re-check `isSecretRelativePath` against canonical relative paths after internal symlink/junction resolution, and replaced unbounded `File.ReadAllTextAsync` with streaming `ReadBoundedUtf8TextAsync` capped at `SpillCache.MaxFileBytes` (returning `PAYLOAD_TOO_LARGE`, Gate 5).',
+							id: 'Menegakkan `pathGuard.ValidateWorkspaceRootPath` pada `HandleCatalogAsync` (paritas Gate 2 dengan `agent`/`rule`/`skill`), menambahkan `IsContainedNonSecretFile` untuk memeriksa ulang `isSecretRelativePath` terhadap path relatif kanonis setelah resolusi symlink/junction internal, serta mengganti `File.ReadAllTextAsync` tanpa batas dengan streaming `ReadBoundedUtf8TextAsync` yang dibatasi pada `SpillCache.MaxFileBytes` (mengembalikan `PAYLOAD_TOO_LARGE`, Gate 5).'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Bilingual documentation sync & release version bump (`v1.0.4`):',
+							id: 'Sinkronisasi dokumentasi dwibahasa & pembaruan versi rilis (`v1.0.4`):'
+						},
+						text: {
+							en: 'Updated EN/ID docs (`README.md`, `README.id.md`, `docs/Haspra Specification.md`, `docs/{en,id}/installation-and-usage.md`, website docs), `HaspraVersion.FallbackVersion`, website metadata (`APP_VERSION`, `package.json`, static demo), and the bilingual `/changelog` catalog to `v1.0.4`.',
+							id: 'Memperbarui dokumentasi EN/ID (`README.md`, `README.id.md`, `docs/Haspra Specification.md`, `docs/{en,id}/installation-and-usage.md`, dokumentasi situs web), `HaspraVersion.FallbackVersion`, metadata situs web (`APP_VERSION`, `package.json`, demo statis), serta katalog dwibahasa `/changelog` ke `v1.0.4`.'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.0.3',
 		version: 'v1.0.3',
 		date: '2026-12-20',
 		tests: '604/604',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.3`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.2...v1.0.3`,
 		compareLabel: 'v1.0.2...v1.0.3',
