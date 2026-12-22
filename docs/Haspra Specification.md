@@ -16,7 +16,7 @@ Satu proses **Haspra** membuka dua listener Kestrel yang diisolasi ketat berdasa
 | Listener | Bind Address | Eksposur Jaringan | Aturan Keamanan & Routing |
 | :--- | :--- | :--- | :--- |
 | **MCP Endpoint** | `127.0.0.1:5100` | Publik via Cloudflare Tunnel atau Caddy/Nginx (`https://haspra-<host>.domain/mcp`) | Hanya mengizinkan `/mcp` (`POST`/`GET`/`DELETE`), `/healthz` (`GET`), discovery OAuth (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`), dan endpoint OAuth 2.1 (`/oauth/authorize`, `/oauth/authorize/{reqId}/status`, `/oauth/token`, `/oauth/revoke`). Wajib Dual-Auth Bearer (**OAuth 2.1 `haspra_at_*`** untuk Gemini Web **atau** **Static PAT `haspra_live_*`** untuk CLI/Cursor/curl; `FixedTimeEquals`; respons `401` menyertakan RFC 9728 `WWW-Authenticate: Bearer resource_metadata="https://<PublicHost>/.well-known/oauth-protected-resource"`), validasi `AllowedHosts`, aturan `Origin` sesuai MCP Streamable HTTP (**header `Origin` boleh absen** untuk panggilan server-to-server; **bila `Origin` hadir**, wajib cocok dengan `AllowedOrigins` di `config.json`, default `[]`), `MaxRequestBodySize = 2 MiB`, rate-limit kegagalan `401` per real client IP (**`10` gagal / `60s` / IP → `429 Too Many Requests` + `Retry-After: 60`**, bucket maks **`10.000`** IP; `ForwardedHeaders` `KnownProxies = 127.0.0.1, ::1` + `CF-Connecting-IP`), dan `/healthz` hanya mengembalikan `{"status":"ok"}`. **Dilarang menambahkan `UseHttpsRedirection()`**. Semua rute `/admin/*` dipaksa `404`. |
-| **Admin UI & API** | `127.0.0.1:5101` | **Localhost-only** (VPS diakses lewat Tailscale atau `ssh -L 5101:127.0.0.1:5101 user@vps`) | Tidak pernah diteruskan ke tunnel/reverse proxy publik. Menyajikan Embedded Haspra Admin Dashboard (`wwwroot/index.html`, `wwwroot/css/*.css`, dan `wwwroot/js/**/*.js` sebagai **`EmbeddedResource`** agar portabel di single-file Linux/macOS maupun unpacked bundle Windows tanpa folder `wwwroot/` lepas via `GET /` & explicit allowlist `GET /admin/assets/{**assetPath}`), REST kontrol `/admin/api/*`, dan SSE Live Audit Trail. **Hardening anti-DNS-rebinding & anti-CSRF wajib aktif** (detail di bawah). |
+| **Admin UI & API** | `127.0.0.1:5101` | **Localhost-only** (VPS diakses lewat Tailscale atau `ssh -L 5101:127.0.0.1:5101 user@vps`) | Tidak pernah diteruskan ke tunnel/reverse proxy publik. Menyajikan Embedded Haspra Admin Dashboard (`wwwroot/index.html`, `wwwroot/css/app.css`, dan `wwwroot/js/app.js` hasil kompilasi `admin-ui/` sebagai **`EmbeddedResource`** agar portabel di single-file Linux/macOS maupun unpacked bundle Windows tanpa folder `wwwroot/` lepas via `GET /` & explicit allowlist `GET /admin/assets/{**assetPath}`), REST kontrol `/admin/api/*`, dan SSE Live Audit Trail. **Hardening anti-DNS-rebinding & anti-CSRF wajib aktif** (detail di bawah). |
 
 ### Integrasi `ModelContextProtocol.AspNetCore`, Built-In OAuth 2.1 + PKCE & `EmbeddedResource` UI
 1. **MCP Streamable HTTP (`:5100`):**
@@ -39,12 +39,12 @@ Satu proses **Haspra** membuka dua listener Kestrel yang diisolasi ketat berdasa
      - `grant_type=refresh_token`: memverifikasi `client_id` + `client_secret` + hash `refresh_token`, menerbitkan pasangan `access_token` (24 jam) + `refresh_token` (30 hari) baru secara atomik dan menghanguskan refresh token lama (dengan deteksi replay: replay refresh token lama langsung me-revoke sesi tersebut).
      - `POST /oauth/revoke` (RFC 7009): menghanguskan access/refresh token atas permintaan client.
 3. **Embedded Admin UI (`:5101`) *(Zero Loose `wwwroot/`)*:**
-   - `src/Haspra.Host/wwwroot/index.html`, `wwwroot/css/*.css` (5 stylesheet modular), dan `wwwroot/js/**/*.js` (11 native ES modules) dibundel sebagai `<EmbeddedResource>` di `Haspra.Host.csproj` dengan `<Content Remove="wwwroot\**" />` (tidak mengandalkan file fisik `./wwwroot/` di sebelah binary dan tanpa build step Node/Vite).
-   - Aset CSS/JS dilayani khusus pada `:5101` melalui `GET /admin/assets/{**assetPath}` berbasis *explicit allowlist* in-memory (`AdminApiEndpoints.EmbeddedAdminAssetCatalog`, MIME `text/css; charset=utf-8` & `text/javascript; charset=utf-8`, nol disk I/O).
+   - Source Admin UI dikelola di `admin-ui/` (**Vite 6 + Svelte 5 Runes (`mount()`) + Tailwind CSS v4 + TypeScript**) dan dikompilasi deterministik menjadi 3 file `.gitignore`d di `src/Haspra.Host/wwwroot/` (`index.html`, `css/app.css`, `js/app.js`) tanpa atribut `crossorigin`. Ketiga file dibundel sebagai `<EmbeddedResource>` eksplisit di `Haspra.Host.csproj` dengan `<Content Remove="wwwroot\**" />` serta target fail-fast `VerifyEmbeddedAdminUi` (`HASPRA001`) bila `wwwroot/` belum dibuild pada fresh clone.
+   - Aset CSS/JS dilayani khusus pada `:5101` melalui `GET /admin/assets/{**assetPath}` berbasis *explicit allowlist* in-memory 2 aset (`AdminApiEndpoints.EmbeddedAdminAssetCatalog`: `css/app.css` & `js/app.js`, MIME `text/css; charset=utf-8` & `text/javascript; charset=utf-8`, nol disk I/O).
    - Saat melayani `GET /` pada port `:5101`, endpoint membaca manifest resource dan mengganti 3 placeholder deterministik di memori sebelum mengirim respons:
      - `<meta name="haspra-mode" content="mock" />` → `content="live"`
      - `<meta name="haspra-csrf" content="proto-csrf-nonce-20261215" />` → `content="<per-boot-256bit-nonce>"`
-     - `<script type="module" src="/admin/assets/js/main.js"></script>` → `<script type="module" src="/admin/assets/js/main.js" nonce="<per-boot-csp-nonce>"></script>`
+     - `<script type="module" src="/admin/assets/js/app.js"></script>` → `<script type="module" src="/admin/assets/js/app.js" nonce="<per-boot-csp-nonce>"></script>`
 
 ### Hardening Khusus Port Admin (`127.0.0.1:5101`)
 Meskipun hanya bind ke loopback, browser lokal bisa membuka tab web eksternal yang mencoba serangan *DNS Rebinding* atau *Cross-Site Request Forgery (CSRF)* ke `http://127.0.0.1:5101/admin/api/*`. Port `:5101` wajib menegakkan:
@@ -70,8 +70,10 @@ haspra/
 ├── .github/
 │   ├── FUNDING.yml                       # Ko-fi & Trakteer sponsorship links
 │   └── workflows/
-│       ├── release.yml                   # Matrix test (ubuntu/windows) & cross-OS binary release
+│       ├── ci.yml                        # Build Admin UI artifact, matrix .NET test (ubuntu/windows), & website check
+│       ├── release.yml                   # Build Admin UI artifact, matrix test, & cross-OS binary release
 │       └── pages.yml                     # Deploy website/ (SvelteKit static) ke GitHub Pages
+├── admin-ui/                             # Source Embedded Admin UI (:5101) — Vite 6 + Svelte 5 (Runes) + Tailwind CSS v4 -> outputs 3 .gitignored files ke src/Haspra.Host/wwwroot/
 ├── _prototypes/
 │   ├── haspra-dashboard-v2.html          # Prototype interaktif Admin Dashboard 100% offline (juga jadi website/static/demo.html)
 │   └── haspra-website-v1.html            # Prototype acuan landing page & portal docs bilingual EN/ID
@@ -87,7 +89,7 @@ haspra/
 │       └── phase-3-embedded-ui-and-packaging.md
 ├── website/                              # Portal landing & docs bilingual EN/ID terisolasi (SvelteKit 2 + Svelte 5 + Tailwind v4 + MDsveX + adapter-static)
 ├── src/
-│   ├── Haspra.Host/                      # Thin host: Dual-port Kestrel (:5100/:5101), MCP & OAuth 2.1 & Admin Minimal API -> IMediator.Send(...), CSRF/Host/CSP/CORP middleware, SSE hub, EmbeddedResource wwwroot/{index.html,css/*.css,js/**/*.js} + /admin/assets/*, DI composition root
+│   ├── Haspra.Host/                      # Thin host: Dual-port Kestrel (:5100/:5101), MCP & OAuth 2.1 & Admin Minimal API -> IMediator.Send(...), CSRF/Host/CSP/CORP middleware, SSE hub, EmbeddedResource wwwroot/{index.html,css/app.css,js/app.js} + 2-asset /admin/assets/*, DI composition root
 │   ├── Haspra.WinHost/                   # Thin native WinExe ('haspraw.exe') background host untuk Windows tanpa console/conhost; mereferensikan Haspra.Host saja
 │   ├── Haspra.Core/
 │   │   ├── Common/                       # Result<T>, HaspraError, IHaspraPathProvider, Options Validator (IValidateOptions)
@@ -830,4 +832,4 @@ Detail deliverables, checklist komponen, matriks xUnit, dan exit gate tiap fase 
 | **Fase 0** | **Selesai — Approved** | Architecture Spec Lock, OAuth 2.1 Design, Branding Opsi B & Interactive Prototype `v2` (`100%` offline, English-default) | [phase-0-prototype-and-contracts.md](phases/phase-0-prototype-and-contracts.md) |
 | **Fase 1** | **Selesai — Verified** | Solution `Haspra.slnx` (VSA + Custom CQRS Mediator), SQLite WAL DB-First (`IDbContextFactory` + PRAGMA Interceptor), OS Abstractions, Dual-Port Kestrel + OAuth Discovery/Dual-Auth, Gate 1–2, & 6 Read-Only MCP Tools | [phase-1-foundation-security-readonly.md](phases/phase-1-foundation-security-readonly.md) |
 | **Fase 2** | **Selesai — Verified** | `AtomicEditEngine` (TOCTOU + Rollback), `SdlcGuardrailBridge`, `ControlledProcessRunner` (`WindowsJobObject` / `npm-cli.js` / POSIX), Gate 3–5, `ApprovalGateService` (+ Opsi 1 OAuth 2.1 Consent), `SessionRuleStore`, `LoopBreaker`, & 18 Admin REST/SSE Endpoints | [phase-2-write-guardrails-approval-oauth.md](phases/phase-2-write-guardrails-approval-oauth.md) |
-| **Fase 3** | **Selesai — Verified (`v1.0.0` Ready)** | Embedded Admin UI (`EmbeddedResource` `wwwroot/index.html` + modular CSS/ES modules via `/admin/assets/*`, zero mock strings/AV-clean, `:5100` explicit route allowlist), E2E Gemini Web OAuth 2.1 via Tunnel, Cross-OS Packaging (`win-x64` unpacked bundle, `linux-x64`/`osx-arm64`/`osx-x64` single-file), `.github/workflows/release.yml`, & `README.md` | [phase-3-embedded-ui-and-packaging.md](phases/phase-3-embedded-ui-and-packaging.md) |
+| **Fase 3** | **Selesai — Verified (`v1.0.0` Ready)** | Embedded Admin UI (`admin-ui/` Vite 6 + Svelte 5 + Tailwind v4 -> `EmbeddedResource` `wwwroot/{index.html,css/app.css,js/app.js}` via 2-asset `/admin/assets/*`, zero mock strings/AV-clean, `:5100` explicit route allowlist), E2E Gemini Web OAuth 2.1 via Tunnel, Cross-OS Packaging (`win-x64` unpacked bundle, `linux-x64`/`osx-arm64`/`osx-x64` single-file), `.github/workflows/ci.yml` & `release.yml`, & `README.md` | [phase-3-embedded-ui-and-packaging.md](phases/phase-3-embedded-ui-and-packaging.md) |

@@ -258,7 +258,7 @@ Struktur JavaScript di dalam file HTML prototype memisahkan **lapisan transport 
 * **`rotateToken(mode)` / `revokePreviousToken()`** → `POST /admin/api/security/token/rotate` & `/revoke-previous`
 * **`exportAuditJsonl()`** → `GET /admin/api/audit/export` (atau client-side Blob `.jsonl` di mode mock)
 
-Di prototype, objek `MockHaspraClient` mengimplementasikan seluruh kontrak di atas terhadap state in-memory + mock timer/process runner berdasarkan `<meta name="haspra-mode" content="mock" />`. Pada implementasi produksi (`src/Haspra.Host/wwwroot/index.html` bersama modul embedded `css/*.css` & `js/**/*.js` yang dilayani via `/admin/assets/{**assetPath}`), `MockHaspraClient` dan Simulator Strip dihapus total, lalu server `.NET 10` menyuntikkan 3 placeholder (`haspra-mode="live"`, `haspra-csrf="<boot-nonce>"`, dan `<script type="module" src="/admin/assets/js/main.js" nonce="<boot-nonce>"></script>`) ke `index.html` di memori.
+Di prototype, objek `MockHaspraClient` mengimplementasikan seluruh kontrak di atas terhadap state in-memory + mock timer/process runner berdasarkan `<meta name="haspra-mode" content="mock" />`. Pada implementasi produksi (`admin-ui/` berbasis Vite 6 + Svelte 5 Runes + Tailwind CSS v4 yang dikompilasi ke 3 aset embedded `.gitignore`d: `src/Haspra.Host/wwwroot/index.html`, `css/app.css`, dan `js/app.js`, dilayani via allowlist `/admin/assets/{**assetPath}`), `MockHaspraClient` dan Simulator Strip dihapus total, lalu server `.NET 10` menyuntikkan 3 placeholder (`haspra-mode="live"`, `haspra-csrf="<boot-nonce>"`, dan `<script type="module" src="/admin/assets/js/app.js" nonce="<boot-nonce>"></script>`) ke `index.html` di memori.
 
 ---
 

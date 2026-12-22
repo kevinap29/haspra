@@ -21,27 +21,13 @@ public static class AdminApiEndpoints
     private const string ModePlaceholder = """<meta name="haspra-mode" content="mock" />""";
     private const string ModeLiveReplacement = """<meta name="haspra-mode" content="live" />""";
     private const string CsrfPlaceholder = """<meta name="haspra-csrf" content="proto-csrf-nonce-20261215" />""";
-    private const string ScriptPlaceholder = """<script type="module" src="/admin/assets/js/main.js"></script>""";
+    private const string ScriptPlaceholder = """<script type="module" src="/admin/assets/js/app.js"></script>""";
 
     public static readonly IReadOnlyList<(string AssetPath, string ContentType)> EmbeddedAdminAssetCatalog =
         Array.AsReadOnly<(string AssetPath, string ContentType)>(
         [
-            ("css/tokens.css", "text/css; charset=utf-8"),
-            ("css/layout.css", "text/css; charset=utf-8"),
-            ("css/console.css", "text/css; charset=utf-8"),
-            ("css/workspaces.css", "text/css; charset=utf-8"),
-            ("css/overlays.css", "text/css; charset=utf-8"),
-            ("js/utils.js", "text/javascript; charset=utf-8"),
-            ("js/api-client.js", "text/javascript; charset=utf-8"),
-            ("js/notifications.js", "text/javascript; charset=utf-8"),
-            ("js/main.js", "text/javascript; charset=utf-8"),
-            ("js/ui/header-banners.js", "text/javascript; charset=utf-8"),
-            ("js/ui/approvals.js", "text/javascript; charset=utf-8"),
-            ("js/ui/processes.js", "text/javascript; charset=utf-8"),
-            ("js/ui/audit-terminal.js", "text/javascript; charset=utf-8"),
-            ("js/ui/workspaces.js", "text/javascript; charset=utf-8"),
-            ("js/ui/credentials.js", "text/javascript; charset=utf-8"),
-            ("js/ui/session-drawer.js", "text/javascript; charset=utf-8")
+            ("css/app.css", "text/css; charset=utf-8"),
+            ("js/app.js", "text/javascript; charset=utf-8")
         ]);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -476,7 +462,7 @@ public static class AdminApiEndpoints
         html = ReplaceExactlyOnce(
             html,
             ScriptPlaceholder,
-            $"""<script type="module" src="/admin/assets/js/main.js" nonce="{nonceProvider.CspScriptNonce}"></script>""",
+            $"""<script type="module" src="/admin/assets/js/app.js" nonce="{nonceProvider.CspScriptNonce}"></script>""",
             "script");
         return html;
     }

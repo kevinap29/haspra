@@ -2,6 +2,7 @@
 
 ## Stack & Packaging
 - **Runtime:** `.NET 10` (`net10.0`), C# with `Nullable=enable`, `ImplicitUsings=enable`.
+- **Admin UI (`:5101`):** `admin-ui/` (Vite 6 + Svelte 5 Runes/`mount()` + Tailwind CSS v4 + TypeScript) compiled into 3 `.gitignore`d embedded assets in `src/Haspra.Host/wwwroot/` (`index.html`, `css/app.css`, `js/app.js`; 2-asset `EmbeddedAdminAssetCatalog`). `Haspra.Host.csproj` fails fast with `HASPRA001` (`VerifyEmbeddedAdminUi`) if `wwwroot/` is missing.
 - **Packaging:** Platform-split non-AOT self-contained: `win-x64` unpacked multi-file bundle (`haspra-win-x64-bundle.zip` with `haspra.exe` CLI + `haspraw.exe` WinExe daemon, `PublishSingleFile=false`, `EnableCompressionInSingleFile=false`, `IncludeNativeLibrariesForSelfExtract=false`, `IsTransformWebConfigDisabled=true`, PE metadata in `Directory.Build.props`); `linux-x64`, `osx-arm64`, `osx-x64` remain compressed single-file (`PublishSingleFile=true`, `IncludeNativeLibrariesForSelfExtract=true`).
 - **Architecture:** Vertical Slice Architecture (VSA) + Custom CQRS Mediator (`IMediator`, `IRequest<T>`, `IPipelineBehavior<TReq, TRes>`), Typed `Result<T>` / `HaspraError` (no exception-as-control-flow), FluentValidation, `Microsoft.Extensions.Logging`.
 - **Persistence:** SQLite WAL mode + EF Core / LINQ (**DB-First ONLY** via idempotent `src/Haspra.Core/Data/Sql/schema.sql` and `DbFirstSchemaInitializer`).
@@ -25,6 +26,10 @@
 
 ## Build & Test Commands
 ```bash
+# 1. Build embedded Admin UI first (required on fresh clone; otherwise MSBuild HASPRA001)
+cd admin-ui && npm ci && npm run check && npm run build && cd ..
+
+# 2. Build & test .NET solution
 dotnet build Haspra.slnx
 dotnet test Haspra.slnx
 ```
