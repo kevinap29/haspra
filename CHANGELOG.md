@@ -5,6 +5,23 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.6] - 2026-12-22
+
+### Security
+- **Replace-semantics configuration binder (`HaspraOptionsBinder`, `HaspraHostEntryPoint`, `HaspraOptions`):** Introduced a dedicated two-pass configuration binder enforcing replace semantics on list options instead of .NET `ConfigurationBinder` list-append behavior:
+  - Enforced replace semantics across `AllowedHosts`, `AllowedOrigins`, `AllowedAdminHosts`, `OAuth.AllowedRedirectUriPatterns`, `Workspaces`, and per-workspace `ProtectedBranches` so removing default entries in `config.json` takes effect at runtime instead of silently retaining defaults, and nested `"Haspra"` overrides flat root values cleanly without appending.
+  - Enforced fail-closed handling for explicit empty arrays `[]` and whitespace-only arrays (including `AllowedAdminHosts`), while preserving default allowlists when keys are omitted, set to JSON `null`, or shadowed by non-array scalar environment variables (such as `ASPNETCORE_ALLOWEDHOSTS=*`).
+
+### Fixed
+- **Svelte 5 `each_key_duplicate` crashes & live SSE audit deduplication (`admin-ui/src/lib/`):** Eliminated duplicate keyed-loop crashes across `WorkspacesPanel`, `ApprovalQueue`, `WorkspaceModal`, and `AuditTerminal` using `dedupeStrings`, safe composite keys, and `AdminConsoleStore` deduplication by `entry.id` across `snapshot` and live SSE `audit_entry` events.
+- **Legacy SQLite `protected_branches_json` hygiene & `config.json` reload normalization (`WorkspaceEntity`, `SetupWizardCommand`):** Transparently normalized and deduplicated legacy duplicate `protected_branches_json` rows on read in `WorkspaceEntity.GetProtectedBranches()` and normalized reloaded `config.json` lists in `SetupWizardCommand`.
+- **Defensive native `<dialog>` close & initial loading placeholders (`admin-ui/src/lib/components/`):** Added defensive native `dialog.close()` handling across all 5 `<dialog>` modals (`WorkspaceModal`, `SdlcBundleModal`, `GeminiSkillModal`, `RevokeConfirmModal`, `SecretRevealModal`) and replaced initial `0` counter flashes with `...` placeholders while `store.state === null`.
+
+### Changed
+- **Dashboard panel fault isolation with `<svelte:boundary>` (`admin-ui/src/App.svelte`):** Isolated all 5 dashboard panels in independent `<svelte:boundary>` wrappers with per-panel retry UI and `console.error` diagnostics so a runtime failure in one panel never takes down the rest of the Admin Console.
+- **Centralized default protected branches & explicit empty-list seeding (`WorkspaceSeedOptions`, `DbFirstSchemaInitializer`, `WorkspaceCrudSlices`, `SetupWizardCommand`):** Centralized `WorkspaceSeedOptions.DefaultProtectedBranches` (`["main", "master", "production"]`) across Core and CLI while respecting explicit empty `protectedBranches: []` arrays during workspace seeding.
+- **Expanded automated test suite & `v1.0.6` release metadata sync:** Added regression tests across `HaspraOptionsBindingTests` and `AdminApiAndSseTests` (expanding the automated suite to **629/629** passing tests) and synced `v1.0.6` version metadata (`HaspraVersion.FallbackVersion`, `admin-ui`, `website`, static demo) and the bilingual `/changelog` catalog.
+
 ## [1.0.5] - 2026-12-22
 
 ### Changed
@@ -109,6 +126,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.0.6]: https://github.com/kevinap29/haspra/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/kevinap29/haspra/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/kevinap29/haspra/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/kevinap29/haspra/compare/v1.0.2...v1.0.3

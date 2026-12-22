@@ -48,11 +48,124 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.0.6',
+		version: 'v1.0.6',
+		date: '2026-12-22',
+		tests: '629/629',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.6`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.5...v1.0.6`,
+		compareLabel: 'v1.0.5...v1.0.6',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.0.6/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Replace-Semantics Config Binder, Svelte 5 Admin UI Resilience & Default Alignment',
+			id: 'Binder Konfigurasi Replace-Semantics, Ketahanan Admin UI Svelte 5 & Penyelarasan Default'
+		},
+		groups: [
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: 'Replace-semantics configuration binder (`HaspraOptionsBinder`, `HaspraHostEntryPoint`, `HaspraOptions`):',
+							id: 'Binder konfigurasi dengan semantik replace (`HaspraOptionsBinder`, `HaspraHostEntryPoint`, `HaspraOptions`):'
+						},
+						text: {
+							en: 'Introduced a dedicated two-pass configuration binder enforcing replace semantics on list options instead of .NET ConfigurationBinder list-append behavior:',
+							id: 'Memperkenalkan binder konfigurasi dua-fase khusus yang menerapkan semantik replace pada opsi daftar alih-alih perilaku append bawaan ConfigurationBinder .NET:'
+						},
+						subItems: [
+							{
+								en: 'Enforced replace semantics across `AllowedHosts`, `AllowedOrigins`, `AllowedAdminHosts`, `OAuth.AllowedRedirectUriPatterns`, `Workspaces`, and per-workspace `ProtectedBranches` so removing default entries in `config.json` takes effect at runtime instead of silently retaining defaults, and nested `"Haspra"` overrides flat root values cleanly without appending.',
+								id: 'Menerapkan semantik replace pada `AllowedHosts`, `AllowedOrigins`, `AllowedAdminHosts`, `OAuth.AllowedRedirectUriPatterns`, `Workspaces`, serta `ProtectedBranches` per-workspace agar penghapusan entri default di `config.json` benar-benar berlaku saat runtime alih-alih mempertahankan default secara diam-diam, dan seksi bersarang `"Haspra"` menimpa root datar dengan bersih tanpa menambah duplikasi.'
+							},
+							{
+								en: 'Enforced fail-closed handling for explicit empty arrays `[]` and whitespace-only arrays (including `AllowedAdminHosts`), while preserving default allowlists when keys are omitted, set to JSON `null`, or shadowed by non-array scalar environment variables (such as `ASPNETCORE_ALLOWEDHOSTS=*`).',
+								id: 'Menegakkan perilaku fail-closed untuk array kosong eksplisit `[]` dan array khusus spasi (termasuk `AllowedAdminHosts`), sambil tetap mempertahankan allowlist default apabila kunci dihilangkan, bernilai JSON `null`, atau tertimpa variabel lingkungan skalar non-array (seperti `ASPNETCORE_ALLOWEDHOSTS=*`).'
+							}
+						]
+					}
+				]
+			},
+			{
+				category: 'fixed',
+				items: [
+					{
+						lead: {
+							en: 'Svelte 5 `each_key_duplicate` crashes & live SSE audit deduplication (`admin-ui/src/lib/`):',
+							id: 'Crash `each_key_duplicate` Svelte 5 & deduplikasi log audit SSE langsung (`admin-ui/src/lib/`):'
+						},
+						text: {
+							en: 'Eliminated duplicate keyed-loop crashes across `WorkspacesPanel`, `ApprovalQueue`, `WorkspaceModal`, and `AuditTerminal` using `dedupeStrings`, safe composite keys, and `AdminConsoleStore` deduplication by `entry.id` across `snapshot` and live SSE `audit_entry` events.',
+							id: 'Menghilangkan crash keyed-loop duplikat pada `WorkspacesPanel`, `ApprovalQueue`, `WorkspaceModal`, dan `AuditTerminal` menggunakan `dedupeStrings`, kunci komposit aman, serta deduplikasi berdasarkan `entry.id` di `AdminConsoleStore` lintas event `snapshot` dan `audit_entry` SSE secara langsung.'
+						}
+					},
+					{
+						lead: {
+							en: 'Legacy SQLite `protected_branches_json` hygiene & `config.json` reload normalization (`WorkspaceEntity`, `SetupWizardCommand`):',
+							id: 'Higienitas `protected_branches_json` SQLite lama & normalisasi reload `config.json` (`WorkspaceEntity`, `SetupWizardCommand`):'
+						},
+						text: {
+							en: 'Transparently normalized and deduplicated legacy duplicate `protected_branches_json` rows on read in `WorkspaceEntity.GetProtectedBranches()` and normalized reloaded `config.json` lists in `SetupWizardCommand`.',
+							id: 'Menormalisasi dan menghapus duplikasi baris `protected_branches_json` lama secara transparan saat dibaca di `WorkspaceEntity.GetProtectedBranches()` serta menormalisasi daftar `config.json` yang dimuat ulang pada `SetupWizardCommand`.'
+						}
+					},
+					{
+						lead: {
+							en: 'Defensive native `<dialog>` close & initial loading placeholders (`admin-ui/src/lib/components/`):',
+							id: 'Penutupan `<dialog>` native defensif & placeholder loading awal (`admin-ui/src/lib/components/`):'
+						},
+						text: {
+							en: 'Added defensive native `dialog.close()` handling across all 5 `<dialog>` modals (`WorkspaceModal`, `SdlcBundleModal`, `GeminiSkillModal`, `RevokeConfirmModal`, `SecretRevealModal`) and replaced initial `0` counter flashes with `...` placeholders while `store.state === null`.',
+							id: 'Menambahkan penanganan `dialog.close()` native secara defensif di seluruh 5 modal `<dialog>` (`WorkspaceModal`, `SdlcBundleModal`, `GeminiSkillModal`, `RevokeConfirmModal`, `SecretRevealModal`) serta mengganti kedipan angka `0` awal dengan placeholder `...` selama `store.state === null`.'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Dashboard panel fault isolation with `<svelte:boundary>` (`admin-ui/src/App.svelte`):',
+							id: 'Isolasi kegagalan panel dasbor dengan `<svelte:boundary>` (`admin-ui/src/App.svelte`):'
+						},
+						text: {
+							en: 'Isolated all 5 dashboard panels in independent `<svelte:boundary>` wrappers with per-panel retry UI and `console.error` diagnostics so a runtime failure in one panel never takes down the rest of the Admin Console.',
+							id: 'Mengisolasi seluruh 5 panel dasbor di dalam pembungkus `<svelte:boundary>` independen dilengkapi UI coba ulang per-panel dan diagnostik `console.error` agar kegagalan runtime di satu panel tidak melumpuhkan bagian Konsol Admin lainnya.'
+						}
+					},
+					{
+						lead: {
+							en: 'Centralized default protected branches & explicit empty-list seeding (`WorkspaceSeedOptions`, `DbFirstSchemaInitializer`, `WorkspaceCrudSlices`, `SetupWizardCommand`):',
+							id: 'Sentralisasi branch terlindungi default & seeding daftar kosong eksplisit (`WorkspaceSeedOptions`, `DbFirstSchemaInitializer`, `WorkspaceCrudSlices`, `SetupWizardCommand`):'
+						},
+						text: {
+							en: 'Centralized `WorkspaceSeedOptions.DefaultProtectedBranches` (`["main", "master", "production"]`) across Core and CLI while respecting explicit empty `protectedBranches: []` arrays during workspace seeding.',
+							id: 'Memusatkan `WorkspaceSeedOptions.DefaultProtectedBranches` (`["main", "master", "production"]`) di Core dan CLI sambil tetap menghormati array kosong eksplisit `protectedBranches: []` saat proses seeding workspace.'
+						}
+					},
+					{
+						lead: {
+							en: 'Expanded automated test suite & `v1.0.6` release metadata sync:',
+							id: 'Perluasan suite tes otomatis & sinkronisasi metadata rilis `v1.0.6`:'
+						},
+						text: {
+							en: 'Added regression tests across `HaspraOptionsBindingTests` and `AdminApiAndSseTests` (expanding the automated suite to `629/629` passing tests) and synced `v1.0.6` version metadata (`HaspraVersion.FallbackVersion`, `admin-ui`, `website`, static demo) and the bilingual `/changelog` catalog.',
+							id: 'Menambahkan tes regresi pada `HaspraOptionsBindingTests` dan `AdminApiAndSseTests` (memperluas suite otomatis menjadi `629/629` tes lolos) serta menyinkronkan metadata versi `v1.0.6` (`HaspraVersion.FallbackVersion`, `admin-ui`, `website`, demo statis) dan katalog dwibahasa `/changelog`.'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.0.5',
 		version: 'v1.0.5',
 		date: '2026-12-22',
 		tests: '616/616',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.5`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.4...v1.0.5`,
 		compareLabel: 'v1.0.4...v1.0.5',
