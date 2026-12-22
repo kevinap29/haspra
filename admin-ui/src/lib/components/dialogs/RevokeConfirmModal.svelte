@@ -6,7 +6,10 @@
 
 	let req = $derived(store.revokeModal);
 
+	let dialogEl: HTMLDialogElement | null = null;
+
 	const mountDialog: Attachment<HTMLDialogElement> = (dialog) => {
+		dialogEl = dialog;
 		if (!dialog.open) {
 			dialog.showModal();
 		}
@@ -14,8 +17,25 @@
 			if (dialog.open) {
 				dialog.close();
 			}
+			if (dialogEl === dialog) {
+				dialogEl = null;
+			}
 		};
 	};
+
+	function closeDialog(): void {
+		if (dialogEl?.open) {
+			dialogEl.close();
+		}
+		store.closeRevokeConfirm();
+	}
+
+	function handleConfirm(): void {
+		if (dialogEl?.open) {
+			dialogEl.close();
+		}
+		void store.confirmRevoke();
+	}
 </script>
 
 {#if req}
@@ -38,7 +58,7 @@
 				id="btn-revoke-cancel"
 				type="button"
 				class="btn"
-				onclick={() => store.closeRevokeConfirm()}
+				onclick={closeDialog}
 			>
 				Cancel
 			</button>
@@ -47,7 +67,7 @@
 				type="button"
 				class="btn btn-rose"
 				disabled={store.isBusy('revoke-confirm')}
-				onclick={() => store.confirmRevoke()}
+				onclick={handleConfirm}
 			>
 				Confirm Revoke
 			</button>

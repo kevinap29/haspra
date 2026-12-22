@@ -41,7 +41,7 @@
 				<div class="hint-text">Built-in OAuth 2.1 + PKCE S256 with Local Dashboard Consent</div>
 			</div>
 			<span id="oauth-sessions-badge" class="badge badge-teal tabular">
-				Active Sessions: {oauthSessionsCount}
+				Active Sessions: {store.state ? oauthSessionsCount : '...'}
 			</span>
 		</div>
 

@@ -27,6 +27,48 @@ public sealed class HaspraOptions
     public SpillCacheOptions SpillCache { get; set; } = new();
     public LoopBreakerOptions LoopBreaker { get; set; } = new();
     public List<WorkspaceSeedOptions> Workspaces { get; set; } = [];
+
+    /// <summary>
+    /// Provides defense-in-depth trimming and case-insensitive deduplication (preserving first-seen order)
+    /// across list properties. Replace semantics during <c>config.json</c> binding are enforced by
+    /// <c>HaspraOptionsBinder</c>, while this method protects programmatic configuration, setup wizard loads,
+    /// and post-configure paths.
+    /// </summary>
+    public void Normalize()
+    {
+        AllowedHosts = NormalizeDistinctStrings(AllowedHosts);
+        AllowedOrigins = NormalizeDistinctStrings(AllowedOrigins);
+        AllowedAdminHosts = NormalizeDistinctStrings(AllowedAdminHosts);
+
+        OAuth ??= new OAuthOptions();
+        OAuth.AllowedRedirectUriPatterns = NormalizeDistinctStrings(OAuth.AllowedRedirectUriPatterns);
+
+        Workspaces ??= [];
+        foreach (var ws in Workspaces)
+        {
+            if (ws is null) continue;
+            ws.ProtectedBranches = NormalizeDistinctStrings(ws.ProtectedBranches);
+        }
+    }
+
+    public static List<string> NormalizeDistinctStrings(IEnumerable<string>? values)
+    {
+        if (values is null) return [];
+
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in values)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var trimmed = raw.Trim();
+            if (seen.Add(trimmed))
+            {
+                result.Add(trimmed);
+            }
+        }
+
+        return result;
+    }
 }
 
 public sealed class OAuthOptions
@@ -68,12 +110,14 @@ public sealed class LoopBreakerOptions
 
 public sealed class WorkspaceSeedOptions
 {
+    public static readonly IReadOnlyList<string> DefaultProtectedBranches = ["main", "master", "production"];
+
     public string Alias { get; set; } = string.Empty;
     public string RootPath { get; set; } = string.Empty;
     public bool Enabled { get; set; } = true;
     public string Policy { get; set; } = "AskApprove";
     public string AutoApproveOverride { get; set; } = "FollowGlobal";
-    public List<string> ProtectedBranches { get; set; } = ["main", "master", "production"];
+    public List<string> ProtectedBranches { get; set; } = [.. DefaultProtectedBranches];
 }
 
 public sealed partial class HaspraOptionsValidator : IValidateOptions<HaspraOptions>

@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Haspra.Tests;
@@ -856,6 +857,144 @@ public sealed class AdminApiAndSseTests : IDisposable
             Assert.Equal(EmbeddedSkillTemplateProvider.GetGeminiWorkspaceSkillMarkdown(), markdown);
             Assert.DoesNotContain("antigravity-custom-agents", markdown!, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    [Fact]
+    public async Task BootstrapState_DeduplicatesBoundOptionLists_AndProtectedBranches()
+    {
+        var client = _factory.CreateClient();
+        using var res = await client.GetAsync("http://127.0.0.1:5101/admin/api/state");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+
+        using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+        var allowedHosts = doc.RootElement
+            .GetProperty("host")
+            .GetProperty("allowedHosts")
+            .EnumerateArray()
+            .Select(e => e.GetString()!)
+            .ToList();
+
+        Assert.Equal(["127.0.0.1", "localhost"], allowedHosts);
+        Assert.Equal(allowedHosts.Count, allowedHosts.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+        var workspaces = doc.RootElement.GetProperty("workspaces").EnumerateArray().ToList();
+        var demoWs = Assert.Single(workspaces, w => w.GetProperty("alias").GetString() == "demo");
+        var branches = demoWs.GetProperty("protectedBranches")
+            .EnumerateArray()
+            .Select(e => e.GetString()!)
+            .ToList();
+
+        Assert.Equal(["main", "master", "production"], branches);
+        Assert.Equal(branches.Count, branches.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+        var boundOptions = _factory.Services.GetRequiredService<IOptions<HaspraOptions>>().Value;
+        Assert.Equal(["127.0.0.1:5101", "localhost:5101", "[::1]:5101"], boundOptions.AllowedAdminHosts);
+        Assert.Equal(
+            boundOptions.AllowedAdminHosts.Count,
+            boundOptions.AllowedAdminHosts.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(
+            [
+                "https://*.google.com/*",
+                "https://*.googleusercontent.com/*",
+                "http://127.0.0.1:*/*",
+                "http://localhost:*/*"
+            ],
+            boundOptions.OAuth.AllowedRedirectUriPatterns);
+        Assert.Equal(
+            boundOptions.OAuth.AllowedRedirectUriPatterns.Count,
+            boundOptions.OAuth.AllowedRedirectUriPatterns.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+        const string legacyAlias = "legacy-dup-branches";
+        var dbFactory = _factory.Services.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+        var nowUtc = DateTime.UtcNow.ToString("O");
+        await using (var seedDb = await dbFactory.CreateDbContextAsync())
+        {
+            seedDb.Workspaces.Add(new WorkspaceEntity
+            {
+                Alias = legacyAlias,
+                RootPath = _secondWorkspaceDir,
+                Enabled = true,
+                Policy = "AskApprove",
+                AutoApproveOverride = "FollowGlobal",
+                ProtectedBranchesJson = """["main","master","production","MAIN"," master "]""",
+                CreatedUtc = nowUtc,
+                UpdatedUtc = nowUtc
+            });
+            await seedDb.SaveChangesAsync();
+        }
+
+        try
+        {
+            using (var wsRes = await client.GetAsync("http://127.0.0.1:5101/admin/api/workspaces"))
+            {
+                Assert.Equal(HttpStatusCode.OK, wsRes.StatusCode);
+                using var wsDoc = JsonDocument.Parse(await wsRes.Content.ReadAsStringAsync());
+                var legacyWs = Assert.Single(
+                    wsDoc.RootElement.EnumerateArray(),
+                    w => w.GetProperty("alias").GetString() == legacyAlias);
+                var legacyBranches = legacyWs.GetProperty("protectedBranches")
+                    .EnumerateArray()
+                    .Select(e => e.GetString()!)
+                    .ToList();
+                Assert.Equal(["main", "master", "production"], legacyBranches);
+            }
+
+            using (var stateWithLegacyRes = await client.GetAsync("http://127.0.0.1:5101/admin/api/state"))
+            {
+                Assert.Equal(HttpStatusCode.OK, stateWithLegacyRes.StatusCode);
+                using var stateDoc = JsonDocument.Parse(await stateWithLegacyRes.Content.ReadAsStringAsync());
+                var legacyWs = Assert.Single(
+                    stateDoc.RootElement.GetProperty("workspaces").EnumerateArray(),
+                    w => w.GetProperty("alias").GetString() == legacyAlias);
+                var legacyBranches = legacyWs.GetProperty("protectedBranches")
+                    .EnumerateArray()
+                    .Select(e => e.GetString()!)
+                    .ToList();
+                Assert.Equal(["main", "master", "production"], legacyBranches);
+            }
+        }
+        finally
+        {
+            await using var cleanupDb = await dbFactory.CreateDbContextAsync();
+            var existing = await cleanupDb.Workspaces.FirstOrDefaultAsync(w => w.Alias == legacyAlias);
+            if (existing is not null)
+            {
+                cleanupDb.Workspaces.Remove(existing);
+                await cleanupDb.SaveChangesAsync();
+            }
+        }
+    }
+
+    [Fact]
+    public void HaspraOptions_Normalize_DeduplicatesListPropertiesCaseInsensitively()
+    {
+        var opts = new HaspraOptions
+        {
+            AllowedHosts = ["127.0.0.1", "localhost", " 127.0.0.1 ", "LOCALHOST", "", "haspra.example.test"],
+            AllowedOrigins = ["https://gemini.google.com", "HTTPS://GEMINI.GOOGLE.COM", "   "],
+            AllowedAdminHosts = ["127.0.0.1:5101", "localhost:5101", "127.0.0.1:5101", "[::1]:5101"],
+            OAuth = new OAuthOptions
+            {
+                AllowedRedirectUriPatterns = ["https://*.google.com/*", "https://*.GOOGLE.com/*", "http://localhost:*/*"]
+            },
+            Workspaces =
+            [
+                new WorkspaceSeedOptions
+                {
+                    Alias = "demo",
+                    RootPath = _workspaceDir,
+                    ProtectedBranches = ["main", "master", "production", "MAIN", " master ", ""]
+                }
+            ]
+        };
+
+        opts.Normalize();
+
+        Assert.Equal(["127.0.0.1", "localhost", "haspra.example.test"], opts.AllowedHosts);
+        Assert.Equal(["https://gemini.google.com"], opts.AllowedOrigins);
+        Assert.Equal(["127.0.0.1:5101", "localhost:5101", "[::1]:5101"], opts.AllowedAdminHosts);
+        Assert.Equal(["https://*.google.com/*", "http://localhost:*/*"], opts.OAuth.AllowedRedirectUriPatterns);
+        Assert.Equal(["main", "master", "production"], opts.Workspaces[0].ProtectedBranches);
     }
 
     private static void RunGit(string cwd, params string[] args)

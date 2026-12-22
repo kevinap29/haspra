@@ -21,6 +21,7 @@ public static class CoreServiceCollectionExtensions
     public static IServiceCollection AddHaspraCore(this IServiceCollection services)
     {
         services.AddSingleton<IValidateOptions<HaspraOptions>, HaspraOptionsValidator>();
+        services.PostConfigure<HaspraOptions>(opts => opts.Normalize());
         services.AddSingleton<ISdlcBundleConfigStore, SdlcBundleConfigStore>();
         services.AddSingleton<ISystemControlState, SystemControlState>();
         services.AddSingleton<ISessionRuleStore, SessionRuleStore>();
