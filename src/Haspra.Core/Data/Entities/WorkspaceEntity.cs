@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Haspra.Core.Common;
 
 namespace Haspra.Core.Data.Entities;
 
@@ -17,11 +18,14 @@ public sealed class WorkspaceEntity
     {
         try
         {
-            return JsonSerializer.Deserialize<List<string>>(ProtectedBranchesJson) ?? ["main", "master", "production"];
+            var parsed = JsonSerializer.Deserialize<List<string>>(ProtectedBranchesJson);
+            return parsed is null
+                ? WorkspaceSeedOptions.DefaultProtectedBranches
+                : HaspraOptions.NormalizeDistinctStrings(parsed);
         }
         catch
         {
-            return ["main", "master", "production"];
+            return WorkspaceSeedOptions.DefaultProtectedBranches;
         }
     }
 }

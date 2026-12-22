@@ -11,7 +11,7 @@
 <div id="active-processes-panel" class="flex shrink-0 flex-col gap-2">
 	{#if !store.state}
 		<div class="proc-idle">
-			<span>Active Processes (0) &mdash; Connecting...</span>
+			<span>Active Processes (...) &mdash; Connecting...</span>
 			<span class="mono hint-text">-</span>
 		</div>
 	{:else if procs.length === 0}

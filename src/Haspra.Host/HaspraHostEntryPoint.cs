@@ -7,6 +7,7 @@ using Haspra.Core.Data;
 using Haspra.Execution;
 using Haspra.Host.Authentication;
 using Haspra.Host.Cli;
+using Haspra.Host.Configuration;
 using Haspra.Host.Endpoints;
 using Haspra.Host.Mcp;
 using Haspra.Host.Middleware;
@@ -45,16 +46,15 @@ public static class HaspraHostEntryPoint
             builder.Configuration.AddJsonFile(defaultPaths.ConfigFilePath, optional: true, reloadOnChange: false);
         }
 
-        // Consistent binding order: flat root config.json first, optional nested "Haspra" section override second
+        // Consistent binding order: flat root config.json first, optional nested "Haspra" section override second.
+        // Uses HaspraOptionsBinder for replace semantics on list properties (instead of ConfigurationBinder append).
         builder.Services
             .AddOptions<HaspraOptions>()
-            .Bind(builder.Configuration)
-            .Bind(builder.Configuration.GetSection(HaspraOptions.SectionName))
+            .Configure<IConfiguration>((opts, config) => HaspraOptionsBinder.Bind(config, opts))
+            .PostConfigure(opts => opts.Normalize())
             .ValidateOnStart();
 
-        var configuredOptions = new HaspraOptions();
-        builder.Configuration.Bind(configuredOptions);
-        builder.Configuration.GetSection(HaspraOptions.SectionName).Bind(configuredOptions);
+        var configuredOptions = HaspraOptionsBinder.Bind(builder.Configuration);
 
         // Dual-Port Kestrel (:5100 MCP & :5101 Admin) — NEVER add UseHttpsRedirection()
         builder.WebHost.ConfigureKestrel(kestrel =>

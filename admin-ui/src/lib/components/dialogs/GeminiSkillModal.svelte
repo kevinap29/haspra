@@ -12,7 +12,10 @@
 			(store.geminiSkillLoading ? 'Loading embedded skill template...' : '')
 	);
 
+	let dialogEl: HTMLDialogElement | null = null;
+
 	const mountDialog: Attachment<HTMLDialogElement> = (dialog) => {
+		dialogEl = dialog;
 		if (!dialog.open) {
 			dialog.showModal();
 		}
@@ -30,8 +33,18 @@
 			if (dialog.open) {
 				dialog.close();
 			}
+			if (dialogEl === dialog) {
+				dialogEl = null;
+			}
 		};
 	};
+
+	function closeDialog(): void {
+		if (dialogEl?.open) {
+			dialogEl.close();
+		}
+		store.closeGeminiSkillModal();
+	}
 
 	function handleCopyModal(): void {
 		const md = store.geminiSkillTemplate?.markdown;
@@ -58,7 +71,7 @@
 				type="button"
 				class="btn btn-xs btn-icon"
 				aria-label="Close Gemini Web skill modal"
-				onclick={() => store.closeGeminiSkillModal()}
+				onclick={closeDialog}
 			>
 				&times;
 			</button>
@@ -89,7 +102,7 @@
 				id="btn-gemini-skill-close"
 				type="button"
 				class="btn"
-				onclick={() => store.closeGeminiSkillModal()}
+				onclick={closeDialog}
 			>
 				Close
 			</button>

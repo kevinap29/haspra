@@ -747,10 +747,30 @@ export class AdminConsoleStore {
 		this.activeFileIndexByApproval = nextFileIdx;
 	}
 
+	private dedupeAuditLogs(logs: readonly AuditEntryDto[] | null | undefined): AuditEntryDto[] {
+		if (!Array.isArray(logs) || logs.length === 0) return [];
+		const seen: Record<string, true> = Object.create(null);
+		const deduped: AuditEntryDto[] = [];
+		for (const entry of logs) {
+			if (!entry || typeof entry !== 'object') continue;
+			if (entry.id) {
+				if (seen[entry.id]) continue;
+				seen[entry.id] = true;
+			}
+			deduped.push(entry);
+			if (deduped.length >= 200) break;
+		}
+		return deduped;
+	}
+
 	private applySnapshot(snapshot: BootstrapStateDto): void {
-		this.state = snapshot;
-		this.pruneApprovalMaps(snapshot?.pendingApprovals);
-		this.notifications.syncWithSnapshot(snapshot?.pendingApprovals);
+		if (!snapshot || typeof snapshot !== 'object') return;
+		this.state = {
+			...snapshot,
+			auditLogs: this.dedupeAuditLogs(snapshot.auditLogs)
+		};
+		this.pruneApprovalMaps(snapshot.pendingApprovals);
+		this.notifications.syncWithSnapshot(snapshot.pendingApprovals);
 		this.sseState = 'connected';
 	}
 
@@ -833,7 +853,10 @@ export class AdminConsoleStore {
 			}
 			case 'audit_entry': {
 				const entry = payload as AuditEntryDto;
-				const nextLogs = [entry, ...(this.state.auditLogs ?? [])].slice(0, 200);
+				if (!entry || typeof entry !== 'object') return;
+				const existing = this.state.auditLogs ?? [];
+				const filtered = entry.id ? existing.filter((e) => e.id !== entry.id) : existing;
+				const nextLogs = [entry, ...filtered].slice(0, 200);
 				this.state = { ...this.state, auditLogs: nextLogs };
 				break;
 			}

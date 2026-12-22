@@ -59,7 +59,7 @@
 	<div class="section-hdr">
 		<h2 class="section-title">
 			<span>Pending Approvals</span>
-			<span id="queue-count-badge" class="badge badge-amber tabular">{approvals.length}</span>
+			<span id="queue-count-badge" class="badge badge-amber tabular">{store.state ? approvals.length : '...'}</span>
 		</h2>
 		<span class="hint-text shortcuts-hint">
 			Shortcuts: <kbd>A</kbd> Once &middot; <kbd>S</kbd> Session &middot; <kbd>R</kbd> Reject (top card)
@@ -354,7 +354,7 @@
 									value={getSelectedScope(item)}
 									onchange={(e) => store.setApprovalDraft(item.id, { scope: e.currentTarget.value })}
 								>
-									{#each item.sessionScopeOptions as opt (opt.scope)}
+									{#each item.sessionScopeOptions as opt, idx (`${opt.scope}:${idx}`)}
 										<option value={opt.scope}>{opt.label}</option>
 									{/each}
 								</select>

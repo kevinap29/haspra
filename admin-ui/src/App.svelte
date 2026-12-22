@@ -21,7 +21,16 @@
 	let enabledWsCount = $derived(
 		(store.state?.workspaces ?? []).filter((w) => w.enabled).length
 	);
+	let workspacesBadgeText = $derived(store.state ? `${enabledWsCount} active` : '...');
+	let wsFooterText = $derived(
+		!store.state
+			? '... Workspaces Enabled'
+			: enabledWsCount === 1
+				? '1 Workspace Enabled'
+				: `${enabledWsCount} Workspaces Enabled`
+	);
 	let auditCount = $derived(store.state?.auditLogs?.length ?? 0);
+	let auditFooterText = $derived(store.state ? `${auditCount} Audit Events` : '... Audit Events');
 	let adminPort = $derived(store.state?.host?.adminPort ?? 5101);
 	let guardrailText = $derived(
 		store.state?.host
@@ -38,6 +47,10 @@
 	$effect(() => {
 		document.title = store.documentTitle;
 	});
+
+	function handlePanelError(error: unknown): void {
+		console.error('[Haspra] Panel render error:', error);
+	}
 
 	function handleGlobalKeydown(e: KeyboardEvent): void {
 		if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -112,7 +125,7 @@
 				onclick={() => store.switchTab('workspaces')}
 			>
 				<span>Workspaces &amp; Security</span>
-				<span id="nav-ws-badge" class="badge badge-neutral tabular">{enabledWsCount} active</span>
+				<span id="nav-ws-badge" class="badge badge-neutral tabular">{workspacesBadgeText}</span>
 			</button>
 		</div>
 
@@ -130,6 +143,18 @@
 		</div>
 	</nav>
 
+	{#snippet panelError(error: unknown, reset: () => void)}
+		<div class="card" style="padding:14px;">
+			<div class="section-hdr mb-2">
+				<span class="badge badge-rose">RENDER ERROR</span>
+				<button type="button" class="btn btn-xs" onclick={reset}>Retry</button>
+			</div>
+			<div class="hint-text mono">
+				{error instanceof Error ? error.message : 'Unexpected panel render error.'}
+			</div>
+		</div>
+	{/snippet}
+
 	<main class="main-viewport">
 		<div
 			id="panel-console"
@@ -139,10 +164,16 @@
 			hidden={store.activeTab !== 'console'}
 		>
 			<div class="console-grid">
-				<ApprovalQueue {store} />
+				<svelte:boundary failed={panelError} onerror={handlePanelError}>
+					<ApprovalQueue {store} />
+				</svelte:boundary>
 				<div class="col-right">
-					<ActiveProcesses {store} />
-					<AuditTerminal {store} />
+					<svelte:boundary failed={panelError} onerror={handlePanelError}>
+						<ActiveProcesses {store} />
+					</svelte:boundary>
+					<svelte:boundary failed={panelError} onerror={handlePanelError}>
+						<AuditTerminal {store} />
+					</svelte:boundary>
 				</div>
 			</div>
 		</div>
@@ -155,8 +186,12 @@
 			hidden={store.activeTab !== 'workspaces'}
 		>
 			<div class="ws-scroll">
-				<WorkspacesPanel {store} />
-				<CredentialsPanel {store} />
+				<svelte:boundary failed={panelError} onerror={handlePanelError}>
+					<WorkspacesPanel {store} />
+				</svelte:boundary>
+				<svelte:boundary failed={panelError} onerror={handlePanelError}>
+					<CredentialsPanel {store} />
+				</svelte:boundary>
 			</div>
 		</div>
 	</main>
@@ -167,11 +202,9 @@
 			<span>&middot;</span>
 			<span id="status-guardrail">{guardrailText}</span>
 			<span>&middot;</span>
-			<span id="status-ws-count" class="tabular">
-				{enabledWsCount === 1 ? '1 Workspace Enabled' : `${enabledWsCount} Workspaces Enabled`}
-			</span>
+			<span id="status-ws-count" class="tabular">{wsFooterText}</span>
 			<span>&middot;</span>
-			<span id="status-audit-count" class="tabular">{auditCount} Audit Events</span>
+			<span id="status-audit-count" class="tabular">{auditFooterText}</span>
 		</div>
 		<div class="bottom-group">
 			{#if store.activeProcessCount > 0}

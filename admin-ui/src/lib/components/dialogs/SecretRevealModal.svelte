@@ -11,7 +11,11 @@
 	let oauthData = $derived(store.oauthReveal);
 	let tokenData = $derived(store.tokenReveal);
 
+	let oauthDialogEl: HTMLDialogElement | null = null;
+	let tokenDialogEl: HTMLDialogElement | null = null;
+
 	const mountOAuthDialog: Attachment<HTMLDialogElement> = (dialog) => {
+		oauthDialogEl = dialog;
 		untrack(() => {
 			oauthAck = false;
 		});
@@ -22,10 +26,14 @@
 			if (dialog.open) {
 				dialog.close();
 			}
+			if (oauthDialogEl === dialog) {
+				oauthDialogEl = null;
+			}
 		};
 	};
 
 	const mountTokenDialog: Attachment<HTMLDialogElement> = (dialog) => {
+		tokenDialogEl = dialog;
 		untrack(() => {
 			tokenAck = false;
 		});
@@ -36,8 +44,25 @@
 			if (dialog.open) {
 				dialog.close();
 			}
+			if (tokenDialogEl === dialog) {
+				tokenDialogEl = null;
+			}
 		};
 	};
+
+	function closeOAuthDialog(): void {
+		if (oauthDialogEl?.open) {
+			oauthDialogEl.close();
+		}
+		store.closeOAuthReveal();
+	}
+
+	function closeTokenDialog(): void {
+		if (tokenDialogEl?.open) {
+			tokenDialogEl.close();
+		}
+		store.closeTokenReveal();
+	}
 
 	function copyFromInputId(value: string, inputId: string): void {
 		const el = document.getElementById(inputId);
@@ -146,7 +171,7 @@
 				type="button"
 				class="btn btn-teal"
 				disabled={!oauthAck}
-				onclick={() => store.closeOAuthReveal()}
+				onclick={closeOAuthDialog}
 			>
 				Done
 			</button>
@@ -224,7 +249,7 @@
 				type="button"
 				class="btn btn-teal"
 				disabled={!tokenAck}
-				onclick={() => store.closeTokenReveal()}
+				onclick={closeTokenDialog}
 			>
 				Done
 			</button>

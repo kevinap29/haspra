@@ -104,7 +104,7 @@
 				store.sessionDrawerOpen = true;
 			}}
 		>
-			<span>Session Rules (<span id="session-rules-count" class="tabular">{sessionRulesCount}</span>)</span>
+			<span>Session Rules (<span id="session-rules-count" class="tabular">{store.state ? sessionRulesCount : '...'}</span>)</span>
 		</button>
 
 		<button

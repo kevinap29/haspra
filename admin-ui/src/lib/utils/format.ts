@@ -125,3 +125,19 @@ export function buildApprovalNotificationBody(item: PendingApprovalDto | null | 
 	}
 	return `${workspace} \u00B7 Approval required`;
 }
+
+export function dedupeStrings(items: readonly string[] | null | undefined): string[] {
+	if (!Array.isArray(items) || items.length === 0) return [];
+	const seen = new Set<string>();
+	const result: string[] = [];
+	for (const raw of items) {
+		if (typeof raw !== 'string') continue;
+		const trimmed = raw.trim();
+		if (!trimmed) continue;
+		const key = trimmed.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		result.push(trimmed);
+	}
+	return result;
+}

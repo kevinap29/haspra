@@ -82,7 +82,9 @@ public sealed class DbFirstSchemaInitializer(
                 Policy = seed.Policy,
                 AutoApproveOverride = seed.AutoApproveOverride,
                 ProtectedBranchesJson = JsonSerializer.Serialize(
-                    seed.ProtectedBranches.Count > 0 ? seed.ProtectedBranches : ["main", "master", "production"]),
+                    seed.ProtectedBranches is null
+                        ? WorkspaceSeedOptions.DefaultProtectedBranches
+                        : HaspraOptions.NormalizeDistinctStrings(seed.ProtectedBranches)),
                 CreatedUtc = now,
                 UpdatedUtc = now
             });

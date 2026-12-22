@@ -1,13 +1,14 @@
 <script lang="ts">
 	import type { AdminConsoleStore } from '../state/console.svelte';
 	import type { AutoApproveOverride, WorkspacePolicy } from '../types/admin';
+	import { dedupeStrings } from '../utils/format';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
 	let showSkeleton = $derived(!store.state || store.isBusy('sync-snapshot'));
 	let workspaces = $derived(store.state?.workspaces ?? []);
-	let hardGuardrails = $derived(store.state?.hardGuardrails ?? []);
-	let allowedHosts = $derived(store.state?.host?.allowedHosts ?? []);
+	let hardGuardrails = $derived(dedupeStrings(store.state?.hardGuardrails));
+	let allowedHosts = $derived(dedupeStrings(store.state?.host?.allowedHosts));
 
 	let sdlcStatus = $derived(store.state?.host?.sdlcGuardrailStatus || 'Unknown');
 	let sdlcPath = $derived(store.state?.host?.sdlcBundlePath || '');
@@ -73,6 +74,7 @@
 								: 'badge-neutral'
 					)}
 					{const isBusy = $derived(store.isBusy(`ws:${ws.alias}`))}
+					{const protectedBranches = $derived(dedupeStrings(ws.protectedBranches))}
 
 					<article class="ws-card">
 						<div class="ws-card-hdr">
@@ -157,7 +159,7 @@
 						<div>
 							<span class="field-label">Protected Branches</span>
 							<div class="chips-wrap">
-								{#each ws.protectedBranches ?? [] as branch (branch)}
+								{#each protectedBranches as branch, idx (`${branch}:${idx}`)}
 									<span class="badge badge-neutral mono">{branch}</span>
 								{/each}
 							</div>
@@ -225,7 +227,7 @@
 		<div>
 			<div class="field-label">Hard Secret Denylist (Case-Insensitive Read/Write Lock)</div>
 			<div id="guardrail-denylist-chips" class="chips-wrap">
-				{#each hardGuardrails as pat (pat)}
+				{#each hardGuardrails as pat, idx (`${pat}:${idx}`)}
 					<span class="badge badge-rose mono">{pat}</span>
 				{/each}
 			</div>
@@ -255,7 +257,7 @@
 		<div>
 			<div class="field-label">AllowedHosts (:5100 Public MCP Endpoint)</div>
 			<div id="guardrail-allowed-hosts" class="chips-wrap">
-				{#each allowedHosts as hostItem (hostItem)}
+				{#each allowedHosts as hostItem, idx (`${hostItem}:${idx}`)}
 					<span class="badge badge-neutral mono">{hostItem}</span>
 				{/each}
 			</div>

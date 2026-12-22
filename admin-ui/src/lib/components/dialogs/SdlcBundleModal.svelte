@@ -32,7 +32,10 @@
 		!preview?.directoryExists ? 'node: -' : `node: ${preview.nodeAvailable ? 'OK' : 'No'}`
 	);
 
+	let dialogEl: HTMLDialogElement | null = null;
+
 	const mountDialog: Attachment<HTMLDialogElement> = (dialog) => {
+		dialogEl = dialog;
 		untrack(() => {
 			pathValue = store.state?.host?.sdlcBundlePath ?? '';
 			formError = null;
@@ -50,8 +53,18 @@
 			if (dialog.open) {
 				dialog.close();
 			}
+			if (dialogEl === dialog) {
+				dialogEl = null;
+			}
 		};
 	};
+
+	function closeDialog(): void {
+		if (dialogEl?.open) {
+			dialogEl.close();
+		}
+		store.closeSdlcModal();
+	}
 
 	async function runTest(): Promise<void> {
 		if (testing) return;
@@ -79,6 +92,8 @@
 			const err = await store.saveSdlcBundle(pathValue.trim());
 			if (err) {
 				formError = err;
+			} else if (dialogEl?.open) {
+				dialogEl.close();
 			}
 		} finally {
 			saving = false;
@@ -101,7 +116,7 @@
 					type="button"
 					class="btn btn-xs btn-icon"
 					aria-label="Close SDLC bundle modal"
-					onclick={() => store.closeSdlcModal()}
+					onclick={closeDialog}
 				>
 					&times;
 				</button>
@@ -215,7 +230,7 @@
 					id="btn-sdlc-cancel"
 					type="button"
 					class="btn"
-					onclick={() => store.closeSdlcModal()}
+					onclick={closeDialog}
 				>
 					Cancel
 				</button>

@@ -79,7 +79,7 @@ internal static class HostInfoBuilder
             McpPort: opts.McpPort,
             AdminPort: opts.AdminPort,
             McpPublicUrl: opts.PublicMcpUrl,
-            AllowedHosts: opts.AllowedHosts,
+            AllowedHosts: HaspraOptions.NormalizeDistinctStrings(opts.AllowedHosts),
             ProcessGuardKind: processGuardFactory.GuardKind,
             TokenStorageKind: secretProtector.StorageKind,
             SdlcGuardrailStatus: guardrailBridge.GuardrailStatus,

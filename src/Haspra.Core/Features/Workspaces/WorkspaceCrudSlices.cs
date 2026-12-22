@@ -153,14 +153,10 @@ internal static class WorkspaceTelemetryMapper
     {
         if (branches is null)
         {
-            return ["main", "master", "production"];
+            return WorkspaceSeedOptions.DefaultProtectedBranches;
         }
 
-        return branches
-            .Select(b => (b ?? string.Empty).Trim())
-            .Where(b => !string.IsNullOrEmpty(b))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        return HaspraOptions.NormalizeDistinctStrings(branches);
     }
 }
 

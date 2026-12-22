@@ -449,6 +449,7 @@ public static partial class SetupWizardCommand
         {
             var rawJson = await File.ReadAllTextAsync(pathProvider.ConfigFilePath, ct).ConfigureAwait(false);
             var loaded = JsonSerializer.Deserialize<HaspraOptions>(rawJson, ReadJsonOptions);
+            loaded?.Normalize();
             return loaded ?? new HaspraOptions();
         }
         catch (Exception ex)
@@ -843,7 +844,7 @@ public static partial class SetupWizardCommand
             Enabled = true,
             Policy = "AskApprove",
             AutoApproveOverride = "FollowGlobal",
-            ProtectedBranches = ["main", "master", "production"]
+            ProtectedBranches = [.. WorkspaceSeedOptions.DefaultProtectedBranches]
         };
         return true;
     }
@@ -906,7 +907,9 @@ public static partial class SetupWizardCommand
             Policy = workspace.Policy,
             AutoApproveOverride = workspace.AutoApproveOverride,
             ProtectedBranchesJson = JsonSerializer.Serialize(
-                workspace.ProtectedBranches.Count > 0 ? workspace.ProtectedBranches : ["main", "master", "production"]),
+                workspace.ProtectedBranches.Count > 0
+                    ? workspace.ProtectedBranches
+                    : WorkspaceSeedOptions.DefaultProtectedBranches),
             CreatedUtc = now,
             UpdatedUtc = now
         });

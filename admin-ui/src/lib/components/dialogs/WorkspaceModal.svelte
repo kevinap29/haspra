@@ -3,7 +3,7 @@
 	import type { Attachment } from 'svelte/attachments';
 	import type { AdminConsoleStore } from '../../state/console.svelte';
 	import type { AutoApproveOverride, WorkspacePolicy } from '../../types/admin';
-	import { isValidAlias, validateRootPath } from '../../utils/format';
+	import { dedupeStrings, isValidAlias, validateRootPath } from '../../utils/format';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
@@ -19,14 +19,19 @@
 	let editing = $derived(store.editingWorkspace);
 	let isEditMode = $derived(Boolean(editing));
 
+	let dialogEl: HTMLDialogElement | null = null;
+
 	const mountDialog: Attachment<HTMLDialogElement> = (dialog) => {
+		dialogEl = dialog;
 		const isEdit = untrack(() => {
 			const ws = store.editingWorkspace;
 			alias = ws ? ws.alias : '';
 			rootPath = ws ? ws.rootPath : '';
 			policy = ws ? ws.policy : 'AskApprove';
 			autoApproveOverride = ws ? ws.autoApproveOverride : 'FollowGlobal';
-			branchesText = ws ? (ws.protectedBranches ?? []).join(', ') : 'main, master, production';
+			branchesText = ws
+				? dedupeStrings(ws.protectedBranches).join(', ')
+				: 'main, master, production';
 			enabled = ws ? Boolean(ws.enabled) : true;
 			formError = null;
 			saving = false;
@@ -45,8 +50,18 @@
 			if (dialog.open) {
 				dialog.close();
 			}
+			if (dialogEl === dialog) {
+				dialogEl = null;
+			}
 		};
 	};
+
+	function closeDialog(): void {
+		if (dialogEl?.open) {
+			dialogEl.close();
+		}
+		store.closeWorkspaceModal();
+	}
 
 	async function handleSubmit(e: SubmitEvent): Promise<void> {
 		e.preventDefault();
@@ -54,10 +69,7 @@
 
 		const trimmedAlias = alias.trim();
 		const trimmedPath = rootPath.trim();
-		const branches = branchesText
-			.split(',')
-			.map((s) => s.trim())
-			.filter(Boolean);
+		const branches = dedupeStrings(branchesText.split(','));
 
 		if (!isEditMode && !isValidAlias(trimmedAlias)) {
 			formError = 'Alias must match ^[a-z0-9][a-z0-9-]{1,31}$';
@@ -82,6 +94,8 @@
 			});
 			if (err) {
 				formError = err;
+			} else if (dialogEl?.open) {
+				dialogEl.close();
 			}
 		} finally {
 			saving = false;
@@ -106,7 +120,7 @@
 					type="button"
 					class="btn btn-xs btn-icon"
 					aria-label="Close workspace modal"
-					onclick={() => store.closeWorkspaceModal()}
+					onclick={closeDialog}
 				>
 					&times;
 				</button>
@@ -176,7 +190,7 @@
 					id="btn-ws-cancel"
 					type="button"
 					class="btn"
-					onclick={() => store.closeWorkspaceModal()}
+					onclick={closeDialog}
 				>
 					Cancel
 				</button>
