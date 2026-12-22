@@ -21,8 +21,82 @@ env:
   DOTNET_NOLOGO: '1'
 
 jobs:
+  build-admin-ui:
+    name: Build Embedded Admin UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (SHA-256 compatible)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          TARGET_REF: ${{ github.ref }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::${AUTH_HEADER}"
+          git init --object-format=sha256
+          git remote add origin "$REPO_URL"
+          git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --depth 1 origin "$TARGET_REF"
+          git checkout --detach FETCH_HEAD
+          ACTUAL_SHA=$(git rev-parse HEAD | tr -d '\r')
+          echo "Checked out ${TARGET_REF} (${ACTUAL_SHA}, object-format=$(git rev-parse --show-object-format | tr -d '\r'))"
+          if [ -n "$EXPECTED_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out SHA ($ACTUAL_SHA) does not match github.sha ($EXPECTED_SHA)"
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: admin-ui/package-lock.json
+
+      - name: Install dependencies
+        working-directory: admin-ui
+        run: npm ci
+
+      - name: Type & Svelte check
+        working-directory: admin-ui
+        run: npm run check
+
+      - name: Build embedded Admin UI
+        working-directory: admin-ui
+        run: npm run build
+
+      - name: Verify embedded Admin UI output
+        run: |
+          set -euo pipefail
+          test -f src/Haspra.Host/wwwroot/index.html
+          test -f src/Haspra.Host/wwwroot/css/app.css
+          test -f src/Haspra.Host/wwwroot/js/app.js
+          FILE_COUNT=$(find src/Haspra.Host/wwwroot -type f | wc -l)
+          if [ "$FILE_COUNT" -ne 3 ]; then
+            echo "::error::Expected exactly 3 files in src/Haspra.Host/wwwroot, found $FILE_COUNT"
+            find src/Haspra.Host/wwwroot -type f
+            exit 1
+          fi
+          if grep -q 'crossorigin' src/Haspra.Host/wwwroot/index.html; then
+            echo "::error::index.html must not contain crossorigin"
+            exit 1
+          fi
+
+      - name: Upload embedded Admin UI artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: admin-ui-wwwroot
+          path: src/Haspra.Host/wwwroot
+          if-no-files-found: error
+          retention-days: 1
+
   test:
     name: Build & Test (${{ matrix.os }})
+    needs: build-admin-ui
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -63,6 +137,12 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+
+      - name: Download embedded Admin UI artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: admin-ui-wwwroot
+          path: src/Haspra.Host/wwwroot
 
       - name: Build solution
         run: dotnet build Haspra.slnx -c Release

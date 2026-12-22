@@ -15,11 +15,12 @@ obj/
 .vs/
 TestResults/
 
-# Node / frontend tooling (if any added later)
+# Node / frontend tooling & generated embedded Admin UI
 node_modules/
 dist/
 build/
 .svelte-kit/
+src/Haspra.Host/wwwroot/
 
 # Secrets & local runtime data
 secrets.dat

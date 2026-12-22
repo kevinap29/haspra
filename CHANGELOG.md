@@ -5,6 +5,23 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.5] - 2026-12-22
+
+### Changed
+- **Embedded Admin UI (`:5101`) migrated to Vite 6 + Svelte 5 Runes + Tailwind CSS v4 (`admin-ui/`, `AdminApiEndpoints`, `Haspra.Host.csproj`):**
+  - Ported the local Admin Console (Live Console, Workspaces & Security, all 5 native `<dialog>` modals, keyboard shortcuts `A`/`S`/`R`, desktop notifications, and theme persistence) to a typed Svelte 5 (`^5.63.0`, Runes & imperative `mount()`) + Tailwind CSS v4 + TypeScript codebase in `admin-ui/` with 1:1 visual/functional parity and zero breaking changes to `/admin/api/*` REST endpoints or `/admin/api/stream` SSE events.
+  - Compiled deterministically into 3 `.gitignore`d embedded assets in `src/Haspra.Host/wwwroot/` (`index.html` with `crossorigin` stripped, `css/app.css`, `js/app.js`), untracked all 17 legacy `wwwroot/*` files from Git, preserved `<Content Remove="wwwroot\**" />` (zero loose `wwwroot/` in published bundles), and added the fail-fast `VerifyEmbeddedAdminUi` (`HASPRA001`) MSBuild target for fresh clones.
+- **Release version bump & documentation sync (`v1.0.5`):** Updated `HaspraVersion.FallbackVersion`, `admin-ui` & `website` metadata (`package.json`, `package-lock.json`, `APP_VERSION`, static demo), build-from-source docs (`AGENTS.md`, `README.md`, `README.id.md`, `docs/Haspra Specification.md`, `docs/Haspra Prototype Documentation.md`), and the bilingual `/changelog` catalog to `v1.0.5`.
+
+### Added
+- **Single-build Admin UI CI & Release artifact pipeline (`.github/workflows/ci.yml`, `.github/workflows/release.yml`):** Added a SHA-256-compatible `build-admin-ui` job (`npm ci`, `npm run check`, `npm run build`, 3-file & zero-`crossorigin` check) uploading `admin-ui-wwwroot` to `.NET` `test` and `publish` jobs, added explicit Node.js 22 setup in `release.yml` `test`, and scoped the final `release` job with `pattern: haspra-*` so intermediate UI artifacts are never attached to GitHub Releases. All workflow actions remain 40-char commit-SHA pinned.
+
+### Fixed
+- **Svelte 5 `{@attach}` modal lifecycle, failed-`PUT` dropdown rollback & ring-buffer auto-scroll (`admin-ui/src/lib/`):** Wrapped reactive reads inside `untrack(...)` across all `<dialog>` attachments (`SdlcBundleModal`, `GeminiSkillModal`, `WorkspaceModal`, `SecretRevealModal`) so background SSE `store.state` updates and clipboard-fallback opens never trigger premature `dialog.close()`; added `<select>` value rollback on failed `PUT /admin/api/workspaces/{alias}` in `WorkspacesPanel`; and keyed `AuditTerminal` auto-scroll on head entry ID (`filteredLogs[0]?.id`) so live scrolling continues past the 200-entry ring buffer cap.
+
+### Security
+- **Embedded asset allowlist reduction & bundle hardening (`AdminApiEndpoints`, `EmbeddedAdminUiTests`):** Shrunk `EmbeddedAdminAssetCatalog` on `:5101` to 2 explicit assets (`css/app.css`, `js/app.js`) rejecting legacy asset paths with `404`, switched per-boot CSP `<script nonce>` injection to `/admin/assets/js/app.js`, and enforced zero `crossorigin`/inline `<script>`/`{@html}`/`innerHTML`/external CDN or network URLs across compiled assets (**616/616** xUnit tests passing).
+
 ## [1.0.4] - 2026-12-21
 
 ### Added
@@ -92,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.0.5]: https://github.com/kevinap29/haspra/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/kevinap29/haspra/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/kevinap29/haspra/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/kevinap29/haspra/compare/v1.0.1...v1.0.2

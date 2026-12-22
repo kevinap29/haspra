@@ -48,11 +48,109 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.0.5',
+		version: 'v1.0.5',
+		date: '2026-12-22',
+		tests: '616/616',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.5`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.4...v1.0.5`,
+		compareLabel: 'v1.0.4...v1.0.5',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.0.5/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Embedded Admin UI (:5101) Migration to Vite 6 + Svelte 5 + Tailwind CSS v4 & Deterministic CI Artifact Pipeline',
+			id: 'Migrasi Embedded Admin UI (:5101) ke Vite 6 + Svelte 5 + Tailwind CSS v4 & Pipeline Artefak CI Deterministik'
+		},
+		groups: [
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Embedded Admin UI (`:5101`) migrated to Vite 6 + Svelte 5 Runes + Tailwind CSS v4 (`admin-ui/`, `AdminApiEndpoints`, `Haspra.Host.csproj`):',
+							id: 'Migrasi Embedded Admin UI (`:5101`) ke Vite 6 + Svelte 5 Runes + Tailwind CSS v4 (`admin-ui/`, `AdminApiEndpoints`, `Haspra.Host.csproj`):'
+						},
+						text: {
+							en: 'Migrated the localhost Admin Console to a typed Svelte 5 + Tailwind CSS v4 frontend compiled into 3 embedded assets with fail-fast MSBuild verification:',
+							id: 'Memigrasikan Konsol Admin localhost ke frontend Svelte 5 + Tailwind CSS v4 bertipe ketat yang dikompilasi menjadi 3 aset tertanam dengan verifikasi MSBuild fail-fast:'
+						},
+						subItems: [
+							{
+								en: 'Ported the local Admin Console (Live Console, Workspaces & Security, all 5 native `<dialog>` modals, keyboard shortcuts `A`/`S`/`R`, desktop notifications, and theme persistence) to a typed Svelte 5 (`^5.63.0`, Runes & imperative `mount()`) + Tailwind CSS v4 + TypeScript codebase in `admin-ui/` with 1:1 visual/functional parity and zero breaking changes to `/admin/api/*` REST endpoints or `/admin/api/stream` SSE events.',
+								id: 'Memindahkan Konsol Admin lokal (Live Console, Workspaces & Security, seluruh 5 modal `<dialog>` native, pintasan papan ketik `A`/`S`/`R`, notifikasi desktop, serta persistensi tema) ke basis kode Svelte 5 (`^5.63.0`, Runes & `mount()` imperatif) + Tailwind CSS v4 + TypeScript di `admin-ui/` dengan paritas visual/fungsional 1:1 tanpa perubahan yang memutus endpoint REST `/admin/api/*` maupun event SSE `/admin/api/stream`.'
+							},
+							{
+								en: 'Compiled deterministically into 3 `.gitignore`d embedded assets in `src/Haspra.Host/wwwroot/` (`index.html` with `crossorigin` stripped, `css/app.css`, `js/app.js`), untracked all 17 legacy `wwwroot/*` files from Git, preserved `<Content Remove="wwwroot\\**" />` (zero loose `wwwroot/` in published bundles), and added the fail-fast `VerifyEmbeddedAdminUi` (`HASPRA001`) MSBuild target for fresh clones.',
+								id: 'Dikompilasi secara deterministik menjadi 3 aset tertanam yang di-`.gitignore` di `src/Haspra.Host/wwwroot/` (`index.html` tanpa atribut `crossorigin`, `css/app.css`, `js/app.js`), melepas pelacakan Git atas seluruh 17 file `wwwroot/*` lama, mempertahankan `<Content Remove="wwwroot\\**" />` (tanpa file lepas `wwwroot/` di bundel rilis), serta menambahkan target MSBuild fail-fast `VerifyEmbeddedAdminUi` (`HASPRA001`) untuk klon baru.'
+							}
+						]
+					},
+					{
+						lead: {
+							en: 'Release version bump & documentation sync (`v1.0.5`):',
+							id: 'Pembaruan versi rilis & sinkronisasi dokumentasi (`v1.0.5`):'
+						},
+						text: {
+							en: 'Updated `HaspraVersion.FallbackVersion`, `admin-ui` & `website` metadata (`package.json`, `package-lock.json`, `APP_VERSION`, static demo), build-from-source docs (`AGENTS.md`, `README.md`, `README.id.md`, `docs/Haspra Specification.md`, `docs/Haspra Prototype Documentation.md`), and the bilingual `/changelog` catalog to `v1.0.5`.',
+							id: 'Memperbarui `HaspraVersion.FallbackVersion`, metadata `admin-ui` & `website` (`package.json`, `package-lock.json`, `APP_VERSION`, demo statis), dokumentasi build dari sumber (`AGENTS.md`, `README.md`, `README.id.md`, `docs/Haspra Specification.md`, `docs/Haspra Prototype Documentation.md`), serta katalog dwibahasa `/changelog` ke `v1.0.5`.'
+						}
+					}
+				]
+			},
+			{
+				category: 'added',
+				items: [
+					{
+						lead: {
+							en: 'Single-build Admin UI CI & Release artifact pipeline (`.github/workflows/ci.yml`, `.github/workflows/release.yml`):',
+							id: 'Pipeline artefak CI & Release Admin UI sekali bangun (`.github/workflows/ci.yml`, `.github/workflows/release.yml`):'
+						},
+						text: {
+							en: 'Added a SHA-256-compatible `build-admin-ui` job (`npm ci`, `npm run check`, `npm run build`, 3-file & zero-`crossorigin` check) uploading `admin-ui-wwwroot` to `.NET` `test` and `publish` jobs, added explicit Node.js 22 setup in `release.yml` `test`, and scoped the final `release` job with `pattern: haspra-*` so intermediate UI artifacts are never attached to GitHub Releases. All workflow actions remain 40-char commit-SHA pinned.',
+							id: 'Menambahkan job `build-admin-ui` yang kompatibel dengan SHA-256 (`npm ci`, `npm run check`, `npm run build`, pengecekan 3 file & nol `crossorigin`) yang mengunggah `admin-ui-wwwroot` ke job `.NET` `test` dan `publish`, menambahkan setup Node.js 22 eksplisit pada job `test` di `release.yml`, serta membatasi job `release` akhir dengan `pattern: haspra-*` agar artefak UI perantara tidak pernah terlampir di GitHub Releases. Seluruh aksi workflow tetap di-pin ke commit SHA 40 karakter.'
+						}
+					}
+				]
+			},
+			{
+				category: 'fixed',
+				items: [
+					{
+						lead: {
+							en: 'Svelte 5 `{@attach}` modal lifecycle, failed-`PUT` dropdown rollback & ring-buffer auto-scroll (`admin-ui/src/lib/`):',
+							id: 'Siklus hidup modal Svelte 5 `{@attach}`, rollback dropdown saat `PUT` gagal & auto-scroll ring-buffer (`admin-ui/src/lib/`):'
+						},
+						text: {
+							en: 'Wrapped reactive reads inside `untrack(...)` across all `<dialog>` attachments (`SdlcBundleModal`, `GeminiSkillModal`, `WorkspaceModal`, `SecretRevealModal`) so background SSE `store.state` updates and clipboard-fallback opens never trigger premature `dialog.close()`; added `<select>` value rollback on failed `PUT /admin/api/workspaces/{alias}` in `WorkspacesPanel`; and keyed `AuditTerminal` auto-scroll on head entry ID (`filteredLogs[0]?.id`) so live scrolling continues past the 200-entry ring buffer cap.',
+							id: 'Membungkus pembacaan reaktif di dalam `untrack(...)` di seluruh attachment `<dialog>` (`SdlcBundleModal`, `GeminiSkillModal`, `WorkspaceModal`, `SecretRevealModal`) agar pembaruan SSE `store.state` di latar belakang dan fallback clipboard tidak pernah memicu `dialog.close()` prematur; menambahkan rollback nilai `<select>` saat `PUT /admin/api/workspaces/{alias}` gagal di `WorkspacesPanel`; serta mengikat auto-scroll `AuditTerminal` pada ID entri teratas (`filteredLogs[0]?.id`) agar gulir otomatis tetap aktif melampaui batas ring buffer 200 entri.'
+						}
+					}
+				]
+			},
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: 'Embedded asset allowlist reduction & bundle hardening (`AdminApiEndpoints`, `EmbeddedAdminUiTests`):',
+							id: 'Pengurangan allowlist aset tertanam & penguatan bundel (`AdminApiEndpoints`, `EmbeddedAdminUiTests`):'
+						},
+						text: {
+							en: 'Shrunk `EmbeddedAdminAssetCatalog` on `:5101` to 2 explicit assets (`css/app.css`, `js/app.js`) rejecting legacy asset paths with `404`, switched per-boot CSP `<script nonce>` injection to `/admin/assets/js/app.js`, and enforced zero `crossorigin`/inline `<script>`/`{@html}`/`innerHTML`/external CDN or network URLs across compiled assets (`616/616` xUnit tests passing).',
+							id: 'Memperkecil `EmbeddedAdminAssetCatalog` pada `:5101` menjadi 2 aset eksplisit (`css/app.css`, `js/app.js`) yang menolak path aset lama dengan `404`, mengalihkan injeksi CSP `<script nonce>` per-boot ke `/admin/assets/js/app.js`, serta menegakkan nol `crossorigin`/inline `<script>`/`{@html}`/`innerHTML`/CDN eksternal atau URL jaringan di seluruh aset hasil kompilasi (`616/616` tes xUnit lolos).'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.0.4',
 		version: 'v1.0.4',
 		date: '2026-12-21',
 		tests: '616/616',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.4`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.3...v1.0.4`,
 		compareLabel: 'v1.0.3...v1.0.4',

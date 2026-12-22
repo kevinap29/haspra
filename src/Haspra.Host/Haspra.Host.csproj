@@ -22,19 +22,35 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <EmbeddedAdminUiDir Condition="'$(EmbeddedAdminUiDir)' == ''">wwwroot</EmbeddedAdminUiDir>
+  </PropertyGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="Haspra.Tests" />
   </ItemGroup>
 
   <ItemGroup>
     <Content Remove="wwwroot\**" />
-    <EmbeddedResource Include="wwwroot\index.html" />
-    <EmbeddedResource Include="wwwroot\css\*.css" />
-    <EmbeddedResource Include="wwwroot\js\**\*.js" />
+    <EmbeddedResource Include="$(EmbeddedAdminUiDir)\index.html"
+                      Condition="Exists('$(EmbeddedAdminUiDir)\index.html')"
+                      LogicalName="Haspra.Host.wwwroot.index.html" />
+    <EmbeddedResource Include="$(EmbeddedAdminUiDir)\css\app.css"
+                      Condition="Exists('$(EmbeddedAdminUiDir)\css\app.css')"
+                      LogicalName="Haspra.Host.wwwroot.css.app.css" />
+    <EmbeddedResource Include="$(EmbeddedAdminUiDir)\js\app.js"
+                      Condition="Exists('$(EmbeddedAdminUiDir)\js\app.js')"
+                      LogicalName="Haspra.Host.wwwroot.js.app.js" />
     <EmbeddedResource Include="..\..\docs\skills\haspra-workspace-lead.md"
                       Link="Resources\haspra-workspace-lead.md"
                       LogicalName="Haspra.Host.Resources.haspra-workspace-lead.md" />
   </ItemGroup>
+
+  <Target Name="VerifyEmbeddedAdminUi" BeforeTargets="BeforeBuild;PrepareResources">
+    <Error Condition="!Exists('$(EmbeddedAdminUiDir)\index.html') Or !Exists('$(EmbeddedAdminUiDir)\css\app.css') Or !Exists('$(EmbeddedAdminUiDir)\js\app.js')"
+           Code="HASPRA001"
+           Text="Embedded Admin UI assets are missing in src/Haspra.Host/wwwroot/ (expected index.html, css/app.css, js/app.js). Run: cd admin-ui &amp;&amp; npm ci &amp;&amp; npm run build" />
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="1.4.2" />

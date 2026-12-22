@@ -184,9 +184,13 @@ server {
 
 ## Build dari Source
 
-Membutuhkan [.NET 10 SDK](https://dotnet.microsoft.com/):
+Membutuhkan [.NET 10 SDK](https://dotnet.microsoft.com/) dan [Node.js 22+](https://nodejs.org/) (untuk mengompilasi Embedded Admin UI berbasis Svelte 5 di `admin-ui/` ke `src/Haspra.Host/wwwroot/`):
 
 ```bash
+# 1. Build Embedded Admin UI (wajib pada fresh clone; jika dilewati, MSBuild gagal cepat HASPRA001)
+cd admin-ui && npm ci && npm run build && cd ..
+
+# 2. Build, test, dan publish binary .NET
 dotnet build Haspra.slnx
 dotnet test Haspra.slnx
 

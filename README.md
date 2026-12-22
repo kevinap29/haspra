@@ -184,9 +184,13 @@ server {
 
 ## Build from Source
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/):
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/) and [Node.js 22+](https://nodejs.org/) (to compile the embedded Svelte 5 Admin UI in `admin-ui/` into `src/Haspra.Host/wwwroot/`):
 
 ```bash
+# 1. Build embedded Admin UI (required on a fresh clone; otherwise HASPRA001)
+cd admin-ui && npm ci && npm run build && cd ..
+
+# 2. Build, test, and publish .NET binaries
 dotnet build Haspra.slnx
 dotnet test Haspra.slnx
 
