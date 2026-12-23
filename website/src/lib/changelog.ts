@@ -48,11 +48,69 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.0.7',
+		version: 'v1.0.7',
+		date: '2026-12-24',
+		tests: '631/631',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.7`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.6...v1.0.7`,
+		compareLabel: 'v1.0.6...v1.0.7',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.0.7/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Verify-Gate Custom Command Guard & High-Risk Manifest Hardening',
+			id: 'Pengamanan Custom Command Verify-Gate & Hardening Manifest Berisiko Tinggi'
+		},
+		groups: [
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: 'Disable untrusted `customVerifyCommands` in `verify_gate` preset (`SdlcGuardrailBridge`):',
+							id: 'Nonaktifkan `customVerifyCommands` tak tepercaya pada preset `verify_gate` (`SdlcGuardrailBridge`):'
+						},
+						text: {
+							en: 'Automatically passes `--no-custom-commands` when invoking `scripts/verify-gate.mjs` via `run_checks(preset: "verify_gate")` and records `verify_gate:no_custom_commands` in `rulesChecked`, preventing target repositories from executing arbitrary commands defined in `.antigravity-sdlc.json` on remote MCP runs while staying backward-compatible with older `verify-gate.mjs` scripts.',
+							id: 'Secara otomatis meneruskan `--no-custom-commands` saat menjalankan `scripts/verify-gate.mjs` melalui `run_checks(preset: "verify_gate")` serta mencatat `verify_gate:no_custom_commands` pada `rulesChecked`, mencegah repositori target mengeksekusi perintah bebas dari `.antigravity-sdlc.json` pada runner MCP remote sambil tetap kompatibel mundur dengan skrip `verify-gate.mjs` versi lama.'
+						}
+					},
+					{
+						lead: {
+							en: 'Classify `.antigravity-sdlc.json` as a High-Risk manifest in Gate 3 (`Gate3PolicyEvaluator`):',
+							id: 'Klasifikasi `.antigravity-sdlc.json` sebagai manifest High-Risk pada Gate 3 (`Gate3PolicyEvaluator`):'
+						},
+						text: {
+							en: 'Added `.antigravity-sdlc.json` (case-insensitive) to `HighRiskManifestFileNames` so edits to per-repo guardrail configuration files are excluded from `Auto-Approve (Safe)` and `SessionRuleStore` fast-paths and always require explicit Gate 4 manual approval (`Approve Once`).',
+							id: 'Menambahkan `.antigravity-sdlc.json` (case-insensitive) ke `HighRiskManifestFileNames` agar perubahan pada file konfigurasi guardrail per-repo dikecualikan dari jalur cepat `Auto-Approve (Safe)` maupun `SessionRuleStore` dan wajib melalui persetujuan manual Gate 4 (`Approve Once`).'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Expanded automated test suite, specification & `v1.0.7` release metadata sync:',
+							id: 'Perluasan suite tes otomatis, spesifikasi & sinkronisasi metadata rilis `v1.0.7`:'
+						},
+						text: {
+							en: 'Added regression tests in `GuardrailAndProcessRunnerTests` and `Gate3And4ApprovalLoopBreakerTests` (expanding the automated suite to `631/631` passing tests), updated `docs/Haspra Specification.md`, and synced `v1.0.7` version metadata (`HaspraVersion.FallbackVersion`, `admin-ui`, `website`, static demo) and the bilingual `/changelog` catalog.',
+							id: 'Menambahkan tes regresi pada `GuardrailAndProcessRunnerTests` dan `Gate3And4ApprovalLoopBreakerTests` (memperluas suite otomatis menjadi `631/631` tes lolos), memperbarui `docs/Haspra Specification.md`, serta menyinkronkan metadata versi `v1.0.7` (`HaspraVersion.FallbackVersion`, `admin-ui`, `website`, demo statis) dan katalog dwibahasa `/changelog`.'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.0.6',
 		version: 'v1.0.6',
 		date: '2026-12-22',
 		tests: '629/629',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.6`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.5...v1.0.6`,
 		compareLabel: 'v1.0.5...v1.0.6',

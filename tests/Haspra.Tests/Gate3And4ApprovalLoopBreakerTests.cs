@@ -932,6 +932,8 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
     [InlineData("NuGet.Config", true)]
     [InlineData("global.json", true)]
     [InlineData(".config/dotnet-tools.json", true)]
+    [InlineData(".antigravity-sdlc.json", true)]
+    [InlineData("sub/.ANTIGRAVITY-SDLC.JSON", true)]
     [InlineData("src/App/Program.cs", false)]
     [InlineData("package-lock.json", false)]
     [InlineData("appsettings.json", false)]

@@ -360,7 +360,7 @@ public sealed class SdlcGuardrailBridge(
                 $"Preset 'verify_gate' script (scripts/verify-gate.mjs) was not found under SdlcBundlePath '{bundlePath}'.");
         }
 
-        var args = new List<string> { verifyScript, "--target-dir", spec.WorkspaceRootPath };
+        var args = new List<string> { verifyScript, "--target-dir", spec.WorkspaceRootPath, "--no-custom-commands" };
         if (spec.PresetFlags is not null)
         {
             foreach (var flag in spec.PresetFlags)
@@ -381,6 +381,7 @@ public sealed class SdlcGuardrailBridge(
         }
 
         rulesChecked.Add("preset:verify_gate");
+        rulesChecked.Add("verify_gate:no_custom_commands");
         return Result<(string, List<string>)>.Success((NodeExecutable, args));
     }
 
