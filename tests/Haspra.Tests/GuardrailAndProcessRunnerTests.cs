@@ -150,8 +150,10 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
         Assert.Equal(verifyScript, res.Value.ResolvedArguments[0]);
         Assert.Equal("--target-dir", res.Value.ResolvedArguments[1]);
         Assert.Equal(_fixture.WorkspaceDir, res.Value.ResolvedArguments[2]);
+        Assert.Contains("--no-custom-commands", res.Value.ResolvedArguments);
         Assert.Contains("--strict", res.Value.ResolvedArguments);
         Assert.Contains("--skip-security", res.Value.ResolvedArguments);
+        Assert.Contains("verify_gate:no_custom_commands", res.Value.RulesChecked);
 
         // Forbidden preset flag rejected
         var badFlag = await bridge.EvaluateAndResolveAsync(new GuardrailCommandSpec(

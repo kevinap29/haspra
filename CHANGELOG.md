@@ -5,6 +5,15 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.7] - 2026-12-24
+
+### Security
+- **Disable untrusted `customVerifyCommands` in `verify_gate` preset (`SdlcGuardrailBridge`):** Automatically passes `--no-custom-commands` when invoking `scripts/verify-gate.mjs` via `run_checks(preset: "verify_gate")` and records `verify_gate:no_custom_commands` in `rulesChecked`, preventing target repositories from executing arbitrary commands defined in `.antigravity-sdlc.json` on remote MCP runs while remaining backward-compatible with older `verify-gate.mjs` scripts.
+- **Classify `.antigravity-sdlc.json` as a High-Risk manifest in Gate 3 (`Gate3PolicyEvaluator`):** Added `.antigravity-sdlc.json` (case-insensitive) to `HighRiskManifestFileNames` so edits to per-repo guardrail configuration files are excluded from `Auto-Approve (Safe)` and `SessionRuleStore` fast-paths and always require explicit Gate 4 manual approval (`Approve Once`).
+
+### Changed
+- **Expanded automated test suite, specification & `v1.0.7` release metadata sync:** Added regression tests in `GuardrailAndProcessRunnerTests` and `Gate3And4ApprovalLoopBreakerTests` (expanding the automated suite to **631/631** passing tests), updated `docs/Haspra Specification.md`, and synced `v1.0.7` version metadata (`HaspraVersion.FallbackVersion`, `admin-ui`, `website`, static demo) and the bilingual `/changelog` catalog.
+
 ## [1.0.6] - 2026-12-22
 
 ### Security
@@ -126,6 +135,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.0.7]: https://github.com/kevinap29/haspra/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/kevinap29/haspra/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/kevinap29/haspra/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/kevinap29/haspra/compare/v1.0.3...v1.0.4

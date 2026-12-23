@@ -26,7 +26,8 @@ public static class Gate3PolicyEvaluator
         "package.json",
         "nuget.config",
         "global.json",
-        "dotnet-tools.json"
+        "dotnet-tools.json",
+        ".antigravity-sdlc.json"
     };
 
     public static bool IsHighRiskBuildOrManifestFile(string relativePath)
