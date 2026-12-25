@@ -2,6 +2,17 @@
 	import { onMount } from 'svelte';
 	import { AdminConsoleStore } from './lib/state/console.svelte';
 	import { canApproveForSession } from './lib/utils/format';
+	import {
+		BADGE_AMBER,
+		BADGE_NEUTRAL,
+		BADGE_ROSE,
+		BADGE_TEAL,
+		BTN_XS,
+		CARD_SURFACE,
+		DOT_TEAL,
+		HINT_TEXT,
+		SECTION_HDR
+	} from './lib/ui/styles';
 	import TopHeader from './lib/components/TopHeader.svelte';
 	import StatusBanners from './lib/components/StatusBanners.svelte';
 	import ApprovalQueue from './lib/components/ApprovalQueue.svelte';
@@ -88,20 +99,32 @@
 			void store.resolveApproval(top.id, 'reject', null, draft?.reason ?? '');
 		}
 	}
+
+	const NAV_TAB_BASE =
+		'inline-flex cursor-pointer items-center gap-[7px] border-0 border-b-2 bg-transparent px-2 py-2 text-xs font-semibold transition-colors sm:px-3 sm:py-0';
+	const NAV_TAB_ACTIVE = 'border-teal-500 text-teal-600 dark:text-teal-400';
+	const NAV_TAB_IDLE =
+		'border-transparent text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100';
 </script>
 
 <svelte:window onkeydown={handleGlobalKeydown} />
 
-<div id="app-shell">
+<div
+	id="app-shell"
+	class="flex min-h-screen max-w-full min-w-0 flex-col lg:h-screen lg:overflow-hidden"
+>
 	<TopHeader {store} />
 	<StatusBanners {store} />
 
-	<nav class="nav-bar" aria-label="Primary Tabs">
-		<div class="nav-tabs" role="tablist">
+	<nav
+		class="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-slate-200 bg-white px-3 py-1 sm:h-10 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0 dark:border-zinc-800 dark:bg-obsidian-surface"
+		aria-label="Primary Tabs"
+	>
+		<div class="flex min-w-0 max-w-full flex-wrap items-stretch gap-1 sm:h-full sm:flex-nowrap" role="tablist">
 			<button
 				id="tab-btn-console"
 				type="button"
-				class="nav-tab"
+				class="{NAV_TAB_BASE} {store.activeTab === 'console' ? NAV_TAB_ACTIVE : NAV_TAB_IDLE}"
 				role="tab"
 				aria-selected={store.activeTab === 'console' ? 'true' : 'false'}
 				aria-controls="panel-console"
@@ -109,23 +132,23 @@
 			>
 				<span>Live Console</span>
 				{#if store.pendingCount > 0}
-					<span id="nav-pending-badge" class="badge badge-amber tabular">{store.pendingCount}</span>
+					<span id="nav-pending-badge" class="{BADGE_AMBER} tabular-nums">{store.pendingCount}</span>
 				{/if}
 				{#if store.activeProcessCount > 0}
-					<span id="nav-proc-dot" class="dot dot-teal"></span>
+					<span id="nav-proc-dot" class={DOT_TEAL}></span>
 				{/if}
 			</button>
 			<button
 				id="tab-btn-workspaces"
 				type="button"
-				class="nav-tab"
+				class="{NAV_TAB_BASE} {store.activeTab === 'workspaces' ? NAV_TAB_ACTIVE : NAV_TAB_IDLE}"
 				role="tab"
 				aria-selected={store.activeTab === 'workspaces' ? 'true' : 'false'}
 				aria-controls="panel-workspaces"
 				onclick={() => store.switchTab('workspaces')}
 			>
 				<span>Workspaces &amp; Security</span>
-				<span id="nav-ws-badge" class="badge badge-neutral tabular">{workspacesBadgeText}</span>
+				<span id="nav-ws-badge" class="{BADGE_NEUTRAL} tabular-nums">{workspacesBadgeText}</span>
 			</button>
 		</div>
 
@@ -133,7 +156,7 @@
 			<button
 				id="btn-sync"
 				type="button"
-				class="btn btn-xs"
+				class={BTN_XS}
 				aria-label="Sync state"
 				disabled={store.isBusy('sync-snapshot')}
 				onclick={() => store.syncSnapshot()}
@@ -144,30 +167,30 @@
 	</nav>
 
 	{#snippet panelError(error: unknown, reset: () => void)}
-		<div class="card" style="padding:14px;">
-			<div class="section-hdr mb-2">
-				<span class="badge badge-rose">RENDER ERROR</span>
-				<button type="button" class="btn btn-xs" onclick={reset}>Retry</button>
+		<div class="{CARD_SURFACE} p-3.5">
+			<div class="{SECTION_HDR} mb-2">
+				<span class={BADGE_ROSE}>RENDER ERROR</span>
+				<button type="button" class={BTN_XS} onclick={reset}>Retry</button>
 			</div>
-			<div class="hint-text mono">
+			<div class="{HINT_TEXT} font-mono tabular-nums">
 				{error instanceof Error ? error.message : 'Unexpected panel render error.'}
 			</div>
 		</div>
 	{/snippet}
 
-	<main class="main-viewport">
+	<main class="flex min-h-0 min-w-0 flex-1 flex-col px-3 py-2.5 lg:overflow-hidden lg:px-4 lg:py-3.5">
 		<div
 			id="panel-console"
-			class="tab-panel"
+			class="flex min-h-0 min-w-0 flex-1 flex-col"
 			role="tabpanel"
 			aria-labelledby="tab-btn-console"
 			hidden={store.activeTab !== 'console'}
 		>
-			<div class="console-grid">
+			<div class="grid min-h-0 min-w-0 flex-1 grid-cols-1 gap-4 lg:overflow-y-auto xl:grid-cols-[7fr_5fr] xl:overflow-visible [&>*]:min-w-0">
 				<svelte:boundary failed={panelError} onerror={handlePanelError}>
 					<ApprovalQueue {store} />
 				</svelte:boundary>
-				<div class="col-right">
+				<div class="flex min-h-0 min-w-0 flex-col gap-3 xl:overflow-hidden">
 					<svelte:boundary failed={panelError} onerror={handlePanelError}>
 						<ActiveProcesses {store} />
 					</svelte:boundary>
@@ -180,12 +203,12 @@
 
 		<div
 			id="panel-workspaces"
-			class="tab-panel"
+			class="flex min-h-0 min-w-0 flex-1 flex-col"
 			role="tabpanel"
 			aria-labelledby="tab-btn-workspaces"
 			hidden={store.activeTab !== 'workspaces'}
 		>
-			<div class="ws-scroll">
+			<div class="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto pr-1 pb-3 [&>*]:min-w-0 [&>*]:shrink-0">
 				<svelte:boundary failed={panelError} onerror={handlePanelError}>
 					<WorkspacesPanel {store} />
 				</svelte:boundary>
@@ -196,19 +219,21 @@
 		</div>
 	</main>
 
-	<footer class="bottom-bar">
-		<div class="bottom-group">
+	<footer
+		class="flex min-h-[38px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-slate-200 bg-white px-3 py-2 text-[11px] text-slate-500 sm:px-4 dark:border-zinc-800 dark:bg-obsidian-surface dark:text-zinc-500"
+	>
+		<div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 [&>span]:min-[481px]:whitespace-nowrap">
 			<span id="status-admin-port">Admin :{adminPort} (Localhost-Only &middot; CSRF Protected)</span>
 			<span>&middot;</span>
 			<span id="status-guardrail">{guardrailText}</span>
 			<span>&middot;</span>
-			<span id="status-ws-count" class="tabular">{wsFooterText}</span>
+			<span id="status-ws-count" class="tabular-nums">{wsFooterText}</span>
 			<span>&middot;</span>
-			<span id="status-audit-count" class="tabular">{auditFooterText}</span>
+			<span id="status-audit-count" class="tabular-nums">{auditFooterText}</span>
 		</div>
-		<div class="bottom-group">
+		<div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 [&>span]:min-[481px]:whitespace-nowrap">
 			{#if store.activeProcessCount > 0}
-				<span id="status-active-proc" class="mono status-active">
+				<span id="status-active-proc" class="font-mono tabular-nums text-teal-700 dark:text-teal-400">
 					Running CLI: {store.activeProcessCount}
 				</span>
 			{/if}
@@ -224,12 +249,16 @@
 <GeminiSkillModal {store} />
 <SessionRulesDrawer {store} />
 
-<div id="toast-stack" class="toast-stack" aria-live="polite">
+<div
+	id="toast-stack"
+	class="pointer-events-none fixed right-3 bottom-4 left-3 z-60 flex flex-col gap-2 sm:right-4 sm:bottom-12 sm:left-auto sm:max-w-[380px]"
+	aria-live="polite"
+>
 	{#each store.toasts as t (t.id)}
-		<div class="toast-item">
-			<span
-				class={`badge ${t.tone === 'error' ? 'badge-rose' : t.tone === 'warn' ? 'badge-amber' : 'badge-teal'}`}
-			>
+		<div
+			class="pointer-events-auto flex items-start gap-2 rounded-lg border border-slate-300 bg-white px-3 py-[9px] text-xs shadow-[0_4px_16px_rgba(15,23,42,0.08)] dark:border-zinc-700 dark:bg-obsidian-surface dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
+		>
+			<span class={t.tone === 'error' ? BADGE_ROSE : t.tone === 'warn' ? BADGE_AMBER : BADGE_TEAL}>
 				{t.tone === 'error' ? 'ERROR' : t.tone === 'warn' ? 'NOTICE' : 'OK'}
 			</span>
 			<span>{t.message}</span>

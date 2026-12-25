@@ -26,7 +26,7 @@ keywords:
 ---
 
 <script>
-	import Callout from '$lib/components/Callout.svelte';
+	import Callout from '#lib/components/Callout.svelte';
 </script>
 
 ## 1. Instal Binary (Terverifikasi SHA-256) {#step-1-install}

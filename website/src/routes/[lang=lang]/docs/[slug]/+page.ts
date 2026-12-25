@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { DOCS_ORDER, getDocPage } from '$lib/docs';
+import { DOCS_ORDER, getDocPage } from '#lib/docs.ts';
 import type { EntryGenerator, PageLoad } from './$types';
 
 export const entries: EntryGenerator = () => {

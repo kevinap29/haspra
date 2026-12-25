@@ -26,7 +26,7 @@ keywords:
 ---
 
 <script>
-	import Callout from '$lib/components/Callout.svelte';
+	import Callout from '#lib/components/Callout.svelte';
 </script>
 
 ## 1. Install Binary (SHA-256 Verified) {#step-1-install}

@@ -1,6 +1,14 @@
 <script lang="ts">
 	import type { Attachment } from 'svelte/attachments';
 	import type { AdminConsoleStore } from '../../state/console.svelte';
+	import {
+		BTN_DEFAULT,
+		BTN_ROSE,
+		DIALOG_BASE,
+		DLG_BODY,
+		DLG_FTR,
+		DLG_HDR
+	} from '../../ui/styles';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
@@ -41,23 +49,24 @@
 {#if req}
 	<dialog
 		id="dlg-revoke-confirm"
+		class={DIALOG_BASE}
 		aria-labelledby="revoke-dlg-title"
 		{@attach mountDialog}
 		onclose={() => store.closeRevokeConfirm()}
 	>
-		<div class="dlg-hdr">
+		<div class={DLG_HDR}>
 			<span id="revoke-dlg-title">{req.title}</span>
 		</div>
-		<div class="dlg-body">
-			<p id="revoke-dlg-desc" class="m-0" style="color:var(--text-secondary);">
+		<div class={DLG_BODY}>
+			<p id="revoke-dlg-desc" class="m-0 text-slate-600 dark:text-zinc-400">
 				{req.description}
 			</p>
 		</div>
-		<div class="dlg-ftr">
+		<div class={DLG_FTR}>
 			<button
 				id="btn-revoke-cancel"
 				type="button"
-				class="btn"
+				class={BTN_DEFAULT}
 				onclick={closeDialog}
 			>
 				Cancel
@@ -65,7 +74,7 @@
 			<button
 				id="btn-revoke-confirm"
 				type="button"
-				class="btn btn-rose"
+				class={BTN_ROSE}
 				disabled={store.isBusy('revoke-confirm')}
 				onclick={handleConfirm}
 			>

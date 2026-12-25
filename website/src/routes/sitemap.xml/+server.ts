@@ -1,6 +1,6 @@
-import { DEFAULT_DOC_SLUG } from '$lib/constants';
-import { DOCS_ORDER } from '$lib/docs';
-import { toAbsoluteSiteUrl } from '$lib/seo';
+import { DEFAULT_DOC_SLUG } from '#lib/constants.ts';
+import { DOCS_ORDER } from '#lib/docs.ts';
+import { toAbsoluteSiteUrl } from '#lib/seo.ts';
 import type { RequestHandler } from './$types';
 
 export const prerender = true;

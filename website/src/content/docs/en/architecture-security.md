@@ -10,6 +10,9 @@ headings:
   - id: five-gates
     text: The 5 Security Gates
     level: 2
+  - id: secret-storage-hardening
+    text: OS Secret Protection & Preset Hardening
+    level: 2
 keywords:
   - architecture
   - dual-port
@@ -26,6 +29,9 @@ keywords:
   - wal
   - symlink
   - loop breaker
+  - dpapi
+  - unix 0600
+  - no-custom-commands
 ---
 
 ## Dual-Port Kestrel Isolation {#dual-port}
@@ -41,6 +47,12 @@ Kestrel binds two isolated listeners inside the same daemon process:
 | :--- | :--- | :--- |
 | **Gate 1** | Authentication | `FixedTimeEquals` for `haspra_at_*` & `haspra_live_*`, Global Pause All Calls switch |
 | **Gate 2** | Non-Overridable Guards | Canonical path, symlink/ADS/8.3 block, `.git/**` lock, Hard Secret Denylist, `sdlc-guardrails.mjs` |
-| **Gate 3** | Policy & Loop Breaker | `AskApprove`/`ReadOnly`, `AutoApproveOverride`, Session Rules, `>10` mutations/60s breaker |
+| **Gate 3** | Policy & Loop Breaker | `AskApprove`/`ReadOnly`, `AutoApproveOverride`, Session Rules, High-Risk manifest hold, `>10` mutations/60s breaker |
 | **Gate 4** | Human Approval | Unified diff preview, SHA-256 pre-check, 75s timeout (120s OAuth), 10s MCP heartbeats |
 | **Gate 5** | Execution & Audit | Atomic TOCTOU write + rollback, `WindowsJobObject`/Force-Stop, Output Redactor, SQLite WAL |
+
+## OS Secret Protection & Preset Hardening {#secret-storage-hardening}
+
+- **Encrypted / Restricted Secret Storage (`secrets.dat`):** On Windows, OAuth client secrets and Static PATs are encrypted at rest via **Windows DPAPI** (`CurrentUser`). On Linux and macOS, `UnixFileModeSecretProtector` creates directories with `0700` and writes `secrets.dat` atomically using `UnixCreateMode = 0600` with fail-closed permission verification (eliminating umask race windows).
+- **Hardened `verify_gate` Execution:** When `run_checks(preset: "verify_gate")` runs a linked `scripts/verify-gate.mjs`, Haspra automatically appends `--no-custom-commands` so untrusted repository `.antigravity-sdlc.json` files cannot inject arbitrary verification commands during remote MCP sessions.
+- **High-Risk Manifest Classification:** Gate 3 excludes `.antigravity-sdlc.json` alongside build/package manifests (`*.csproj`, `package.json`, `nuget.config`, etc.) from `Auto-Approve (Safe)` and Session Rule fast-paths, always requiring explicit manual approval.

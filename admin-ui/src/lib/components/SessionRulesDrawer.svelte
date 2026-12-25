@@ -1,6 +1,18 @@
 <script lang="ts">
 	import type { Attachment } from 'svelte/attachments';
 	import type { AdminConsoleStore } from '../state/console.svelte';
+	import {
+		BADGE_NEUTRAL,
+		BADGE_TEAL,
+		BTN_ROSE_OUTLINE,
+		BTN_XS_ICON,
+		CARD_SURFACE,
+		DLG_FTR,
+		DLG_HDR,
+		EMPTY_STATE,
+		HINT_TEXT,
+		PILL_BASE
+	} from '../ui/styles';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
@@ -63,25 +75,25 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		id="session-drawer-backdrop"
-		class="drawer-backdrop"
+		class="fixed inset-0 z-40 flex justify-end bg-black/55"
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeDrawer();
 		}}
 	>
 		<div
 			id="session-drawer"
-			class="drawer-panel"
+			class="flex h-full w-[min(440px,100vw)] flex-col border-l border-slate-300 bg-white shadow-[0_4px_16px_rgba(15,23,42,0.08)] dark:border-zinc-700 dark:bg-obsidian-surface dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)]"
 			role="dialog"
 			aria-modal="true"
 			aria-label="Session Rules"
 			{@attach focusTrapDrawer}
 		>
-			<div class="dlg-hdr">
+			<div class={DLG_HDR}>
 				<span>Active Session Rules (In-Memory)</span>
 				<button
 					id="btn-close-drawer"
 					type="button"
-					class="btn btn-xs btn-icon"
+					class={BTN_XS_ICON}
 					aria-label="Close session rules drawer"
 					onclick={closeDrawer}
 				>
@@ -90,8 +102,7 @@
 			</div>
 
 			<div
-				class="px-4 py-2.5 text-xs"
-				style="border-bottom:1px solid var(--border);color:var(--text-secondary);"
+				class="border-b border-slate-200 px-4 py-2.5 text-xs text-slate-600 dark:border-zinc-800 dark:text-zinc-400"
 			>
 				These rules exist only in memory for the current Haspra runtime session and are cleared
 				automatically on restart.
@@ -99,7 +110,7 @@
 
 			<div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
 				{#if rules.length === 0}
-					<div id="session-rules-empty" class="empty-state">
+					<div id="session-rules-empty" class={EMPTY_STATE}>
 						<div>
 							No active session rules. Use <strong>Approve for Session</strong> on an approval card to
 							create one.
@@ -108,22 +119,19 @@
 				{:else}
 					<div id="session-rules-list" class="flex flex-col gap-2">
 						{#each rules as rule (rule.id)}
-							<div
-								class="card flex items-start justify-between gap-2"
-								style="padding:10px 12px;"
-							>
+							<div class="{CARD_SURFACE} flex items-start justify-between gap-2 px-3 py-2.5">
 								<div class="flex min-w-0 flex-col gap-1">
 									<div class="flex flex-wrap items-center gap-1.5">
-										<span class="badge badge-teal mono">{rule.tool}</span>
-										<span class="pill mono">{rule.workspace}</span>
-										<span class="badge badge-neutral tabular">Hit: {rule.hitCount}x</span>
+										<span class="{BADGE_TEAL} font-mono">{rule.tool}</span>
+										<span class="{PILL_BASE} font-mono">{rule.workspace}</span>
+										<span class="{BADGE_NEUTRAL} tabular-nums">Hit: {rule.hitCount}x</span>
 									</div>
-									<div class="mono break-all text-xs">{rule.pattern}</div>
-									<div class="hint-text">{rule.label}</div>
+									<div class="break-all font-mono text-xs">{rule.pattern}</div>
+									<div class={HINT_TEXT}>{rule.label}</div>
 								</div>
 								<button
 									type="button"
-									class="btn btn-xs btn-icon"
+									class={BTN_XS_ICON}
 									aria-label={`Delete session rule ${rule.pattern}`}
 									disabled={store.isBusy(`del-rule:${rule.id}`)}
 									onclick={() => store.deleteSessionRule(rule.id)}
@@ -136,12 +144,12 @@
 				{/if}
 			</div>
 
-			<div class="dlg-ftr" style="justify-content:space-between;">
-				<span class="hint-text">Evaluated at Gate 3</span>
+			<div class="{DLG_FTR} justify-between">
+				<span class={HINT_TEXT}>Evaluated at Gate 3</span>
 				<button
 					id="btn-reset-session-rules"
 					type="button"
-					class="btn btn-rose-outline"
+					class={BTN_ROSE_OUTLINE}
 					disabled={rules.length === 0 || store.isBusy('reset-rules')}
 					onclick={() => store.resetSessionRules()}
 				>

@@ -1,5 +1,17 @@
 <script lang="ts">
 	import type { AdminConsoleStore } from '../state/console.svelte';
+	import {
+		BTN_DEFAULT,
+		BTN_ICON,
+		BTN_PAUSED,
+		BTN_ROSE_OUTLINE,
+		BTN_TEAL,
+		DOT_AMBER,
+		DOT_EMERALD,
+		DOT_ROSE,
+		DOT_TEAL,
+		PILL_BASE
+	} from '../ui/styles';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
@@ -13,30 +25,40 @@
 
 	let mcpPill = $derived.by(() => {
 		if (!store.state) {
-			return { dotClass: 'dot dot-amber', text: 'MCP \u2022 Connecting...' };
+			return { dotClass: DOT_AMBER, text: 'MCP \u2022 Connecting...' };
 		}
 		const mcpPort = host?.mcpPort ?? 5100;
 		if (mode?.isPaused) {
-			return { dotClass: 'dot dot-rose', text: `MCP :${mcpPort} \u2022 PAUSED` };
+			return { dotClass: DOT_ROSE, text: `MCP :${mcpPort} \u2022 PAUSED` };
 		}
 		if (procCount > 0) {
-			return { dotClass: 'dot dot-teal', text: `MCP :${mcpPort} \u2022 Executing (${procCount})` };
+			return { dotClass: DOT_TEAL, text: `MCP :${mcpPort} \u2022 Executing (${procCount})` };
 		}
 		if (pendingCount > 0) {
-			return { dotClass: 'dot dot-amber', text: `MCP :${mcpPort} \u2022 ${pendingCount} Pending` };
+			return { dotClass: DOT_AMBER, text: `MCP :${mcpPort} \u2022 ${pendingCount} Pending` };
 		}
-		return { dotClass: 'dot dot-emerald', text: `MCP :${mcpPort} \u2022 Ready` };
+		return { dotClass: DOT_EMERALD, text: `MCP :${mcpPort} \u2022 Ready` };
 	});
 
 	let autoMode = $derived(mode?.autoApproveMode ?? 'off');
 	let isPaused = $derived(Boolean(mode?.isPaused));
+
+	const SEG_BTN_BASE =
+		'cursor-pointer rounded border-0 px-[9px] py-[3px] text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45';
+	const SEG_BTN_IDLE =
+		'bg-transparent text-slate-600 hover:text-slate-900 dark:text-zinc-400 dark:hover:text-zinc-100';
+	const SEG_BTN_OFF = 'bg-slate-100 text-slate-900 dark:bg-obsidian-elevated dark:text-zinc-100';
+	const SEG_BTN_SAFE = 'bg-amber-500/20 text-amber-700 dark:text-amber-400';
+	const SEG_BTN_FULL = 'bg-amber-500/90 text-obsidian-canvas';
 </script>
 
-<header class="top-header">
-	<div class="hdr-left">
-		<div class="brand-group">
+<header
+	class="z-20 flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-200 bg-white px-3 py-2 lg:px-4 dark:border-zinc-800 dark:bg-obsidian-surface"
+>
+	<div class="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+		<div class="flex shrink-0 items-center gap-2">
 			<svg
-				class="brand-logo"
+				class="h-6 w-6 shrink-0 text-teal-600 dark:text-teal-400"
 				viewBox="0 0 24 24"
 				fill="none"
 				stroke="currentColor"
@@ -52,22 +74,28 @@
 				<path d="M16.5 5.5v3M16.5 15.5v3" />
 				<circle cx="16.5" cy="12" r="1.65" />
 			</svg>
-			<span class="brand-title">Haspra</span>
+			<span class="text-base font-bold tracking-[-0.02em]">Haspra</span>
 		</div>
-		<span id="hdr-os-pill" class="pill mono">{osLabel}</span>
-		<span id="hdr-mcp-pill" class="pill mono">
+		<span id="hdr-os-pill" class="{PILL_BASE} font-mono tabular-nums">{osLabel}</span>
+		<span id="hdr-mcp-pill" class="{PILL_BASE} font-mono tabular-nums">
 			<span id="hdr-mcp-dot" class={mcpPill.dotClass}></span>
 			<span id="hdr-mcp-text">{mcpPill.text}</span>
 		</span>
 	</div>
 
-	<div class="hdr-right">
-		<div class="seg-group" role="group" aria-label="Auto-Approve Mode">
-			<span class="seg-label">Auto-Approve:</span>
+	<div class="flex min-w-0 flex-wrap items-center gap-2.5">
+		<div
+			class="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border border-slate-300 bg-slate-50 p-0.5 dark:border-zinc-700 dark:bg-obsidian-canvas"
+			role="group"
+			aria-label="Auto-Approve Mode"
+		>
+			<span class="px-1.5 text-[11px] font-medium text-slate-600 dark:text-zinc-400">
+				Auto-Approve:
+			</span>
 			<button
 				id="auto-off"
 				type="button"
-				class={autoMode === 'off' ? 'seg-btn active-off' : 'seg-btn'}
+				class="{SEG_BTN_BASE} {autoMode === 'off' ? SEG_BTN_OFF : SEG_BTN_IDLE}"
 				title="All mutating/CLI actions require manual approval"
 				disabled={store.isBusy('auto-approve')}
 				onclick={() => store.setAutoApprove('off')}
@@ -77,7 +105,7 @@
 			<button
 				id="auto-safe"
 				type="button"
-				class={autoMode === 'safe' ? 'seg-btn active-safe' : 'seg-btn'}
+				class="{SEG_BTN_BASE} {autoMode === 'safe' ? SEG_BTN_SAFE : SEG_BTN_IDLE}"
 				title="Auto-approve edit/create/overwrite and standard checks; delete and non-standard CLI stay manual"
 				disabled={store.isBusy('auto-approve')}
 				onclick={() => store.setAutoApprove('safe')}
@@ -87,7 +115,7 @@
 			<button
 				id="auto-full"
 				type="button"
-				class={autoMode === 'full' ? 'seg-btn active-full' : 'seg-btn'}
+				class="{SEG_BTN_BASE} {autoMode === 'full' ? SEG_BTN_FULL : SEG_BTN_IDLE}"
 				title="Auto-approve all actions passing Gate 2 Hard Guardrails (OAuth stays manual)"
 				disabled={store.isBusy('auto-approve')}
 				onclick={() => store.setAutoApprove('full')}
@@ -99,18 +127,20 @@
 		<button
 			id="btn-session-rules"
 			type="button"
-			class="btn"
+			class={BTN_DEFAULT}
 			onclick={() => {
 				store.sessionDrawerOpen = true;
 			}}
 		>
-			<span>Session Rules (<span id="session-rules-count" class="tabular">{store.state ? sessionRulesCount : '...'}</span>)</span>
+			<span>
+				Session Rules (<span id="session-rules-count" class="tabular-nums">{store.state ? sessionRulesCount : '...'}</span>)
+			</span>
 		</button>
 
 		<button
 			id="btn-pause"
 			type="button"
-			class={isPaused ? 'btn btn-paused-active' : 'btn btn-rose-outline'}
+			class={isPaused ? BTN_PAUSED : BTN_ROSE_OUTLINE}
 			disabled={!store.state || store.isBusy('pause')}
 			onclick={() => store.togglePause()}
 		>
@@ -120,7 +150,7 @@
 		<button
 			id="btn-notify"
 			type="button"
-			class={store.notifications.isActive ? 'btn btn-teal' : 'btn'}
+			class={store.notifications.isActive ? BTN_TEAL : BTN_DEFAULT}
 			disabled={store.notifications.permission === 'unsupported' || store.notifications.busy}
 			aria-pressed={store.notifications.isActive ? 'true' : 'false'}
 			title={store.notifications.buttonTitle}
@@ -132,7 +162,7 @@
 		<button
 			id="btn-theme"
 			type="button"
-			class="btn btn-icon"
+			class={BTN_ICON}
 			aria-label="Toggle color theme"
 			title="Toggle Dark / Light Mode"
 			onclick={() => store.toggleTheme()}

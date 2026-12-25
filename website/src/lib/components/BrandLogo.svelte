@@ -3,7 +3,8 @@
 		class?: string;
 	}
 
-	let { class: className = 'brand-logo' }: Props = $props();
+	let { class: className = 'h-[26px] w-[26px] shrink-0 text-teal-600 dark:text-teal-400' }: Props =
+		$props();
 </script>
 
 <svg

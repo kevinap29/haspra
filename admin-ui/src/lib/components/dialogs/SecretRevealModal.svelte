@@ -2,6 +2,19 @@
 	import { untrack } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import type { AdminConsoleStore } from '../../state/console.svelte';
+	import {
+		BADGE_AMBER,
+		BTN_DEFAULT,
+		BTN_TEAL,
+		BTN_XS,
+		DIALOG_BASE,
+		DLG_BODY,
+		DLG_FTR,
+		DLG_HDR,
+		FIELD_LABEL,
+		HINT_TEXT,
+		INPUT_BASE
+	} from '../../ui/styles';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
@@ -73,6 +86,7 @@
 {#if oauthData}
 	<dialog
 		id="dlg-oauth-reveal"
+		class={DIALOG_BASE}
 		aria-labelledby="oauth-reveal-title"
 		{@attach mountOAuthDialog}
 		oncancel={(e) => {
@@ -80,29 +94,29 @@
 		}}
 		onclose={() => store.closeOAuthReveal()}
 	>
-		<div class="dlg-hdr">
+		<div class={DLG_HDR}>
 			<span id="oauth-reveal-title">One-Time OAuth 2.1 Credentials</span>
-			<span class="badge badge-amber">Shown Once</span>
+			<span class={BADGE_AMBER}>Shown Once</span>
 		</div>
-		<div class="dlg-body">
-			<div class="hint-text">
+		<div class={DLG_BODY}>
+			<div class={HINT_TEXT}>
 				Copy these 3 fields into the Gemini Web <strong>Connect to an MCP server</strong> dialog. The
 				client secret will never be shown again.
 			</div>
 			<div>
-				<label class="field-label" for="reveal-oauth-url">MCP Server URL</label>
+				<label class={FIELD_LABEL} for="reveal-oauth-url">MCP Server URL</label>
 				<div class="flex gap-1.5">
 					<input
 						id="reveal-oauth-url"
 						type="text"
-						class="input mono flex-1"
+						class="{INPUT_BASE} flex-1 font-mono"
 						readonly
 						value={oauthData.mcpEndpointUrl}
 					/>
 					<button
 						id="btn-copy-reveal-url"
 						type="button"
-						class="btn btn-xs"
+						class={BTN_XS}
 						onclick={() => copyFromInputId(oauthData.mcpEndpointUrl, 'reveal-oauth-url')}
 					>
 						Copy
@@ -110,19 +124,19 @@
 				</div>
 			</div>
 			<div>
-				<label class="field-label" for="reveal-oauth-client-id">Client ID</label>
+				<label class={FIELD_LABEL} for="reveal-oauth-client-id">Client ID</label>
 				<div class="flex gap-1.5">
 					<input
 						id="reveal-oauth-client-id"
 						type="text"
-						class="input mono flex-1"
+						class="{INPUT_BASE} flex-1 font-mono"
 						readonly
 						value={oauthData.clientId}
 					/>
 					<button
 						id="btn-copy-reveal-id"
 						type="button"
-						class="btn btn-xs"
+						class={BTN_XS}
 						onclick={() => copyFromInputId(oauthData.clientId, 'reveal-oauth-client-id')}
 					>
 						Copy
@@ -130,19 +144,19 @@
 				</div>
 			</div>
 			<div>
-				<label class="field-label" for="reveal-oauth-secret">Client secret</label>
+				<label class={FIELD_LABEL} for="reveal-oauth-secret">Client secret</label>
 				<div class="flex gap-1.5">
 					<input
 						id="reveal-oauth-secret"
 						type="text"
-						class="input mono flex-1"
+						class="{INPUT_BASE} flex-1 font-mono"
 						readonly
 						value={oauthData.plaintextClientSecret}
 					/>
 					<button
 						id="btn-copy-reveal-secret"
 						type="button"
-						class="btn btn-xs"
+						class={BTN_XS}
 						onclick={() => copyFromInputId(oauthData.plaintextClientSecret, 'reveal-oauth-secret')}
 					>
 						Copy
@@ -154,11 +168,11 @@
 				<span>I have copied these credentials</span>
 			</label>
 		</div>
-		<div class="dlg-ftr">
+		<div class={DLG_FTR}>
 			<button
 				id="btn-copy-reveal-all"
 				type="button"
-				class="btn"
+				class={BTN_DEFAULT}
 				onclick={() => {
 					const bundle = `MCP Server URL: ${oauthData.mcpEndpointUrl}\nClient ID: ${oauthData.clientId}\nClient secret: ${oauthData.plaintextClientSecret}`;
 					void store.copyText(bundle);
@@ -169,7 +183,7 @@
 			<button
 				id="btn-oauth-reveal-close"
 				type="button"
-				class="btn btn-teal"
+				class={BTN_TEAL}
 				disabled={!oauthAck}
 				onclick={closeOAuthDialog}
 			>
@@ -182,6 +196,7 @@
 {#if tokenData}
 	<dialog
 		id="dlg-token-reveal"
+		class={DIALOG_BASE}
 		aria-labelledby="token-reveal-title"
 		{@attach mountTokenDialog}
 		oncancel={(e) => {
@@ -189,29 +204,29 @@
 		}}
 		onclose={() => store.closeTokenReveal()}
 	>
-		<div class="dlg-hdr">
+		<div class={DLG_HDR}>
 			<span id="token-reveal-title">One-Time Static Bearer Token (PAT)</span>
-			<span class="badge badge-amber">Shown Once</span>
+			<span class={BADGE_AMBER}>Shown Once</span>
 		</div>
-		<div class="dlg-body">
-			<div class="hint-text">
+		<div class={DLG_BODY}>
+			<div class={HINT_TEXT}>
 				Store this token securely for CLI, Cursor, or curl clients. Only its SHA-256 fingerprint is
 				kept on disk.
 			</div>
 			<div>
-				<label class="field-label" for="reveal-token-value">Bearer Token</label>
+				<label class={FIELD_LABEL} for="reveal-token-value">Bearer Token</label>
 				<div class="flex gap-1.5">
 					<input
 						id="reveal-token-value"
 						type="text"
-						class="input mono flex-1"
+						class="{INPUT_BASE} flex-1 font-mono"
 						readonly
 						value={tokenData.plaintextToken}
 					/>
 					<button
 						id="btn-copy-reveal-token"
 						type="button"
-						class="btn btn-xs"
+						class={BTN_XS}
 						onclick={() => copyFromInputId(tokenData.plaintextToken, 'reveal-token-value')}
 					>
 						Copy
@@ -219,19 +234,19 @@
 				</div>
 			</div>
 			<div>
-				<label class="field-label" for="reveal-token-header">HTTP Header Snippet</label>
+				<label class={FIELD_LABEL} for="reveal-token-header">HTTP Header Snippet</label>
 				<div class="flex gap-1.5">
 					<input
 						id="reveal-token-header"
 						type="text"
-						class="input mono flex-1"
+						class="{INPUT_BASE} flex-1 font-mono"
 						readonly
 						value={tokenData.headerSnippet}
 					/>
 					<button
 						id="btn-copy-reveal-header"
 						type="button"
-						class="btn btn-xs"
+						class={BTN_XS}
 						onclick={() => copyFromInputId(tokenData.headerSnippet, 'reveal-token-header')}
 					>
 						Copy
@@ -243,11 +258,11 @@
 				<span>I have copied this token</span>
 			</label>
 		</div>
-		<div class="dlg-ftr">
+		<div class={DLG_FTR}>
 			<button
 				id="btn-token-reveal-close"
 				type="button"
-				class="btn btn-teal"
+				class={BTN_TEAL}
 				disabled={!tokenAck}
 				onclick={closeTokenDialog}
 			>
