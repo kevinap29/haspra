@@ -23,12 +23,24 @@
 	} from '../ui/styles';
 	import { dedupeStrings } from '../utils/format';
 
+	const CHIP_LIMIT = 8;
+
 	let { store }: { store: AdminConsoleStore } = $props();
+
+	let showAllDenylist = $state(false);
+	let showAllHosts = $state(false);
+	let expandedBranchesByAlias = $state<Record<string, boolean>>({});
 
 	let showSkeleton = $derived(!store.state || store.isBusy('sync-snapshot'));
 	let workspaces = $derived(store.state?.workspaces ?? []);
 	let hardGuardrails = $derived(dedupeStrings(store.state?.hardGuardrails));
+	let visibleHardGuardrails = $derived(
+		showAllDenylist ? hardGuardrails : hardGuardrails.slice(0, CHIP_LIMIT)
+	);
 	let allowedHosts = $derived(dedupeStrings(store.state?.host?.allowedHosts));
+	let visibleAllowedHosts = $derived(
+		showAllHosts ? allowedHosts : allowedHosts.slice(0, CHIP_LIMIT)
+	);
 
 	let sdlcStatus = $derived(store.state?.host?.sdlcGuardrailStatus || 'Unknown');
 	let sdlcPath = $derived(store.state?.host?.sdlcBundlePath || '');
@@ -44,6 +56,16 @@
 			? `${sdlcStatus} \u00B7 ${sdlcPath} (sdlc-guardrails.mjs Fail-Closed)`
 			: `${sdlcStatus} \u00B7 No SDLC bundle configured`
 	);
+
+	function toggleBranchesExpanded(alias: string): void {
+		expandedBranchesByAlias = {
+			...expandedBranchesByAlias,
+			[alias]: !expandedBranchesByAlias[alias]
+		};
+	}
+
+	const CHIP_TOGGLE_BTN =
+		'inline-flex cursor-pointer items-center rounded border border-slate-300 bg-slate-50 px-1.5 py-px text-[10px] font-semibold text-teal-700 transition-colors hover:border-teal-500 dark:border-zinc-700 dark:bg-obsidian-canvas dark:text-teal-400';
 </script>
 
 <div>
@@ -95,6 +117,10 @@
 					)}
 					{const isBusy = $derived(store.isBusy(`ws:${ws.alias}`))}
 					{const protectedBranches = $derived(dedupeStrings(ws.protectedBranches))}
+					{const showAllWsBranches = $derived(Boolean(expandedBranchesByAlias[ws.alias]))}
+					{const visibleBranches = $derived(
+						showAllWsBranches ? protectedBranches : protectedBranches.slice(0, CHIP_LIMIT)
+					)}
 
 					<article
 						class="flex max-w-full min-w-0 flex-col gap-2.5 rounded-[10px] border border-slate-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-obsidian-surface"
@@ -187,9 +213,20 @@
 						<div>
 							<span class={FIELD_LABEL}>Protected Branches</span>
 							<div class="flex flex-wrap gap-[5px]">
-								{#each protectedBranches as branch, idx (`${branch}:${idx}`)}
+								{#each visibleBranches as branch, idx (`${branch}:${idx}`)}
 									<span class="{BADGE_NEUTRAL} font-mono">{branch}</span>
 								{/each}
+								{#if protectedBranches.length > CHIP_LIMIT}
+									<button
+										type="button"
+										class={CHIP_TOGGLE_BTN}
+										onclick={() => toggleBranchesExpanded(ws.alias)}
+									>
+										{showAllWsBranches
+											? 'Show less'
+											: `+${protectedBranches.length - CHIP_LIMIT} more`}
+									</button>
+								{/if}
 							</div>
 						</div>
 
@@ -254,9 +291,18 @@
 		<div>
 			<div class={FIELD_LABEL}>Hard Secret Denylist (Case-Insensitive Read/Write Lock)</div>
 			<div id="guardrail-denylist-chips" class="flex flex-wrap gap-[5px]">
-				{#each hardGuardrails as pat, idx (`${pat}:${idx}`)}
+				{#each visibleHardGuardrails as pat, idx (`${pat}:${idx}`)}
 					<span class="{BADGE_ROSE} font-mono">{pat}</span>
 				{/each}
+				{#if hardGuardrails.length > CHIP_LIMIT}
+					<button
+						type="button"
+						class={CHIP_TOGGLE_BTN}
+						onclick={() => (showAllDenylist = !showAllDenylist)}
+					>
+						{showAllDenylist ? 'Show less' : `+${hardGuardrails.length - CHIP_LIMIT} more`}
+					</button>
+				{/if}
 			</div>
 		</div>
 		<div class="grid grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))] gap-2.5 [&>*]:min-w-0">
@@ -286,9 +332,18 @@
 		<div>
 			<div class={FIELD_LABEL}>AllowedHosts (:5100 Public MCP Endpoint)</div>
 			<div id="guardrail-allowed-hosts" class="flex flex-wrap gap-[5px]">
-				{#each allowedHosts as hostItem, idx (`${hostItem}:${idx}`)}
+				{#each visibleAllowedHosts as hostItem, idx (`${hostItem}:${idx}`)}
 					<span class="{BADGE_NEUTRAL} font-mono">{hostItem}</span>
 				{/each}
+				{#if allowedHosts.length > CHIP_LIMIT}
+					<button
+						type="button"
+						class={CHIP_TOGGLE_BTN}
+						onclick={() => (showAllHosts = !showAllHosts)}
+					>
+						{showAllHosts ? 'Show less' : `+${allowedHosts.length - CHIP_LIMIT} more`}
+					</button>
+				{/if}
 			</div>
 		</div>
 	</div>

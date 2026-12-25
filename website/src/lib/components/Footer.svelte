@@ -14,12 +14,13 @@
 
 	const FOOTER_LINK =
 		'text-[12.5px] text-slate-600 transition-colors hover:text-teal-600 dark:text-zinc-400 dark:hover:text-teal-400';
+	const GROUP_DIVIDER = 'hidden h-3.5 w-px bg-slate-200 sm:block dark:bg-zinc-800';
 </script>
 
 <footer
 	class="mt-auto border-t border-slate-200 bg-white py-7 dark:border-zinc-800 dark:bg-obsidian-surface"
 >
-	<div class="{CONTAINER} flex flex-wrap items-center justify-between gap-4">
+	<div class="{CONTAINER} flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
 		<div class="flex items-center gap-2.5">
 			<BrandLogo />
 			<div>
@@ -37,70 +38,66 @@
 			</div>
 		</div>
 
-		<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-			<a
-				href="{base}/en/docs/{DEFAULT_DOC_SLUG}/"
-				class={FOOTER_LINK}
-				onclick={() => appState.setLang('en')}
-			>
-				Docs (EN)
-			</a>
-			<a
-				href="{base}/id/docs/{DEFAULT_DOC_SLUG}/"
-				class={FOOTER_LINK}
-				onclick={() => appState.setLang('id')}
-			>
-				Docs (ID)
-			</a>
-			<a href="{base}/changelog/" class={FOOTER_LINK}>{t.navChangelog}</a>
-			<a href="{base}/demo/" class={FOOTER_LINK}>{t.navDemo}</a>
-			<a
-				href={EXTERNAL_LINKS.github}
-				target="_blank"
-				rel="noopener noreferrer"
-				class={FOOTER_LINK}
-			>
-				GitHub &#8599;
-			</a>
-			<button
-				type="button"
-				class="{FOOTER_LINK} cursor-pointer border-0 bg-transparent p-0"
-				onclick={() => (appState.supportOpen = true)}
-			>
-				{t.supportBtn}
-			</button>
-			<a
-				href={EXTERNAL_LINKS.kofi}
-				target="_blank"
-				rel="noopener noreferrer"
-				class={FOOTER_LINK}
-			>
-				Ko-fi
-			</a>
-			<a
-				href={EXTERNAL_LINKS.trakteer}
-				target="_blank"
-				rel="noopener noreferrer"
-				class={FOOTER_LINK}
-			>
-				Trakteer
-			</a>
-			<a
-				href={EXTERNAL_LINKS.mainapidev}
-				target="_blank"
-				rel="noopener noreferrer"
-				class={FOOTER_LINK}
-			>
-				mainapidev.web.id
-			</a>
-			<a
-				href={EXTERNAL_LINKS.portfolio}
-				target="_blank"
-				rel="noopener noreferrer"
-				class={FOOTER_LINK}
-			>
-				kevinap29.github.io
-			</a>
+		<div class="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+			<div class="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+				<a
+					href="{base}/en/docs/{DEFAULT_DOC_SLUG}/"
+					class={FOOTER_LINK}
+					onclick={() => appState.setLang('en')}
+				>
+					Docs (EN)
+				</a>
+				<a
+					href="{base}/id/docs/{DEFAULT_DOC_SLUG}/"
+					class={FOOTER_LINK}
+					onclick={() => appState.setLang('id')}
+				>
+					Docs (ID)
+				</a>
+				<a href="{base}/changelog/" class={FOOTER_LINK}>{t.navChangelog}</a>
+				<a href="{base}/demo/" class={FOOTER_LINK}>{t.navDemo}</a>
+			</div>
+
+			<span class={GROUP_DIVIDER} aria-hidden="true"></span>
+
+			<div class="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+				<a
+					href={EXTERNAL_LINKS.github}
+					target="_blank"
+					rel="noopener noreferrer"
+					class={FOOTER_LINK}
+				>
+					GitHub &#8599;
+				</a>
+				<button
+					type="button"
+					class="{FOOTER_LINK} cursor-pointer border-0 bg-transparent p-0"
+					onclick={() => (appState.supportOpen = true)}
+				>
+					{t.supportBtn}
+				</button>
+			</div>
+
+			<span class={GROUP_DIVIDER} aria-hidden="true"></span>
+
+			<div class="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+				<a
+					href={EXTERNAL_LINKS.mainapidev}
+					target="_blank"
+					rel="noopener noreferrer"
+					class={FOOTER_LINK}
+				>
+					mainapidev.web.id
+				</a>
+				<a
+					href={EXTERNAL_LINKS.portfolio}
+					target="_blank"
+					rel="noopener noreferrer"
+					class={FOOTER_LINK}
+				>
+					kevinap29.github.io
+				</a>
+			</div>
 		</div>
 	</div>
 </footer>

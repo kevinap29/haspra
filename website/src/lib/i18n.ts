@@ -99,6 +99,11 @@ export interface UiStrings {
 	changelogEmptyTitle: string;
 	changelogEmptyDesc: string;
 	changelogResetFilters: string;
+	changelogReleasesTitle: string;
+	changelogJumpLabel: string;
+	changelogOlderReleases: string;
+	changelogShowFewer: string;
+	changelogVersionSearchPlaceholder: string;
 }
 
 export const I18N: Record<Lang, UiStrings> = {
@@ -187,7 +192,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Semantic Versioning releases, security hardening patches, and cross-platform packaging updates for the local workspace MCP daemon.',
 		changelogGithubReleases: 'GitHub Releases',
-		changelogTestsPassing: '629/629 Tests Passing',
+		changelogTestsPassing: '632/632 Tests Passing',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'All',
 		changelogCatSecurity: 'Security',
@@ -209,7 +214,12 @@ export const I18N: Record<Lang, UiStrings> = {
 			'All release artifacts and installers verify cryptographic SHA-256 digests against SHA256SUMS.txt before replacing binaries.',
 		changelogEmptyTitle: 'No matching changelog entries',
 		changelogEmptyDesc: 'Try clearing your keyword search or switching back to All categories.',
-		changelogResetFilters: 'Reset Filters'
+		changelogResetFilters: 'Reset Filters',
+		changelogReleasesTitle: 'Releases',
+		changelogJumpLabel: 'Version',
+		changelogOlderReleases: 'Older releases',
+		changelogShowFewer: 'Show fewer',
+		changelogVersionSearchPlaceholder: 'Find version...'
 	},
 	id: {
 		pageTitleHome: 'Haspra — Daemon MCP Workspace Lokal & Dokumentasi',
@@ -296,7 +306,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Rilis Semantic Versioning, patch penguatan keamanan, serta pembaruan paket lintas platform untuk daemon MCP workspace lokal.',
 		changelogGithubReleases: 'Rilis GitHub',
-		changelogTestsPassing: '629/629 Tes Lolos',
+		changelogTestsPassing: '632/632 Tes Lolos',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'Semua',
 		changelogCatSecurity: 'Keamanan',
@@ -318,7 +328,12 @@ export const I18N: Record<Lang, UiStrings> = {
 			'Semua artefak rilis dan skrip instalasi memverifikasi digest kriptografis SHA-256 terhadap SHA256SUMS.txt sebelum mengganti biner.',
 		changelogEmptyTitle: 'Tidak ada catatan perubahan yang cocok',
 		changelogEmptyDesc: 'Coba hapus kata kunci pencarian atau kembalikan filter ke Semua kategori.',
-		changelogResetFilters: 'Reset Filter'
+		changelogResetFilters: 'Reset Filter',
+		changelogReleasesTitle: 'Daftar Rilis',
+		changelogJumpLabel: 'Versi',
+		changelogOlderReleases: 'Rilis lebih lama',
+		changelogShowFewer: 'Tampilkan lebih sedikit',
+		changelogVersionSearchPlaceholder: 'Cari versi...'
 	}
 };
 

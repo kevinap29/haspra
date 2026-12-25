@@ -176,7 +176,9 @@
 					: 'hidden'} min-[821px]:block min-[821px]:rounded-none min-[821px]:border-0 min-[821px]:bg-transparent min-[821px]:p-0"
 				aria-label="Documentation Navigation"
 			>
-				<nav class="flex flex-col gap-[18px] min-[821px]:sticky min-[821px]:top-[84px]">
+				<nav
+					class="flex flex-col gap-[18px] min-[821px]:sticky min-[821px]:top-[84px] min-[821px]:max-h-[calc(100vh-108px)] min-[821px]:overflow-y-auto min-[821px]:pr-1"
+				>
 					{#each sidebarGroups as group (group.id)}
 						<div>
 							<div

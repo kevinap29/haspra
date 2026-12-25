@@ -154,5 +154,5 @@ export function searchDocs(lang: Lang, query: string): SearchMatch[] {
 		}
 	}
 
-	return matches.slice(0, 12);
+	return q ? matches.slice(0, 12) : matches.slice(0, 8);
 }

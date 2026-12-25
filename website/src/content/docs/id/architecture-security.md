@@ -10,6 +10,9 @@ headings:
   - id: five-gates
     text: 5 Gerbang Keamanan Berurutan
     level: 2
+  - id: secret-storage-hardening
+    text: Proteksi Rahasia OS & Penguatan Preset
+    level: 2
 keywords:
   - arsitektur
   - dual-port
@@ -26,6 +29,9 @@ keywords:
   - wal
   - symlink
   - loop breaker
+  - dpapi
+  - unix 0600
+  - no-custom-commands
 ---
 
 ## Isolasi Dual-Port Kestrel {#dual-port}
@@ -41,6 +47,12 @@ Kestrel menjalankan dua listener terpisah di dalam satu proses daemon:
 | :--- | :--- | :--- |
 | **Gate 1** | Autentikasi | `FixedTimeEquals` untuk `haspra_at_*` & `haspra_live_*`, saklar global Pause All Calls |
 | **Gate 2** | Penjaga Mutlak | Path kanonikal, blokir symlink/ADS/8.3, kunci `.git/**`, Hard Secret Denylist, `sdlc-guardrails.mjs` |
-| **Gate 3** | Kebijakan & Loop Breaker | `AskApprove`/`ReadOnly`, `AutoApproveOverride`, Session Rules, pemutus `>10` mutasi/60d |
+| **Gate 3** | Kebijakan & Loop Breaker | `AskApprove`/`ReadOnly`, `AutoApproveOverride`, Session Rules, tahan manifest berisiko tinggi, pemutus `>10` mutasi/60d |
 | **Gate 4** | Persetujuan Lokal | Pratinjau unified diff, pra-cek SHA-256, batas waktu 75d (120d OAuth), heartbeat 10d |
 | **Gate 5** | Eksekusi & Audit | Penulisan atomik anti-TOCTOU + rollback, `WindowsJobObject`/Force-Stop, Output Redactor, SQLite WAL |
+
+## Proteksi Rahasia OS & Penguatan Preset {#secret-storage-hardening}
+
+- **Penyimpanan Rahasia Terproteksi per OS (`secrets.dat`):** Di Windows, OAuth client secret dan Static PAT dienkripsi memakai **Windows DPAPI** (`CurrentUser`). Di Linux dan macOS, `UnixFileModeSecretProtector` membuat direktori dengan mode `0700` dan menulis `secrets.dat` secara atomik dengan `UnixCreateMode = 0600` beserta verifikasi izin fail-closed (menutup celah *umask race*).
+- **Penguatan Preset `verify_gate`:** Saat `run_checks(preset: "verify_gate")` menjalankan `scripts/verify-gate.mjs`, Haspra otomatis menyisipkan `--no-custom-commands` agar file `.antigravity-sdlc.json` di repositori target tidak dapat menyuntikkan perintah verifikasi arbitrer pada sesi MCP jarak jauh.
+- **Klasifikasi Manifest Berisiko Tinggi:** Gate 3 mengecualikan `.antigravity-sdlc.json` bersama manifest build/paket (`*.csproj`, `package.json`, `nuget.config`, dll.) dari jalur cepat `Auto-Approve (Safe)` dan Session Rules sehingga selalu mewajibkan persetujuan manual di Gate 4.
