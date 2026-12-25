@@ -121,11 +121,11 @@ export class AdminConsoleStore {
 	get sseStatusClass(): string {
 		switch (this.sseState) {
 			case 'connected':
-				return 'status-ok';
+				return 'text-emerald-700 dark:text-emerald-400';
 			case 'disconnected':
-				return 'status-err';
+				return 'text-rose-700 dark:text-rose-400';
 			default:
-				return 'status-warn';
+				return 'text-amber-700 dark:text-amber-400';
 		}
 	}
 

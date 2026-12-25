@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { AdminConsoleStore } from '../state/console.svelte';
+	import { BTN_XS, BTN_XS_ROSE } from '../ui/styles';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
@@ -21,18 +22,23 @@
 	});
 	let isPaused = $derived(Boolean(mode?.isPaused));
 	let lbTriggered = $derived(Boolean(mode?.loopBreaker?.triggered));
+
+	const BANNER_BASE =
+		'flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-4 py-[7px] text-xs';
+	const BANNER_AMBER = `${BANNER_BASE} border-amber-500/35 bg-amber-100 text-amber-800 dark:bg-amber-500/14 dark:text-amber-400`;
+	const BANNER_ROSE = `${BANNER_BASE} border-rose-600/45 bg-rose-100 text-rose-800 dark:bg-rose-600/16 dark:text-rose-300`;
 </script>
 
 {#if showAuto}
-	<div id="banner-auto-approve" class="alert-banner alert-amber">
+	<div id="banner-auto-approve" class={BANNER_AMBER}>
 		<div>
 			<strong id="banner-auto-label">{autoLabel}</strong> &mdash; Gate 2 Hard Guardrails remain enforced.
 		</div>
-		<div id="banner-lb-counters" class="mono tabular">{lbCounters}</div>
+		<div id="banner-lb-counters" class="font-mono tabular-nums">{lbCounters}</div>
 		<button
 			id="btn-banner-auto-off"
 			type="button"
-			class="btn btn-xs"
+			class={BTN_XS}
 			disabled={store.isBusy('auto-approve')}
 			onclick={() => store.setAutoApprove('off')}
 		>
@@ -42,16 +48,16 @@
 {/if}
 
 {#if isPaused}
-	<div id="banner-paused" class="alert-banner alert-rose" aria-live="assertive">
+	<div id="banner-paused" class={BANNER_ROSE} aria-live="assertive">
 		<div>
 			<strong>ALL MCP CALLS PAUSED</strong> &mdash; Gate 1 rejects all new tool calls (<code
-				>Haspra is paused by user</code
+				class="font-mono">Haspra is paused by user</code
 			>).
 		</div>
 		<button
 			id="btn-banner-resume"
 			type="button"
-			class="btn btn-xs btn-rose"
+			class={BTN_XS_ROSE}
 			disabled={store.isBusy('pause')}
 			onclick={() => store.togglePause(false)}
 		>
@@ -61,7 +67,7 @@
 {/if}
 
 {#if lbTriggered}
-	<div id="banner-loop-breaker" class="alert-banner alert-rose" aria-live="assertive">
+	<div id="banner-loop-breaker" class={BANNER_ROSE} aria-live="assertive">
 		<div id="banner-lb-reason">
 			{#if mode?.loopBreaker?.reason}
 				{mode.loopBreaker.reason}
@@ -72,7 +78,7 @@
 		<button
 			id="btn-banner-lb-dismiss"
 			type="button"
-			class="btn btn-xs"
+			class={BTN_XS}
 			disabled={store.isBusy('dismiss-lb')}
 			onclick={() => store.dismissLoopBreaker()}
 		>
@@ -82,14 +88,14 @@
 {/if}
 
 {#if store.csrfExpiredMessage}
-	<div id="banner-csrf-expired" class="alert-banner alert-rose" aria-live="assertive">
+	<div id="banner-csrf-expired" class={BANNER_ROSE} aria-live="assertive">
 		<div id="banner-csrf-msg">
 			<strong>ADMIN SESSION EXPIRED (CSRF_INVALID): </strong>{store.csrfExpiredMessage}
 		</div>
 		<button
 			id="btn-banner-csrf-reload"
 			type="button"
-			class="btn btn-xs btn-rose"
+			class={BTN_XS_ROSE}
 			onclick={() => window.location.reload()}
 		>
 			Reload Page

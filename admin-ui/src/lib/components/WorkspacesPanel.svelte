@@ -1,6 +1,26 @@
 <script lang="ts">
 	import type { AdminConsoleStore } from '../state/console.svelte';
 	import type { AutoApproveOverride, WorkspacePolicy } from '../types/admin';
+	import {
+		BADGE_EMERALD,
+		BADGE_NEUTRAL,
+		BADGE_ROSE,
+		BADGE_TEAL,
+		BTN_TEAL,
+		BTN_XS,
+		BTN_XS_ROSE,
+		BTN_XS_ROSE_OUTLINE,
+		CARD_SURFACE,
+		EMPTY_STATE,
+		FIELD_LABEL,
+		HINT_TEXT,
+		KV_ROW,
+		SECTION_HDR,
+		SECTION_TITLE,
+		SELECT_BASE,
+		SKELETON_BOX,
+		SKELETON_LINE
+	} from '../ui/styles';
 	import { dedupeStrings } from '../utils/format';
 
 	let { store }: { store: AdminConsoleStore } = $props();
@@ -27,10 +47,10 @@
 </script>
 
 <div>
-	<div class="section-hdr mb-2.5">
+	<div class="{SECTION_HDR} mb-2.5">
 		<div>
-			<h2 class="section-title">Workspace Allowlist</h2>
-			<div class="hint-text">
+			<h2 class={SECTION_TITLE}>Workspace Allowlist</h2>
+			<div class={HINT_TEXT}>
 				Only registered directories below can be accessed by connected MCP clients through logical
 				aliases.
 			</div>
@@ -38,7 +58,7 @@
 		<button
 			id="btn-add-workspace"
 			type="button"
-			class="btn btn-teal"
+			class={BTN_TEAL}
 			onclick={() => store.openWorkspaceModal(null)}
 		>
 			+ Add Workspace
@@ -46,14 +66,14 @@
 	</div>
 
 	{#if showSkeleton}
-		<div id="workspaces-skeleton" class="skeleton-box">
-			<div class="skeleton-line" style="width:35%;"></div>
-			<div class="skeleton-line" style="width:85%;"></div>
+		<div id="workspaces-skeleton" class={SKELETON_BOX}>
+			<div class="{SKELETON_LINE} w-[35%]"></div>
+			<div class="{SKELETON_LINE} w-[85%]"></div>
 		</div>
 	{:else}
-		<div id="workspaces-grid" class="ws-grid">
+		<div id="workspaces-grid" class="grid grid-cols-1 gap-3 xl:grid-cols-2 [&>*]:min-w-0">
 			{#if workspaces.length === 0}
-				<div class="empty-state" style="grid-column:1 / -1;">
+				<div class="{EMPTY_STATE} col-span-full">
 					<div>
 						No workspaces registered yet. Click &ldquo;+ Add Workspace&rdquo; to allowlist a local
 						directory.
@@ -68,50 +88,58 @@
 					)}
 					{const branchBadgeClass = $derived(
 						ws.isOnProtectedBranch
-							? 'badge-rose'
+							? BADGE_ROSE
 							: ws.currentBranch
-								? 'badge-teal'
-								: 'badge-neutral'
+								? BADGE_TEAL
+								: BADGE_NEUTRAL
 					)}
 					{const isBusy = $derived(store.isBusy(`ws:${ws.alias}`))}
 					{const protectedBranches = $derived(dedupeStrings(ws.protectedBranches))}
 
-					<article class="ws-card">
-						<div class="ws-card-hdr">
+					<article
+						class="flex max-w-full min-w-0 flex-col gap-2.5 rounded-[10px] border border-slate-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-obsidian-surface"
+					>
+						<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
 							<div class="flex min-w-0 items-center gap-2">
-								<strong class="mono truncate text-sm" title={ws.alias}>{ws.alias}</strong>
-								<span class={`badge ${ws.enabled ? 'badge-emerald' : 'badge-neutral'}`}>
+								<strong class="truncate font-mono text-sm" title={ws.alias}>{ws.alias}</strong>
+								<span class={ws.enabled ? BADGE_EMERALD : BADGE_NEUTRAL}>
 									{ws.enabled ? 'Enabled' : 'Disabled'}
 								</span>
 							</div>
 							<button
 								type="button"
-								class="switch-btn"
+								class="relative inline-flex h-5 w-[38px] shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-45 {ws.enabled
+									? 'border-teal-500 bg-teal-600'
+									: 'border-slate-300 bg-slate-100 dark:border-zinc-700 dark:bg-obsidian-elevated'}"
 								role="switch"
 								aria-checked={ws.enabled ? 'true' : 'false'}
 								aria-label={`Toggle workspace ${ws.alias}`}
 								disabled={isBusy}
 								onclick={() => store.updateWorkspacePatch(ws.alias, { enabled: !ws.enabled })}
 							>
-								<span class="switch-knob"></span>
+								<span
+									class="h-3.5 w-3.5 rounded-full bg-white transition-transform {ws.enabled
+										? 'translate-x-[18px]'
+										: 'translate-x-0'}"
+								></span>
 							</button>
 						</div>
 
-						<div class="mono break-all hint-text">{ws.rootPath}</div>
+						<div class="{HINT_TEXT} break-all font-mono">{ws.rootPath}</div>
 
-						<div class="chips-wrap">
-							<span class={`badge ${branchBadgeClass}`}>{branchText}</span>
-							<span class="badge badge-neutral">
+						<div class="flex flex-wrap gap-[5px]">
+							<span class={branchBadgeClass}>{branchText}</span>
+							<span class={BADGE_NEUTRAL}>
 								Nested .gitignore: {ws.gitignoreFileCount || 0} files &middot; {ws.gitignoreRuleCount ||
 									0} rules
 							</span>
 						</div>
 
-						<div class="ws-controls-grid">
+						<div class="grid grid-cols-1 gap-2 min-[521px]:grid-cols-2">
 							<div>
-								<span class="field-label">Policy</span>
+								<span class={FIELD_LABEL}>Policy</span>
 								<select
-									class="select w-full"
+									class="{SELECT_BASE} w-full"
 									aria-label={`Policy for ${ws.alias}`}
 									value={ws.policy}
 									disabled={isBusy}
@@ -131,9 +159,9 @@
 								</select>
 							</div>
 							<div>
-								<span class="field-label">Auto-Approve Override</span>
+								<span class={FIELD_LABEL}>Auto-Approve Override</span>
 								<select
-									class="select w-full"
+									class="{SELECT_BASE} w-full"
 									title="Gate 3 precedence: AlwaysAsk overrides Global Safe/Full; Safe caps Global Full at Safe"
 									aria-label={`Auto-Approve override for ${ws.alias}`}
 									value={ws.autoApproveOverride}
@@ -157,21 +185,20 @@
 						</div>
 
 						<div>
-							<span class="field-label">Protected Branches</span>
-							<div class="chips-wrap">
+							<span class={FIELD_LABEL}>Protected Branches</span>
+							<div class="flex flex-wrap gap-[5px]">
 								{#each protectedBranches as branch, idx (`${branch}:${idx}`)}
-									<span class="badge badge-neutral mono">{branch}</span>
+									<span class="{BADGE_NEUTRAL} font-mono">{branch}</span>
 								{/each}
 							</div>
 						</div>
 
 						<div
-							class="flex items-center justify-between pt-1.5"
-							style="border-top:1px solid var(--border);"
+							class="flex items-center justify-between border-t border-slate-200 pt-1.5 dark:border-zinc-800"
 						>
 							<button
 								type="button"
-								class="btn btn-xs"
+								class={BTN_XS}
 								onclick={() => store.openWorkspaceModal(ws)}
 							>
 								Edit
@@ -179,10 +206,10 @@
 
 							{#if store.confirmRemoveAlias === ws.alias}
 								<div class="flex items-center gap-1.5">
-									<span class="hint-text">Confirm?</span>
+									<span class={HINT_TEXT}>Confirm?</span>
 									<button
 										type="button"
-										class="btn btn-xs btn-rose"
+										class={BTN_XS_ROSE}
 										disabled={isBusy}
 										onclick={() => store.deleteWorkspace(ws.alias)}
 									>
@@ -190,7 +217,7 @@
 									</button>
 									<button
 										type="button"
-										class="btn btn-xs"
+										class={BTN_XS}
 										onclick={() => {
 											store.confirmRemoveAlias = null;
 										}}
@@ -201,7 +228,7 @@
 							{:else}
 								<button
 									type="button"
-									class="btn btn-xs btn-rose-outline"
+									class={BTN_XS_ROSE_OUTLINE}
 									onclick={() => {
 										store.confirmRemoveAlias = ws.alias;
 									}}
@@ -218,47 +245,49 @@
 </div>
 
 <!-- Gate 2 Hard Security Boundaries -->
-<div class="card" style="padding:14px;">
-	<div class="section-hdr mb-2.5">
-		<h3 class="section-title">Gate 2 Hard Security Boundaries</h3>
-		<span class="badge badge-emerald">Non-Overridable</span>
+<div class="{CARD_SURFACE} p-3.5">
+	<div class="{SECTION_HDR} mb-2.5">
+		<h3 class={SECTION_TITLE}>Gate 2 Hard Security Boundaries</h3>
+		<span class={BADGE_EMERALD}>Non-Overridable</span>
 	</div>
 	<div class="flex flex-col gap-2.5 text-xs">
 		<div>
-			<div class="field-label">Hard Secret Denylist (Case-Insensitive Read/Write Lock)</div>
-			<div id="guardrail-denylist-chips" class="chips-wrap">
+			<div class={FIELD_LABEL}>Hard Secret Denylist (Case-Insensitive Read/Write Lock)</div>
+			<div id="guardrail-denylist-chips" class="flex flex-wrap gap-[5px]">
 				{#each hardGuardrails as pat, idx (`${pat}:${idx}`)}
-					<span class="badge badge-rose mono">{pat}</span>
+					<span class="{BADGE_ROSE} font-mono">{pat}</span>
 				{/each}
 			</div>
 		</div>
-		<div class="guardrail-grid">
-			<div class="kv-row">
-				<span style="color:var(--text-secondary);">SDLC Guardrail Bundle</span>
-				<div class="flex min-w-0 items-center gap-2">
-					<span id="guardrail-sdlc-status" class="mono truncate" title={sdlcTitle}>
+		<div class="grid grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))] gap-2.5 [&>*]:min-w-0">
+			<div class={KV_ROW}>
+				<span class="shrink-0 text-slate-600 dark:text-zinc-400">SDLC Guardrail Bundle</span>
+				<div class="flex min-w-0 max-w-full items-center gap-2 max-[520px]:w-full max-[520px]:justify-between">
+					<span id="guardrail-sdlc-status" class="min-w-0 flex-1 truncate font-mono" title={sdlcTitle}>
 						{sdlcText}
 					</span>
 					<button
 						id="btn-configure-sdlc"
 						type="button"
-						class="btn btn-xs"
+						class={BTN_XS}
 						onclick={() => store.openSdlcModal()}
 					>
 						Configure
 					</button>
 				</div>
 			</div>
-			<div class="kv-row">
-				<span style="color:var(--text-secondary);">Admin Port (:5101)</span>
-				<span class="mono">Localhost-Only &middot; Host Guard &middot; Anti-CSRF &middot; Strict CSP</span>
+			<div class={KV_ROW}>
+				<span class="shrink-0 text-slate-600 dark:text-zinc-400">Admin Port (:5101)</span>
+				<span class="font-mono max-[520px]:[overflow-wrap:anywhere]">
+					Localhost-Only &middot; Host Guard &middot; Anti-CSRF &middot; Strict CSP
+				</span>
 			</div>
 		</div>
 		<div>
-			<div class="field-label">AllowedHosts (:5100 Public MCP Endpoint)</div>
-			<div id="guardrail-allowed-hosts" class="chips-wrap">
+			<div class={FIELD_LABEL}>AllowedHosts (:5100 Public MCP Endpoint)</div>
+			<div id="guardrail-allowed-hosts" class="flex flex-wrap gap-[5px]">
 				{#each allowedHosts as hostItem, idx (`${hostItem}:${idx}`)}
-					<span class="badge badge-neutral mono">{hostItem}</span>
+					<span class="{BADGE_NEUTRAL} font-mono">{hostItem}</span>
 				{/each}
 			</div>
 		</div>

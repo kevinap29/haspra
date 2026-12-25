@@ -2,6 +2,19 @@
 	import { untrack } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import type { AdminConsoleStore } from '../../state/console.svelte';
+	import {
+		BADGE_TEAL,
+		BTN_DEFAULT,
+		BTN_TEAL,
+		BTN_XS_ICON,
+		DIALOG_WIDE,
+		DLG_BODY,
+		DLG_FTR,
+		DLG_HDR,
+		FIELD_LABEL,
+		HINT_TEXT,
+		INPUT_BASE
+	} from '../../ui/styles';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
@@ -57,39 +70,40 @@
 {#if store.geminiSkillModalOpen}
 	<dialog
 		id="dlg-gemini-skill"
+		class={DIALOG_WIDE}
 		aria-labelledby="gemini-skill-dlg-title"
 		{@attach mountDialog}
 		onclose={() => store.closeGeminiSkillModal()}
 	>
-		<div class="dlg-hdr">
+		<div class={DLG_HDR}>
 			<div class="flex min-w-0 items-center gap-2">
 				<span id="gemini-skill-dlg-title">Gemini Web Skill Template</span>
-				<span id="gemini-skill-name" class="badge badge-teal mono">{skillName}</span>
+				<span id="gemini-skill-name" class="{BADGE_TEAL} font-mono">{skillName}</span>
 			</div>
 			<button
 				id="btn-gemini-skill-close-x"
 				type="button"
-				class="btn btn-xs btn-icon"
+				class={BTN_XS_ICON}
 				aria-label="Close Gemini Web skill modal"
 				onclick={closeDialog}
 			>
 				&times;
 			</button>
 		</div>
-		<div class="dlg-body">
-			<div class="hint-text">
+		<div class={DLG_BODY}>
+			<div class={HINT_TEXT}>
 				Paste this bundle-agnostic skill into <strong>Gemini Web &rarr; Skills</strong> so
-				<code class="mono">@Haspra</code> automatically discovers workspaces, checks
-				<code class="mono">load_sdlc_context(category="catalog")</code> (or falls back to repo docs in
-				<code class="mono">SilentSkip</code>), and follows Gate 1&ndash;5 guardrails.
+				<code class="font-mono">@Haspra</code> automatically discovers workspaces, checks
+				<code class="font-mono">load_sdlc_context(category="catalog")</code> (or falls back to repo docs in
+				<code class="font-mono">SilentSkip</code>), and follows Gate 1&ndash;5 guardrails.
 			</div>
 			<div>
-				<label class="field-label" for="gemini-skill-markdown">
+				<label class={FIELD_LABEL} for="gemini-skill-markdown">
 					Canonical Skill Markdown (Offline Embedded)
 				</label>
 				<textarea
 					id="gemini-skill-markdown"
-					class="input mono skill-textarea"
+					class="{INPUT_BASE} min-h-60 w-full resize-y overflow-x-auto font-mono text-[11.5px] leading-[1.45] whitespace-pre [overflow-wrap:normal]"
 					rows="14"
 					readonly
 					aria-label="Gemini Web skill template markdown"
@@ -97,11 +111,11 @@
 				></textarea>
 			</div>
 		</div>
-		<div class="dlg-ftr">
+		<div class={DLG_FTR}>
 			<button
 				id="btn-gemini-skill-close"
 				type="button"
-				class="btn"
+				class={BTN_DEFAULT}
 				onclick={closeDialog}
 			>
 				Close
@@ -109,7 +123,7 @@
 			<button
 				id="btn-copy-gemini-skill-modal"
 				type="button"
-				class="btn btn-teal"
+				class={BTN_TEAL}
 				disabled={!hasTemplate}
 				onclick={handleCopyModal}
 			>

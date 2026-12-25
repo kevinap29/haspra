@@ -1,5 +1,18 @@
 <script lang="ts">
 	import type { AdminConsoleStore } from '../state/console.svelte';
+	import {
+		BADGE_NEUTRAL,
+		BADGE_TEAL,
+		BTN_ROSE,
+		BTN_ROSE_OUTLINE,
+		BTN_TEAL,
+		BTN_XS,
+		BTN_XS_ROSE_OUTLINE,
+		BTN_XS_TEAL,
+		HINT_TEXT,
+		KV_ROW,
+		SECTION_TITLE
+	} from '../ui/styles';
 	import { formatCountdown, formatDateTime, getOAuthStatus } from '../utils/format';
 
 	let { store }: { store: AdminConsoleStore } = $props();
@@ -30,29 +43,39 @@
 			? Math.max(0, new Date(ts.previousExpiresUtc).getTime() - store.nowMs)
 			: 0
 	);
+
+	const CRED_CARD =
+		'flex min-w-0 max-w-full flex-col gap-2.5 rounded-[10px] border border-slate-200 bg-white p-3.5 dark:border-zinc-800 dark:bg-obsidian-surface';
+	const KV_KEY = 'shrink-0 text-slate-600 dark:text-zinc-400';
+	const KV_VAL_GROUP =
+		'flex min-w-0 max-w-full items-center gap-1.5 max-[520px]:w-full max-[520px]:justify-between';
+	const GRACE_BOX =
+		'flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/12 px-2.5 py-2 text-xs text-amber-800 dark:text-amber-400';
+	const ACTIONS_ROW =
+		'mt-0.5 flex flex-wrap gap-1.5 [&>button]:max-[480px]:max-w-full [&>button]:max-[480px]:text-center [&>button]:max-[480px]:whitespace-normal';
 </script>
 
-<div class="creds-grid">
+<div class="grid grid-cols-1 gap-3 xl:grid-cols-2 [&>*]:min-w-0">
 	<!-- Gemini Web OAuth 2.1 Connector Card -->
-	<div class="cred-card">
-		<div class="ws-card-hdr">
-			<div>
-				<h3 class="section-title">Gemini Web OAuth 2.1 Connector (:5100)</h3>
-				<div class="hint-text">Built-in OAuth 2.1 + PKCE S256 with Local Dashboard Consent</div>
+	<div class={CRED_CARD}>
+		<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+			<div class="min-w-0">
+				<h3 class={SECTION_TITLE}>Gemini Web OAuth 2.1 Connector (:5100)</h3>
+				<div class={HINT_TEXT}>Built-in OAuth 2.1 + PKCE S256 with Local Dashboard Consent</div>
 			</div>
-			<span id="oauth-sessions-badge" class="badge badge-teal tabular">
+			<span id="oauth-sessions-badge" class="{BADGE_TEAL} tabular-nums">
 				Active Sessions: {store.state ? oauthSessionsCount : '...'}
 			</span>
 		</div>
 
-		<div class="kv-row">
-			<span style="color:var(--text-secondary);">MCP Server URL</span>
-			<div class="flex min-w-0 items-center gap-1.5">
-				<span id="oauth-mcp-url" class="mono truncate">{mcpUrl}</span>
+		<div class={KV_ROW}>
+			<span class={KV_KEY}>MCP Server URL</span>
+			<div class={KV_VAL_GROUP}>
+				<span id="oauth-mcp-url" class="min-w-0 flex-1 truncate font-mono">{mcpUrl}</span>
 				<button
 					id="btn-copy-mcp-url"
 					type="button"
-					class="btn btn-xs"
+					class={BTN_XS}
 					onclick={() => {
 						if (mcpUrl && mcpUrl !== '-') void store.copyText(mcpUrl);
 					}}
@@ -62,14 +85,14 @@
 			</div>
 		</div>
 
-		<div class="kv-row">
-			<span style="color:var(--text-secondary);">OAuth Client ID</span>
-			<div class="flex min-w-0 items-center gap-1.5">
-				<span id="oauth-client-id" class="mono truncate">{oauthClientId}</span>
+		<div class={KV_ROW}>
+			<span class={KV_KEY}>OAuth Client ID</span>
+			<div class={KV_VAL_GROUP}>
+				<span id="oauth-client-id" class="min-w-0 flex-1 truncate font-mono">{oauthClientId}</span>
 				<button
 					id="btn-copy-client-id"
 					type="button"
-					class="btn btn-xs"
+					class={BTN_XS}
 					onclick={() => {
 						if (oauthClientId && oauthClientId !== '-') void store.copyText(oauthClientId);
 					}}
@@ -79,24 +102,24 @@
 			</div>
 		</div>
 
-		<div class="kv-row">
-			<span style="color:var(--text-secondary);">Client Secret Fingerprint</span>
-			<span id="oauth-secret-fp" class="mono">{oauthSecretFp}</span>
+		<div class={KV_ROW}>
+			<span class={KV_KEY}>Client Secret Fingerprint</span>
+			<span id="oauth-secret-fp" class="font-mono max-[520px]:[overflow-wrap:anywhere]">{oauthSecretFp}</span>
 		</div>
 
-		<div class="kv-row">
-			<span style="color:var(--text-secondary);">Token Policy &amp; Consent</span>
-			<span id="oauth-token-policy" class="mono">{oauthTokenPolicy}</span>
+		<div class={KV_ROW}>
+			<span class={KV_KEY}>Token Policy &amp; Consent</span>
+			<span id="oauth-token-policy" class="font-mono max-[520px]:[overflow-wrap:anywhere]">{oauthTokenPolicy}</span>
 		</div>
 
-		<div class="kv-row">
-			<span style="color:var(--text-secondary);">Gemini Web Skill (Recommended)</span>
-			<div class="flex min-w-0 items-center gap-1.5">
-				<span class="mono truncate">haspra-workspace-lead.md</span>
+		<div class={KV_ROW}>
+			<span class={KV_KEY}>Gemini Web Skill (Recommended)</span>
+			<div class={KV_VAL_GROUP}>
+				<span class="min-w-0 flex-1 truncate font-mono">haspra-workspace-lead.md</span>
 				<button
 					id="btn-copy-gemini-skill"
 					type="button"
-					class="btn btn-xs btn-teal"
+					class={BTN_XS_TEAL}
 					disabled={store.isBusy('copy-gemini-skill')}
 					onclick={() => store.copyGeminiSkillDirect()}
 				>
@@ -105,7 +128,7 @@
 				<button
 					id="btn-preview-gemini-skill"
 					type="button"
-					class="btn btn-xs"
+					class={BTN_XS}
 					disabled={store.isBusy('preview-gemini-skill')}
 					onclick={() => store.previewGeminiSkill()}
 				>
@@ -115,15 +138,17 @@
 		</div>
 
 		{#if oauthGraceRemMs > 0}
-			<div id="oauth-grace-box" class="grace-box">
+			<div id="oauth-grace-box" class={GRACE_BOX}>
 				<span>
 					Previous secret grace window:
-					<strong id="oauth-grace-timer" class="mono tabular">{formatCountdown(oauthGraceRemMs)}</strong>
+					<strong id="oauth-grace-timer" class="font-mono tabular-nums"
+						>{formatCountdown(oauthGraceRemMs)}</strong
+					>
 				</span>
 				<button
 					id="btn-oauth-revoke-prev"
 					type="button"
-					class="btn btn-xs btn-rose-outline"
+					class={BTN_XS_ROSE_OUTLINE}
 					disabled={store.isBusy('oauth-revoke-prev')}
 					onclick={() => store.revokePreviousOAuthSecret()}
 				>
@@ -132,11 +157,11 @@
 			</div>
 		{/if}
 
-		<div class="mt-0.5 flex flex-wrap gap-1.5">
+		<div class={ACTIONS_ROW}>
 			<button
 				id="btn-oauth-rotate-grace"
 				type="button"
-				class="btn btn-teal"
+				class={BTN_TEAL}
 				disabled={store.isBusy('oauth-rotate-grace')}
 				onclick={() => store.rotateOAuthSecretGrace()}
 			>
@@ -145,7 +170,7 @@
 			<button
 				id="btn-oauth-revoke-now"
 				type="button"
-				class="btn btn-rose-outline"
+				class={BTN_ROSE_OUTLINE}
 				onclick={() =>
 					store.openRevokeConfirm({
 						action: 'oauth_secret_now',
@@ -159,7 +184,7 @@
 			<button
 				id="btn-oauth-revoke-sessions"
 				type="button"
-				class="btn btn-rose"
+				class={BTN_ROSE}
 				onclick={() =>
 					store.openRevokeConfirm({
 						action: 'oauth_sessions',
@@ -174,47 +199,49 @@
 	</div>
 
 	<!-- Static Bearer Token (PAT) Card -->
-	<div class="cred-card">
-		<div class="ws-card-hdr">
-			<div>
-				<h3 class="section-title">Static Bearer Token (PAT &mdash; CLI / Cursor / curl)</h3>
-				<div class="hint-text">256-bit opaque bearer token protected by OS secret storage</div>
+	<div class={CRED_CARD}>
+		<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+			<div class="min-w-0">
+				<h3 class={SECTION_TITLE}>Static Bearer Token (PAT &mdash; CLI / Cursor / curl)</h3>
+				<div class={HINT_TEXT}>256-bit opaque bearer token protected by OS secret storage</div>
 			</div>
-			<span class="badge badge-neutral">FixedTimeEquals</span>
+			<span class={BADGE_NEUTRAL}>FixedTimeEquals</span>
 		</div>
 
-		<div class="kv-row">
-			<span style="color:var(--text-secondary);">Active Token Fingerprint</span>
-			<span id="token-fp" class="mono">{ts?.activeFingerprint || '-'}</span>
+		<div class={KV_ROW}>
+			<span class={KV_KEY}>Active Token Fingerprint</span>
+			<span id="token-fp" class="font-mono max-[520px]:[overflow-wrap:anywhere]">{ts?.activeFingerprint || '-'}</span>
 		</div>
 
-		<div class="kv-row">
-			<span style="color:var(--text-secondary);">Storage</span>
-			<span id="token-storage" class="mono">{ts?.storageKind || '-'}</span>
+		<div class={KV_ROW}>
+			<span class={KV_KEY}>Storage</span>
+			<span id="token-storage" class="font-mono max-[520px]:[overflow-wrap:anywhere]">{ts?.storageKind || '-'}</span>
 		</div>
 
-		<div class="kv-row">
-			<span style="color:var(--text-secondary);">Created</span>
-			<span id="token-created" class="mono tabular">{ts ? formatDateTime(ts.createdUtc) : '-'}</span>
+		<div class={KV_ROW}>
+			<span class={KV_KEY}>Created</span>
+			<span id="token-created" class="font-mono tabular-nums">{ts ? formatDateTime(ts.createdUtc) : '-'}</span>
 		</div>
 
-		<div class="kv-row">
-			<span style="color:var(--text-secondary);">Last Used</span>
-			<span id="token-last-used" class="mono tabular">
+		<div class={KV_ROW}>
+			<span class={KV_KEY}>Last Used</span>
+			<span id="token-last-used" class="font-mono tabular-nums">
 				{ts ? formatDateTime(ts.lastUsedUtc) : '-'}
 			</span>
 		</div>
 
 		{#if tokenGraceRemMs > 0}
-			<div id="token-grace-box" class="grace-box">
+			<div id="token-grace-box" class={GRACE_BOX}>
 				<span>
 					Previous token grace window:
-					<strong id="token-grace-timer" class="mono tabular">{formatCountdown(tokenGraceRemMs)}</strong>
+					<strong id="token-grace-timer" class="font-mono tabular-nums"
+						>{formatCountdown(tokenGraceRemMs)}</strong
+					>
 				</span>
 				<button
 					id="btn-token-revoke-prev"
 					type="button"
-					class="btn btn-xs btn-rose-outline"
+					class={BTN_XS_ROSE_OUTLINE}
 					disabled={store.isBusy('token-revoke-prev')}
 					onclick={() => store.revokePreviousToken()}
 				>
@@ -223,11 +250,11 @@
 			</div>
 		{/if}
 
-		<div class="mt-0.5 flex flex-wrap gap-1.5">
+		<div class={ACTIONS_ROW}>
 			<button
 				id="btn-token-rotate-grace"
 				type="button"
-				class="btn btn-teal"
+				class={BTN_TEAL}
 				disabled={store.isBusy('token-rotate-grace')}
 				onclick={() => store.rotateTokenGrace()}
 			>
@@ -236,7 +263,7 @@
 			<button
 				id="btn-token-revoke-now"
 				type="button"
-				class="btn btn-rose-outline"
+				class={BTN_ROSE_OUTLINE}
 				onclick={() =>
 					store.openRevokeConfirm({
 						action: 'pat_now',

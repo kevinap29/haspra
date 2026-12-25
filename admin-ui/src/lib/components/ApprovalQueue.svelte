@@ -2,6 +2,28 @@
 	import type { AdminConsoleStore } from '../state/console.svelte';
 	import type { PendingApprovalDto, PreparedEditFileDto } from '../types/admin';
 	import {
+		BADGE_AMBER,
+		BADGE_EMERALD,
+		BADGE_NEUTRAL,
+		BADGE_ROSE,
+		BADGE_ROSE_SOLID,
+		BADGE_TEAL,
+		BTN_EMERALD,
+		BTN_ROSE,
+		BTN_TEAL,
+		BTN_XS,
+		EMPTY_STATE,
+		HINT_TEXT,
+		INPUT_BASE,
+		KBD_KEY,
+		PILL_BASE,
+		SECTION_HDR,
+		SECTION_TITLE,
+		SELECT_BASE,
+		SKELETON_BOX,
+		SKELETON_LINE
+	} from '../ui/styles';
+	import {
 		canApproveForSession,
 		formatCountdown,
 		formatDiffLineText,
@@ -15,17 +37,17 @@
 	let approvals = $derived(store.state?.pendingApprovals ?? []);
 
 	function opBadgeClass(op: string): string {
-		if (op === 'DELETE') return 'badge-rose-solid';
-		if (op === 'CREATE') return 'badge-emerald';
-		if (op === 'OVERWRITE') return 'badge-amber';
-		return 'badge-teal';
+		if (op === 'DELETE') return BADGE_ROSE_SOLID;
+		if (op === 'CREATE') return BADGE_EMERALD;
+		if (op === 'OVERWRITE') return BADGE_AMBER;
+		return BADGE_TEAL;
 	}
 
 	function diffRowClass(type: string): string {
-		if (type === 'hunk') return 'diff-hunk';
-		if (type === 'add') return 'diff-add';
-		if (type === 'del') return 'diff-del';
-		return 'diff-ctx';
+		if (type === 'hunk') return 'bg-sky-900/45 text-sky-300';
+		if (type === 'add') return 'border-l-[3px] border-l-emerald-500 bg-emerald-500/14 text-emerald-300';
+		if (type === 'del') return 'border-l-[3px] border-l-rose-600 bg-rose-600/16 text-rose-300';
+		return 'text-zinc-400';
 	}
 
 	function getSelectedScope(item: PendingApprovalDto): string {
@@ -53,27 +75,38 @@
 		const txt = activeFile.op === 'DELETE' ? delTxt || diffTxt : diffTxt || delTxt;
 		void store.copyText(txt);
 	}
+
+	const DIFF_LN =
+		'w-[42px] min-w-[42px] select-none border-r border-zinc-800 px-2 py-px text-right align-top font-mono tabular-nums text-zinc-500';
+	const DIFF_CODE = 'px-2 py-px align-top whitespace-pre';
+	const INSPECT_K = 'mt-1.5 font-medium text-zinc-400 first:mt-0 sm:mt-0';
+	const INSPECT_V = 'break-all font-mono text-zinc-100';
 </script>
 
-<div class="col-scroll">
-	<div class="section-hdr">
-		<h2 class="section-title">
+<div
+	class="flex min-h-0 min-w-0 flex-col gap-3 pr-0.5 pb-3 xl:overflow-y-auto [&>*]:shrink-0"
+>
+	<div class={SECTION_HDR}>
+		<h2 class={SECTION_TITLE}>
 			<span>Pending Approvals</span>
-			<span id="queue-count-badge" class="badge badge-amber tabular">{store.state ? approvals.length : '...'}</span>
+			<span id="queue-count-badge" class="{BADGE_AMBER} tabular-nums"
+				>{store.state ? approvals.length : '...'}</span
+			>
 		</h2>
-		<span class="hint-text shortcuts-hint">
-			Shortcuts: <kbd>A</kbd> Once &middot; <kbd>S</kbd> Session &middot; <kbd>R</kbd> Reject (top card)
+		<span class="{HINT_TEXT} hidden sm:inline">
+			Shortcuts: <kbd class={KBD_KEY}>A</kbd> Once &middot; <kbd class={KBD_KEY}>S</kbd> Session
+			&middot; <kbd class={KBD_KEY}>R</kbd> Reject (top card)
 		</span>
 	</div>
 
 	{#if showSkeleton}
-		<div id="approvals-skeleton" class="skeleton-box">
-			<div class="skeleton-line" style="width:42%;"></div>
-			<div class="skeleton-line" style="width:92%;height:48px;"></div>
-			<div class="skeleton-line" style="width:60%;"></div>
+		<div id="approvals-skeleton" class={SKELETON_BOX}>
+			<div class="{SKELETON_LINE} w-[42%]"></div>
+			<div class="{SKELETON_LINE} h-12 w-[92%]"></div>
+			<div class="{SKELETON_LINE} w-[60%]"></div>
 		</div>
 	{:else if approvals.length === 0}
-		<div id="approvals-empty" class="empty-state">
+		<div id="approvals-empty" class={EMPTY_STATE}>
 			<svg
 				width="24"
 				height="24"
@@ -93,8 +126,8 @@
 				<circle cx="16.5" cy="12" r="1.65" />
 			</svg>
 			<div>
-				Queue is empty. Read-only tools run automatically; <code>apply_edits</code>,
-				<code>run_checks</code>, and OAuth connection requests pause here for approval.
+				Queue is empty. Read-only tools run automatically; <code class="font-mono">apply_edits</code>,
+				<code class="font-mono">run_checks</code>, and OAuth connection requests pause here for approval.
 			</div>
 		</div>
 	{/if}
@@ -105,72 +138,77 @@
 			{const totalMs = $derived((item.timeoutSeconds || 75) * 1000)}
 			{const pct = $derived(Math.max(0, Math.min(100, (remainingMs / totalMs) * 100)))}
 			{const secLeft = $derived(remainingMs / 1000)}
-			{const barColor = $derived(
-				secLeft < 10 ? 'var(--rose-600)' : secLeft < 20 ? 'var(--amber-500)' : 'var(--teal-500)'
+			{const barColorClass = $derived(
+				secLeft < 10 ? 'bg-rose-600' : secLeft < 20 ? 'bg-amber-500' : 'bg-teal-500'
 			)}
 			{const oauthPayload = $derived(getOAuthPayload(item))}
 			{const resolving = $derived(store.isBusy(`resolve:${item.id}`))}
 
-			<article class="approval-card" data-approval-id={item.id}>
-				<div class="countdown-strip-track">
+			<article
+				class="relative max-w-full min-w-0 shrink-0 overflow-hidden rounded-[10px] border border-slate-300 bg-white dark:border-zinc-700 dark:bg-obsidian-surface"
+				data-approval-id={item.id}
+			>
+				<div class="h-[3px] w-full bg-slate-100 dark:bg-obsidian-elevated">
 					<div
-						class="countdown-strip-fill"
+						class="h-full transition-[width,background-color] duration-250 ease-linear {barColorClass}"
 						data-countdown-bar={item.id}
-						style={`width:${pct.toFixed(1)}%;background:${barColor};`}
+						style:width={`${pct.toFixed(1)}%`}
 					></div>
 				</div>
 
-				<div class="approval-hdr">
-					<div class="approval-meta">
-						<span class="badge badge-neutral mono">{item.tool}</span>
+				<div
+					class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 px-3 py-2.5 sm:flex-nowrap sm:gap-2.5 sm:px-3.5 dark:border-zinc-800"
+				>
+					<div class="flex min-w-0 flex-wrap items-center gap-1.5">
+						<span class="{BADGE_NEUTRAL} font-mono">{item.tool}</span>
 
 						{#if item.tool === 'apply_edits' && item.editPayload}
 							{const editFiles = $derived(item.editPayload.files ?? [])}
 							{const domOp = $derived(item.editPayload.dominantOp || 'EDIT')}
-							<span class={`badge ${opBadgeClass(domOp)}`}>{domOp}</span>
-							<span class="pill mono">{item.workspace}</span>
+							<span class={opBadgeClass(domOp)}>{domOp}</span>
+							<span class="{PILL_BASE} font-mono">{item.workspace}</span>
 							{#if item.branch}
-								<span class="pill mono">{item.branch}</span>
+								<span class="{PILL_BASE} font-mono">{item.branch}</span>
 							{/if}
-							<span class="hint-text mono">
+							<span class="{HINT_TEXT} font-mono tabular-nums">
 								{editFiles.length} file(s) &middot; +{item.editPayload.totalAdditions || 0} / -{item
 									.editPayload.totalDeletions || 0} lines
 							</span>
 							{#if item.editPayload.atomicPreCheckOk}
-								<span class="badge badge-emerald">Atomic Pre-Check OK (SHA-256)</span>
+								<span class={BADGE_EMERALD}>Atomic Pre-Check OK (SHA-256)</span>
 							{/if}
 						{:else if item.tool === 'run_checks' && item.checkPayload}
-							<span class="pill mono">{item.workspace}</span>
+							<span class="{PILL_BASE} font-mono">{item.workspace}</span>
 							{#if item.branch}
-								<span class="pill mono">{item.branch}</span>
+								<span class="{PILL_BASE} font-mono">{item.branch}</span>
 							{/if}
 							<span
-								class="badge badge-emerald"
+								class={BADGE_EMERALD}
 								title={(item.checkPayload.guardrailRulesChecked ?? []).join('\n')}
 							>
 								sdlc-guardrails.mjs: {item.checkPayload.guardrailStatus || 'PASS'}
 							</span>
 						{:else if item.tool === 'oauth_authorize'}
-							<span class="badge badge-rose">Manual Approval Required &mdash; Never Auto-Approved</span>
+							<span class={BADGE_ROSE}>Manual Approval Required &mdash; Never Auto-Approved</span>
 						{/if}
 
 						{#if item.highRisk && item.tool !== 'oauth_authorize'}
-							<span class="badge badge-rose">{item.highRiskReason || 'High Risk'}</span>
+							<span class={BADGE_ROSE}>{item.highRiskReason || 'High Risk'}</span>
 						{/if}
 					</div>
 
-					<div class="timer-box">
+					<div class="shrink-0 text-left sm:text-right">
 						<div
-							class={secLeft < 10
-								? 'timer-value mono tabular timer-critical'
-								: 'timer-value mono tabular'}
+							class="font-mono text-sm font-bold tabular-nums {secLeft < 10
+								? 'animate-pulse text-rose-600 dark:text-rose-400'
+								: ''}"
 							data-countdown-text={item.id}
 						>
 							{secLeft < 10
 								? `${formatCountdown(remainingMs)} Auto-Rejecting...`
 								: formatCountdown(remainingMs)}
 						</div>
-						<div class="timer-hb mono" data-heartbeat-text={item.id}>
+						<div class="font-mono text-[10px] text-slate-500 dark:text-zinc-500" data-heartbeat-text={item.id}>
 							{formatHeartbeatText(item.lastHeartbeatUtc)}
 						</div>
 					</div>
@@ -179,7 +217,9 @@
 				{#if item.tool === 'apply_edits' && item.editPayload}
 					{const files = $derived(item.editPayload.files ?? [])}
 					{#if files.length === 0}
-						<div class="tech-dark px-3.5 py-3 text-xs text-zinc-400">
+						<div
+							class="border-y border-zinc-800 bg-obsidian-canvas px-3.5 py-3 text-xs text-zinc-400"
+						>
 							<span>No file diff details provided.</span>
 						</div>
 					{:else}
@@ -191,15 +231,20 @@
 							`${activeFile.path || '-'} \u00B7 ${activeFile.encoding || 'UTF-8'} \u00B7 ${activeFile.lineEnding || '-'}`
 						)}
 
-						<div class="tech-dark">
-							<div class="diff-file-tabs">
+						<div class="border-y border-zinc-800 bg-obsidian-canvas text-zinc-200">
+							<div
+								class="flex max-w-full items-center gap-1 overflow-x-auto border-b border-zinc-800 bg-obsidian-surface/85 px-2.5 py-1.5"
+							>
 								{#each files as f, idx (f.path + ':' + idx)}
 									<button
 										type="button"
-										class={idx === activeIdx ? 'diff-file-tab mono active' : 'diff-file-tab mono'}
+										class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-[5px] border px-[9px] py-1 font-mono text-[11px] {idx ===
+										activeIdx
+											? 'border-zinc-700 bg-obsidian-elevated text-zinc-100'
+											: 'border-transparent bg-transparent text-zinc-400 hover:text-zinc-200'}"
 										onclick={() => store.setActiveFileIndex(item.id, idx)}
 									>
-										<span class={`badge ${f.op === 'DELETE' ? 'badge-rose-solid' : 'badge-teal'}`}>
+										<span class={f.op === 'DELETE' ? BADGE_ROSE_SOLID : BADGE_TEAL}>
 											{f.op || 'EDIT'}
 										</span>
 										<span>{f.path || '-'}</span>
@@ -207,17 +252,19 @@
 								{/each}
 							</div>
 
-							<div class="diff-file-meta mono">
-								<span class="truncate" style="min-width:0;flex:1 1 160px;" title={metaPathText}>
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-obsidian-surface/65 px-3 py-1.5 font-mono text-[11px] text-zinc-400"
+							>
+								<span class="min-w-0 max-w-full flex-[1_1_160px] truncate" title={metaPathText}>
 									{metaPathText}
 								</span>
-								<div class="flex shrink-0 items-center gap-2">
+								<div class="flex min-w-0 max-w-full shrink-0 flex-wrap items-center gap-2">
 									<span>
 										{activeFile.baseFileHash || '-'} &middot; {activeFile.hunkCount ?? 0} hunk(s)
 									</span>
 									<button
 										type="button"
-										class="btn btn-xs"
+										class={BTN_XS}
 										onclick={() => copyActiveFileDiff(activeFile)}
 									>
 										Copy Diff
@@ -227,26 +274,28 @@
 
 							{#if activeFile.op === 'DELETE'}
 								{const previewLines = $derived(activeFile.deletePreviewLines ?? [])}
-								<div class="delete-warning-box">
+								<div
+									class="border-b border-rose-600/35 bg-rose-600/12 p-3 text-xs break-words [overflow-wrap:anywhere] text-rose-200"
+								>
 									<div class="mb-1 font-bold">DELETE WARNING &mdash; Permanent File Removal</div>
-									<div class="mono">
+									<div class="font-mono">
 										Path: {activeFile.path || '-'} &middot; Size: {activeFile.sizeBytes ?? 0} bytes
 										&middot; {activeFile.baseFileHash || '-'}
 									</div>
 								</div>
-								<div class="diff-scroll">
-									<table class="diff-table">
+								<div class="max-h-80 max-w-full overflow-auto font-mono text-xs leading-normal">
+									<table class="w-full border-collapse">
 										<tbody>
 											{#if previewLines.length === 0}
-												<tr class="diff-row diff-ctx">
-													<td class="diff-ln"></td>
-													<td>(Empty file)</td>
+												<tr class="text-zinc-400">
+													<td class={DIFF_LN}></td>
+													<td class={DIFF_CODE}>(Empty file)</td>
 												</tr>
 											{:else}
 												{#each previewLines as line, lineIdx (lineIdx)}
-													<tr class="diff-row diff-del">
-														<td class="diff-ln">{lineIdx + 1}</td>
-														<td>{String(line)}</td>
+													<tr class="border-l-[3px] border-l-rose-600 bg-rose-600/16 text-rose-300">
+														<td class={DIFF_LN}>{lineIdx + 1}</td>
+														<td class={DIFF_CODE}>{String(line)}</td>
 													</tr>
 												{/each}
 											{/if}
@@ -254,14 +303,14 @@
 									</table>
 								</div>
 							{:else}
-								<div class="diff-scroll">
-									<table class="diff-table">
+								<div class="max-h-80 max-w-full overflow-auto font-mono text-xs leading-normal">
+									<table class="w-full border-collapse">
 										<tbody>
 											{#each activeFile.diffLines ?? [] as line, lineIdx (lineIdx)}
-												<tr class={`diff-row ${diffRowClass(line.type)}`}>
-													<td class="diff-ln">{line.oldNum != null ? String(line.oldNum) : ''}</td>
-													<td class="diff-ln">{line.newNum != null ? String(line.newNum) : ''}</td>
-													<td>{formatDiffLineText(line)}</td>
+												<tr class={diffRowClass(line.type)}>
+													<td class={DIFF_LN}>{line.oldNum != null ? String(line.oldNum) : ''}</td>
+													<td class={DIFF_LN}>{line.newNum != null ? String(line.newNum) : ''}</td>
+													<td class={DIFF_CODE}>{formatDiffLineText(line)}</td>
 												</tr>
 											{/each}
 										</tbody>
@@ -272,48 +321,52 @@
 					{/if}
 				{:else if item.tool === 'run_checks' && item.checkPayload}
 					{const cp = $derived(item.checkPayload)}
-					<div class="tech-dark inspect-kv">
-						<div class="inspect-k">Executable</div>
-						<div class="inspect-v mono">
+					<div
+						class="grid grid-cols-1 gap-0.5 border-y border-zinc-800 bg-obsidian-canvas px-3 py-2.5 text-xs text-zinc-200 sm:grid-cols-[125px_1fr] sm:gap-x-3 sm:gap-y-1.5 sm:px-3.5"
+					>
+						<div class={INSPECT_K}>Executable</div>
+						<div class={INSPECT_V}>
 							<span>{cp.executable || ''} </span>
-							<span class="badge badge-teal">Direct ArgumentList &middot; No Shell &middot; Scrubbed Env</span>
+							<span class={BADGE_TEAL}>Direct ArgumentList &middot; No Shell &middot; Scrubbed Env</span>
 						</div>
-						<div class="inspect-k">Arguments</div>
-						<div class="inspect-v mono">{(cp.arguments ?? []).join(' ')}</div>
-						<div class="inspect-k">Working Dir</div>
-						<div class="inspect-v mono">{cp.workingDir || '-'}</div>
-						<div class="inspect-k">Process Guard</div>
-						<div class="inspect-v mono">{store.state?.host?.processGuardKind || '-'}</div>
+						<div class={INSPECT_K}>Arguments</div>
+						<div class={INSPECT_V}>{(cp.arguments ?? []).join(' ')}</div>
+						<div class={INSPECT_K}>Working Dir</div>
+						<div class={INSPECT_V}>{cp.workingDir || '-'}</div>
+						<div class={INSPECT_K}>Process Guard</div>
+						<div class={INSPECT_V}>{store.state?.host?.processGuardKind || '-'}</div>
 					</div>
 				{:else if item.tool === 'oauth_authorize' && oauthPayload}
-					<div class="tech-dark inspect-kv">
-						<div class="inspect-k">Client</div>
-						<div class="inspect-v mono">{oauthPayload.clientName || '-'}</div>
-						<div class="inspect-k">Client ID</div>
-						<div class="inspect-v mono">{oauthPayload.clientId || '-'}</div>
-						<div class="inspect-k">Redirect Host</div>
-						<div class="inspect-v mono">{oauthPayload.redirectHost || '-'}</div>
-						<div class="inspect-k">Redirect URI</div>
-						<div class="inspect-v mono">{oauthPayload.redirectUri || '-'}</div>
-						<div class="inspect-k">PKCE &amp; Scope</div>
-						<div class="inspect-v mono">
+					<div
+						class="grid grid-cols-1 gap-0.5 border-y border-zinc-800 bg-obsidian-canvas px-3 py-2.5 text-xs text-zinc-200 sm:grid-cols-[125px_1fr] sm:gap-x-3 sm:gap-y-1.5 sm:px-3.5"
+					>
+						<div class={INSPECT_K}>Client</div>
+						<div class={INSPECT_V}>{oauthPayload.clientName || '-'}</div>
+						<div class={INSPECT_K}>Client ID</div>
+						<div class={INSPECT_V}>{oauthPayload.clientId || '-'}</div>
+						<div class={INSPECT_K}>Redirect Host</div>
+						<div class={INSPECT_V}>{oauthPayload.redirectHost || '-'}</div>
+						<div class={INSPECT_K}>Redirect URI</div>
+						<div class={INSPECT_V}>{oauthPayload.redirectUri || '-'}</div>
+						<div class={INSPECT_K}>PKCE &amp; Scope</div>
+						<div class={INSPECT_V}>
 							PKCE: {oauthPayload.pkceMethod || 'S256'} Verified &middot; Scope: {oauthPayload.scope ||
 								'mcp:tools'}
 						</div>
-						<div class="inspect-k">Source IP</div>
-						<div class="inspect-v mono">{oauthPayload.sourceIp || '-'}</div>
-						<div class="inspect-k">Token Policy</div>
-						<div class="inspect-v mono">
+						<div class={INSPECT_K}>Source IP</div>
+						<div class={INSPECT_V}>{oauthPayload.sourceIp || '-'}</div>
+						<div class={INSPECT_K}>Token Policy</div>
+						<div class={INSPECT_V}>
 							Access {oauthPayload.accessTokenTtlHours ?? 24}h &middot; Refresh {oauthPayload.refreshTokenTtlDays ??
 								30}d (Auto-Rotate)
 						</div>
 					</div>
 				{/if}
 
-				<div class="approval-footer">
+				<div class="flex flex-col gap-2 px-3.5 py-2.5">
 					<input
 						type="text"
-						class="input w-full"
+						class="{INPUT_BASE} w-full"
 						placeholder={item.tool === 'oauth_authorize'
 							? 'Optional rejection note...'
 							: 'Rejection reason / correction guidance for MCP client (optional)...'}
@@ -322,11 +375,13 @@
 						oninput={(e) => store.setApprovalDraft(item.id, { reason: e.currentTarget.value })}
 					/>
 
-					<div class="approval-actions">
-						<div class="approval-btn-group">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div
+							class="flex flex-wrap items-center gap-1.5 [&>button]:max-[480px]:max-w-full [&>button]:max-[480px]:text-center [&>button]:max-[480px]:whitespace-normal"
+						>
 							<button
 								type="button"
-								class="btn btn-emerald"
+								class={BTN_EMERALD}
 								disabled={resolving}
 								onclick={() => store.resolveApproval(item.id, 'once', null, getReason(item))}
 							>
@@ -336,7 +391,7 @@
 							{#if canApproveForSession(item)}
 								<button
 									type="button"
-									class="btn btn-teal"
+									class={BTN_TEAL}
 									disabled={resolving}
 									onclick={() =>
 										store.resolveApproval(
@@ -349,7 +404,7 @@
 									Approve for Session
 								</button>
 								<select
-									class="select"
+									class="{SELECT_BASE} max-[480px]:w-full"
 									aria-label="Session approval scope"
 									value={getSelectedScope(item)}
 									onchange={(e) => store.setApprovalDraft(item.id, { scope: e.currentTarget.value })}
@@ -363,7 +418,7 @@
 
 						<button
 							type="button"
-							class="btn btn-rose"
+							class={BTN_ROSE}
 							disabled={resolving}
 							onclick={() => store.resolveApproval(item.id, 'reject', null, getReason(item))}
 						>

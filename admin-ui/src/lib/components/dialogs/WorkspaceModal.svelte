@@ -3,6 +3,19 @@
 	import type { Attachment } from 'svelte/attachments';
 	import type { AdminConsoleStore } from '../../state/console.svelte';
 	import type { AutoApproveOverride, WorkspacePolicy } from '../../types/admin';
+	import {
+		BTN_DEFAULT,
+		BTN_TEAL,
+		BTN_XS_ICON,
+		DIALOG_BASE,
+		DLG_BODY,
+		DLG_FTR,
+		DLG_HDR,
+		FIELD_LABEL,
+		FORM_ERROR,
+		INPUT_BASE,
+		SELECT_BASE
+	} from '../../ui/styles';
 	import { dedupeStrings, isValidAlias, validateRootPath } from '../../utils/format';
 
 	let { store }: { store: AdminConsoleStore } = $props();
@@ -106,19 +119,20 @@
 {#if store.workspaceModalOpen}
 	<dialog
 		id="dlg-workspace"
+		class={DIALOG_BASE}
 		aria-labelledby="ws-dlg-title"
 		{@attach mountDialog}
 		onclose={() => store.closeWorkspaceModal()}
 	>
 		<form id="ws-form" method="dialog" novalidate onsubmit={handleSubmit}>
-			<div class="dlg-hdr">
+			<div class={DLG_HDR}>
 				<span id="ws-dlg-title">
 					{editing ? `Edit Workspace: ${editing.alias}` : 'Add Workspace'}
 				</span>
 				<button
 					id="btn-ws-close-x"
 					type="button"
-					class="btn btn-xs btn-icon"
+					class={BTN_XS_ICON}
 					aria-label="Close workspace modal"
 					onclick={closeDialog}
 				>
@@ -126,17 +140,17 @@
 				</button>
 			</div>
 
-			<div class="dlg-body">
+			<div class={DLG_BODY}>
 				{#if formError}
-					<div id="ws-form-error" class="form-error">{formError}</div>
+					<div id="ws-form-error" class={FORM_ERROR}>{formError}</div>
 				{/if}
 
 				<div>
-					<label class="field-label" for="ws-alias">Logical Alias (^[a-z0-9][a-z0-9-]&#123;1,31&#125;$)</label>
+					<label class={FIELD_LABEL} for="ws-alias">Logical Alias (^[a-z0-9][a-z0-9-]&#123;1,31&#125;$)</label>
 					<input
 						id="ws-alias"
 						type="text"
-						class="input mono w-full"
+						class="{INPUT_BASE} w-full font-mono"
 						placeholder="e.g. my-app"
 						required
 						disabled={isEditMode}
@@ -145,28 +159,28 @@
 				</div>
 
 				<div>
-					<label class="field-label" for="ws-root-path">Local Root Path</label>
+					<label class={FIELD_LABEL} for="ws-root-path">Local Root Path</label>
 					<input
 						id="ws-root-path"
 						type="text"
-						class="input mono w-full"
+						class="{INPUT_BASE} w-full font-mono"
 						placeholder="e.g. C:\Projects\my-app"
 						required
 						bind:value={rootPath}
 					/>
 				</div>
 
-				<div class="dlg-grid-2">
+				<div class="grid grid-cols-1 gap-2.5 min-[481px]:grid-cols-2">
 					<div>
-						<label class="field-label" for="ws-policy">Policy</label>
-						<select id="ws-policy" class="select w-full" bind:value={policy}>
+						<label class={FIELD_LABEL} for="ws-policy">Policy</label>
+						<select id="ws-policy" class="{SELECT_BASE} w-full" bind:value={policy}>
 							<option value="AskApprove">AskApprove</option>
 							<option value="ReadOnly">ReadOnly</option>
 						</select>
 					</div>
 					<div>
-						<label class="field-label" for="ws-auto-override">Auto-Approve Override</label>
-						<select id="ws-auto-override" class="select w-full" bind:value={autoApproveOverride}>
+						<label class={FIELD_LABEL} for="ws-auto-override">Auto-Approve Override</label>
+						<select id="ws-auto-override" class="{SELECT_BASE} w-full" bind:value={autoApproveOverride}>
 							<option value="FollowGlobal">FollowGlobal</option>
 							<option value="AlwaysAsk">AlwaysAsk</option>
 							<option value="Safe">Safe</option>
@@ -175,8 +189,8 @@
 				</div>
 
 				<div>
-					<label class="field-label" for="ws-branches">Protected Branches (comma-separated)</label>
-					<input id="ws-branches" type="text" class="input mono w-full" bind:value={branchesText} />
+					<label class={FIELD_LABEL} for="ws-branches">Protected Branches (comma-separated)</label>
+					<input id="ws-branches" type="text" class="{INPUT_BASE} w-full font-mono" bind:value={branchesText} />
 				</div>
 
 				<label class="flex cursor-pointer items-center gap-2 text-xs">
@@ -185,16 +199,16 @@
 				</label>
 			</div>
 
-			<div class="dlg-ftr">
+			<div class={DLG_FTR}>
 				<button
 					id="btn-ws-cancel"
 					type="button"
-					class="btn"
+					class={BTN_DEFAULT}
 					onclick={closeDialog}
 				>
 					Cancel
 				</button>
-				<button id="btn-ws-save" type="submit" class="btn btn-teal" disabled={saving}>
+				<button id="btn-ws-save" type="submit" class={BTN_TEAL} disabled={saving}>
 					Save Workspace
 				</button>
 			</div>
