@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 	import { page } from '$app/state';
 	import {
 		CHANGELOG_CATEGORY_STYLES,
@@ -10,11 +10,11 @@
 		parseInlineCode,
 		type ChangelogCategory,
 		type ChangelogFilter
-	} from '$lib/changelog';
-	import SeoHead from '$lib/components/SeoHead.svelte';
-	import { EXTERNAL_LINKS } from '$lib/constants';
-	import { buildChangelogJsonLd } from '$lib/seo';
-	import { appState } from '$lib/state.svelte';
+	} from '#lib/changelog.ts';
+	import SeoHead from '#lib/components/SeoHead.svelte';
+	import { EXTERNAL_LINKS } from '#lib/constants.ts';
+	import { buildChangelogJsonLd } from '#lib/seo.ts';
+	import { appState } from '#lib/state.svelte.ts';
 	import {
 		BTN_DEFAULT,
 		BTN_PRIMARY,
@@ -30,7 +30,7 @@
 		PILL_TEAL,
 		pillToneClass,
 		SECTION_KICKER
-	} from '$lib/ui/styles';
+	} from '#lib/ui/styles.ts';
 
 	const VISIBLE_RELEASES_DEFAULT = 6;
 

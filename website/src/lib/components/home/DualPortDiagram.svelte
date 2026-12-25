@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { appState } from '$lib/state.svelte';
+	import { appState } from '#lib/state.svelte.ts';
 	import {
 		CONTAINER,
 		PILL_AMBER,
@@ -12,7 +12,7 @@
 		SECTION_HEAD,
 		SECTION_KICKER,
 		SECTION_TITLE
-	} from '$lib/ui/styles';
+	} from '#lib/ui/styles.ts';
 
 	const ARCH_NODE =
 		'flex min-w-0 max-w-full flex-col gap-2.5 rounded-xl border border-slate-300 bg-white p-[18px] dark:border-zinc-700 dark:bg-obsidian-surface';

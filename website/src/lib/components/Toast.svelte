@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { appState } from '$lib/state.svelte';
-	import { CARD_SHADOW } from '$lib/ui/styles';
+	import { appState } from '#lib/state.svelte.ts';
+	import { CARD_SHADOW } from '#lib/ui/styles.ts';
 </script>
 
 {#if appState.toastMessage}

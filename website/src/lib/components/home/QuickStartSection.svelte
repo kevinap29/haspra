@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { QUICKSTART_STEPS } from '$lib/i18n';
-	import { appState } from '$lib/state.svelte';
+	import { QUICKSTART_STEPS } from '#lib/i18n.ts';
+	import { appState } from '#lib/state.svelte.ts';
 	import {
 		BTN_SM,
 		CONTAINER,
@@ -9,7 +9,7 @@
 		SECTION_HEAD,
 		SECTION_KICKER,
 		SECTION_TITLE
-	} from '$lib/ui/styles';
+	} from '#lib/ui/styles.ts';
 </script>
 
 <div class={SECTION}>

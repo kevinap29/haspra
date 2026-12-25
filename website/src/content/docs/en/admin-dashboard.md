@@ -36,7 +36,7 @@ keywords:
 ---
 
 <script>
-	import Callout from '$lib/components/Callout.svelte';
+	import Callout from '#lib/components/Callout.svelte';
 </script>
 
 ## Live Approval Queue, Shortcuts & Desktop Alerts {#approval-queue}

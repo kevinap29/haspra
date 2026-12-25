@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
 	import { page } from '$app/state';
-	import { APP_VERSION, DEFAULT_DOC_SLUG, EXTERNAL_LINKS } from '$lib/constants';
-	import { I18N, type Lang } from '$lib/i18n';
-	import { appState } from '$lib/state.svelte';
+	import { APP_VERSION, DEFAULT_DOC_SLUG, EXTERNAL_LINKS } from '#lib/constants.ts';
+	import { I18N, type Lang } from '#lib/i18n.ts';
+	import { changelogHref, demoHref, docHref, homeHref } from '#lib/paths.ts';
+	import { appState } from '#lib/state.svelte.ts';
 	import {
 		BTN_DEFAULT,
 		BTN_ICON,
@@ -13,7 +13,7 @@
 		CONTAINER,
 		KBD_BADGE,
 		PILL_TEAL
-	} from '$lib/ui/styles';
+	} from '#lib/ui/styles.ts';
 	import BrandLogo from './BrandLogo.svelte';
 
 	let activeSection = $derived.by<'home' | 'docs' | 'changelog' | 'demo'>(() => {
@@ -32,7 +32,7 @@
 
 	let t = $derived(I18N[activeLang]);
 
-	let docsHref = $derived(`${base}/${activeLang}/docs/${DEFAULT_DOC_SLUG}/`);
+	let docsHref = $derived(docHref(activeLang, DEFAULT_DOC_SLUG));
 
 	$effect(() => {
 		// Close mobile menu drawer whenever route pathname changes
@@ -52,8 +52,8 @@
 		const routeLang = page.params.lang;
 		if (routeLang === 'en' || routeLang === 'id') {
 			const slug = page.params.slug ?? DEFAULT_DOC_SLUG;
-			const hash = page.url.hash ?? '';
-			await goto(`${base}/${nextLang}/docs/${slug}/${hash}`, { keepFocus: true });
+			const headingId = page.url.hash.replace(/^#/, '') || null;
+			await goto(docHref(nextLang, slug, headingId), { reset: false });
 		}
 	}
 
@@ -80,7 +80,7 @@
 		<div class="flex min-w-0 items-center gap-3 sm:gap-5">
 			<div class="flex min-w-0 items-center gap-2">
 				<a
-					href="{base}/"
+					href={homeHref()}
 					class="flex shrink-0 items-center gap-2 text-[16px] font-bold tracking-[-0.02em] text-slate-900 dark:text-zinc-100"
 					aria-label="Haspra Home"
 				>
@@ -88,7 +88,7 @@
 					<span>Haspra</span>
 				</a>
 				<a
-					href="{base}/changelog/"
+					href={changelogHref()}
 					class="{PILL_TEAL} hidden font-mono tabular-nums transition-colors hover:border-teal-400 hover:bg-teal-500/20 sm:inline-flex"
 					aria-label={`Haspra Changelog ${APP_VERSION}`}
 				>
@@ -98,7 +98,7 @@
 
 			<nav class="hidden items-center gap-1 lg:flex" aria-label="Primary Views">
 				<a
-					href="{base}/"
+					href={homeHref()}
 					class="{NAV_TAB_BASE} {activeSection === 'home' ? NAV_TAB_ACTIVE : NAV_TAB_IDLE}"
 					aria-current={activeSection === 'home' ? 'page' : undefined}
 				>
@@ -112,14 +112,14 @@
 					{t.navDocs}
 				</a>
 				<a
-					href="{base}/changelog/"
+					href={changelogHref()}
 					class="{NAV_TAB_BASE} {activeSection === 'changelog' ? NAV_TAB_ACTIVE : NAV_TAB_IDLE}"
 					aria-current={activeSection === 'changelog' ? 'page' : undefined}
 				>
 					{t.navChangelog}
 				</a>
 				<a
-					href="{base}/demo/"
+					href={demoHref()}
 					class="{NAV_TAB_BASE} {activeSection === 'demo' ? NAV_TAB_ACTIVE : NAV_TAB_IDLE}"
 					aria-current={activeSection === 'demo' ? 'page' : undefined}
 				>
@@ -323,7 +323,7 @@
 		>
 			<div class="flex items-center justify-between gap-2">
 				<a
-					href="{base}/"
+					href={homeHref()}
 					class="flex items-center gap-2 text-base font-bold tracking-[-0.02em] text-slate-900 dark:text-zinc-100"
 					onclick={() => (appState.mobileMenuOpen = false)}
 				>
@@ -331,7 +331,7 @@
 					<span>Haspra</span>
 				</a>
 				<a
-					href="{base}/changelog/"
+					href={changelogHref()}
 					class="{PILL_TEAL} font-mono tabular-nums"
 					aria-label={`Haspra Changelog ${APP_VERSION}`}
 					onclick={() => (appState.mobileMenuOpen = false)}
@@ -342,7 +342,7 @@
 
 			<div class="flex flex-col gap-2">
 				<a
-					href="{base}/"
+					href={homeHref()}
 					class={activeSection === 'home' ? BTN_PRIMARY : BTN_DEFAULT}
 					aria-current={activeSection === 'home' ? 'page' : undefined}
 					onclick={() => (appState.mobileMenuOpen = false)}
@@ -358,7 +358,7 @@
 					{t.navDocs}
 				</a>
 				<a
-					href="{base}/changelog/"
+					href={changelogHref()}
 					class={activeSection === 'changelog' ? BTN_PRIMARY : BTN_DEFAULT}
 					aria-current={activeSection === 'changelog' ? 'page' : undefined}
 					onclick={() => (appState.mobileMenuOpen = false)}
@@ -366,7 +366,7 @@
 					{t.navChangelog}
 				</a>
 				<a
-					href="{base}/demo/"
+					href={demoHref()}
 					class={activeSection === 'demo' ? BTN_PRIMARY : BTN_DEFAULT}
 					aria-current={activeSection === 'demo' ? 'page' : undefined}
 					onclick={() => (appState.mobileMenuOpen = false)}

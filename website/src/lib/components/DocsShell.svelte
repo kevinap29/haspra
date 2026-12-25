@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { base } from '$app/paths';
-	import { getSidebarGroups, type DocHeading, type ResolvedDocPage } from '$lib/docs';
-	import { I18N } from '$lib/i18n';
-	import { appState } from '$lib/state.svelte';
-	import { BTN_SM, CONTAINER } from '$lib/ui/styles';
+	import { getSidebarGroups, type DocHeading, type ResolvedDocPage } from '#lib/docs.ts';
+	import { I18N } from '#lib/i18n.ts';
+	import { docHref } from '#lib/paths.ts';
+	import { appState } from '#lib/state.svelte.ts';
+	import { BTN_SM, CONTAINER } from '#lib/ui/styles.ts';
 
 	interface Props {
 		doc: ResolvedDocPage;
@@ -190,7 +190,7 @@
 								{#each group.items as item (item.slug)}
 									<li>
 										<a
-											href="{base}/{doc.lang}/docs/{item.slug}/"
+											href={docHref(doc.lang, item.slug)}
 											class="block w-full rounded-md px-2.5 py-[7px] text-left text-[13px] transition-colors {item.slug ===
 											doc.slug
 												? 'bg-teal-500/14 font-semibold text-teal-600 dark:text-teal-400'
@@ -238,7 +238,7 @@
 				>
 					{#if doc.prev}
 						<a
-							href="{base}/{doc.lang}/docs/{doc.prev.slug}/"
+							href={docHref(doc.lang, doc.prev.slug)}
 							class="flex min-w-0 flex-col gap-1 rounded-xl border border-slate-300 bg-slate-100 px-4 py-3.5 text-left break-words transition-colors hover:border-slate-400 hover:bg-slate-200 dark:border-zinc-700 dark:bg-obsidian-elevated dark:hover:border-zinc-500 dark:hover:bg-obsidian-hover"
 						>
 							<span class="text-[11.5px] font-semibold text-slate-500 dark:text-zinc-500">
@@ -252,7 +252,7 @@
 
 					{#if doc.next}
 						<a
-							href="{base}/{doc.lang}/docs/{doc.next.slug}/"
+							href={docHref(doc.lang, doc.next.slug)}
 							class="flex min-w-0 flex-col items-end gap-1 rounded-xl border border-teal-500/40 bg-slate-100 px-4 py-3.5 text-right break-words transition-colors hover:border-teal-400 hover:bg-slate-200 dark:bg-obsidian-elevated dark:hover:bg-obsidian-hover {!doc.prev
 								? 'sm:col-start-2'
 								: ''}"

@@ -1,17 +1,19 @@
 <script lang="ts">
-	import { browser } from '$app/environment';
+	import { browser } from '$app/env';
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
-	import SeoHead from '$lib/components/SeoHead.svelte';
-	import { DEFAULT_DOC_SLUG } from '$lib/constants';
-	import { appState } from '$lib/state.svelte';
-	import { BTN_DEFAULT, BTN_PRIMARY, SECTION_DESC, SECTION_TITLE } from '$lib/ui/styles';
+	import SeoHead from '#lib/components/SeoHead.svelte';
+	import { DEFAULT_DOC_SLUG } from '#lib/constants.ts';
+	import { docHref } from '#lib/paths.ts';
+	import { appState } from '#lib/state.svelte.ts';
+	import { BTN_DEFAULT, BTN_PRIMARY, SECTION_DESC, SECTION_TITLE } from '#lib/ui/styles.ts';
 
-	let targetUrl = $derived(`${base}/${appState.lang}/docs/${DEFAULT_DOC_SLUG}/`);
+	let targetUrl = $derived(docHref(appState.lang, DEFAULT_DOC_SLUG));
+	let enDocsHref = $derived(docHref('en', DEFAULT_DOC_SLUG));
+	let idDocsHref = $derived(docHref('id', DEFAULT_DOC_SLUG));
 
 	$effect(() => {
 		if (!browser) return;
-		void goto(targetUrl, { replaceState: true });
+		void goto(targetUrl, { replace: true });
 	});
 </script>
 
@@ -23,7 +25,7 @@
 />
 
 <svelte:head>
-	<meta http-equiv="refresh" content="0;url={base}/en/docs/{DEFAULT_DOC_SLUG}/" />
+	<meta http-equiv="refresh" content="0;url={enDocsHref}" />
 </svelte:head>
 
 <section class="py-14 sm:py-20">
@@ -31,8 +33,8 @@
 		<h1 class={SECTION_TITLE}>{appState.t.navDocs}</h1>
 		<p class="{SECTION_DESC} mb-5">Redirecting to Haspra Documentation...</p>
 		<div class="flex flex-wrap justify-center gap-3">
-			<a href="{base}/en/docs/{DEFAULT_DOC_SLUG}/" class={BTN_PRIMARY}>Documentation (EN)</a>
-			<a href="{base}/id/docs/{DEFAULT_DOC_SLUG}/" class={BTN_DEFAULT}>Dokumentasi (ID)</a>
+			<a href={enDocsHref} class={BTN_PRIMARY}>Documentation (EN)</a>
+			<a href={idDocsHref} class={BTN_DEFAULT}>Dokumentasi (ID)</a>
 		</div>
 	</div>
 </section>

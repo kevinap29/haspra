@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { base } from '$app/paths';
-	import { DEFAULT_DOC_SLUG, INSTALL_CMDS } from '$lib/constants';
-	import { appState } from '$lib/state.svelte';
+	import { DEFAULT_DOC_SLUG, INSTALL_CMDS } from '#lib/constants.ts';
+	import { demoHref, docHref } from '#lib/paths.ts';
+	import { appState } from '#lib/state.svelte.ts';
 	import {
 		BTN_DEFAULT,
 		BTN_PRIMARY,
@@ -14,7 +14,7 @@
 		PILL_EMERALD,
 		PILL_ROSE,
 		PILL_TEAL
-	} from '$lib/ui/styles';
+	} from '#lib/ui/styles.ts';
 
 	type OsTab = 'win' | 'unix';
 	type PreviewStatus = 'pending' | 'allowed' | 'rejected';
@@ -120,8 +120,8 @@
 			</div>
 
 			<div class="flex flex-wrap items-center gap-3">
-				<a href="{base}/demo/" class={BTN_PRIMARY}>{appState.t.heroDemoCta}</a>
-				<a href="{base}/{appState.lang}/docs/{DEFAULT_DOC_SLUG}/" class={BTN_DEFAULT}>
+				<a href={demoHref()} class={BTN_PRIMARY}>{appState.t.heroDemoCta}</a>
+				<a href={docHref(appState.lang, DEFAULT_DOC_SLUG)} class={BTN_DEFAULT}>
 					{appState.t.heroDocsCta}
 				</a>
 			</div>

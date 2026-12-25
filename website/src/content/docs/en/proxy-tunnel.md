@@ -26,7 +26,7 @@ keywords:
 ---
 
 <script>
-	import Callout from '$lib/components/Callout.svelte';
+	import Callout from '#lib/components/Callout.svelte';
 </script>
 
 <Callout tone="warn" title="Never Expose Port :5101">

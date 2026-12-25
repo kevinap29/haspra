@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { GATES_DATA } from '$lib/i18n';
-	import { appState } from '$lib/state.svelte';
+	import { GATES_DATA } from '#lib/i18n.ts';
+	import { appState } from '#lib/state.svelte.ts';
 	import {
 		CONTAINER,
 		pillToneClass,
@@ -9,7 +9,7 @@
 		SECTION_HEAD,
 		SECTION_KICKER,
 		SECTION_TITLE
-	} from '$lib/ui/styles';
+	} from '#lib/ui/styles.ts';
 </script>
 
 <div class={SECTION}>

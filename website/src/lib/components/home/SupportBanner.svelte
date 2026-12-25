@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { EXTERNAL_LINKS } from '$lib/constants';
-	import { appState } from '$lib/state.svelte';
-	import { BTN_KOFI, BTN_TRAKTEER, CARD_SHADOW, CONTAINER, PILL_TEAL } from '$lib/ui/styles';
+	import { EXTERNAL_LINKS } from '#lib/constants.ts';
+	import { appState } from '#lib/state.svelte.ts';
+	import { BTN_KOFI, BTN_TRAKTEER, CARD_SHADOW, CONTAINER, PILL_TEAL } from '#lib/ui/styles.ts';
 </script>
 
 <div class="py-11 sm:py-16">

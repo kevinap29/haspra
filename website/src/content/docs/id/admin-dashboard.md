@@ -36,7 +36,7 @@ keywords:
 ---
 
 <script>
-	import Callout from '$lib/components/Callout.svelte';
+	import Callout from '#lib/components/Callout.svelte';
 </script>
 
 ## Antrean Approval, Pintasan Keyboard & Desktop Alerts {#approval-queue}

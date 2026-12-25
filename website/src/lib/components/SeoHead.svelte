@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { OG_IMAGE_URL, SITE_NAME } from '$lib/constants';
-	import type { Lang } from '$lib/i18n';
-	import { toAbsoluteSiteUrl, type SeoAlternates } from '$lib/seo';
+	import { OG_IMAGE_URL, SITE_NAME } from '#lib/constants.ts';
+	import type { Lang } from '#lib/i18n.ts';
+	import { toAbsoluteSiteUrl, type SeoAlternates } from '#lib/seo.ts';
 
 	interface Props {
 		title: string;

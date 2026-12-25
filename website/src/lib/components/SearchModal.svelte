@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
-	import { searchDocs, type SearchMatch } from '$lib/docs';
-	import { appState } from '$lib/state.svelte';
-	import { BTN_SM, KBD_BADGE, MODAL_DIALOG } from '$lib/ui/styles';
+	import { searchDocs, type SearchMatch } from '#lib/docs.ts';
+	import { docHref } from '#lib/paths.ts';
+	import { appState } from '#lib/state.svelte.ts';
+	import { BTN_SM, KBD_BADGE, MODAL_DIALOG } from '#lib/ui/styles.ts';
 
 	let dialogEl: HTMLDialogElement | undefined = $state();
 	let inputEl: HTMLInputElement | undefined = $state();
@@ -89,8 +89,7 @@
 
 	async function selectMatch(match: SearchMatch) {
 		handleClose();
-		const hash = match.headingId ? `#${match.headingId}` : '';
-		await goto(`${base}/${appState.lang}/docs/${match.slug}/${hash}`);
+		await goto(docHref(appState.lang, match.slug, match.headingId));
 		if (match.headingId) {
 			const target = document.getElementById(match.headingId);
 			target?.scrollIntoView({ behavior: 'smooth' });

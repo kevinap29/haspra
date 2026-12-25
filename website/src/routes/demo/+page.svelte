@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { base } from '$app/paths';
-	import SeoHead from '$lib/components/SeoHead.svelte';
-	import { buildWebApplicationJsonLd } from '$lib/seo';
-	import { appState } from '$lib/state.svelte';
-	import { BTN_PRIMARY, CARD_SHADOW, CONTAINER, PILL_EMERALD, PILL_TEAL } from '$lib/ui/styles';
+	import SeoHead from '#lib/components/SeoHead.svelte';
+	import { demoAssetHref } from '#lib/paths.ts';
+	import { buildWebApplicationJsonLd } from '#lib/seo.ts';
+	import { appState } from '#lib/state.svelte.ts';
+	import { BTN_PRIMARY, CARD_SHADOW, CONTAINER, PILL_EMERALD, PILL_TEAL } from '#lib/ui/styles.ts';
 
 	const demoJsonLd = buildWebApplicationJsonLd();
+	let demoHtmlUrl = $derived(demoAssetHref());
 </script>
 
 <SeoHead
@@ -35,7 +36,7 @@
 				</p>
 			</div>
 			<a
-				href="{base}/demo.html"
+				href={demoHtmlUrl}
 				target="_blank"
 				rel="noopener noreferrer"
 				class="{BTN_PRIMARY} w-full text-center whitespace-normal sm:w-auto sm:whitespace-nowrap"
@@ -64,7 +65,7 @@
 			</div>
 			<iframe
 				class="block h-[70vh] min-h-[520px] w-full border-0 bg-obsidian-canvas sm:h-[calc(100vh-155px)] sm:min-h-[760px]"
-				src="{base}/demo.html"
+				src={demoHtmlUrl}
 				title="Haspra Admin Dashboard Interactive Simulator"
 			></iframe>
 			<div
@@ -72,7 +73,7 @@
 			>
 				<span>{appState.t.demoFallback}</span>
 				<a
-					href="{base}/demo.html"
+					href={demoHtmlUrl}
 					target="_blank"
 					rel="noopener noreferrer"
 					class="font-mono text-teal-600 hover:underline dark:text-teal-400"

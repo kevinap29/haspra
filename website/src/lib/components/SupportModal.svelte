@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { EXTERNAL_LINKS } from '$lib/constants';
-	import { appState } from '$lib/state.svelte';
-	import { BTN_KOFI, BTN_SM, BTN_TRAKTEER, MODAL_DIALOG } from '$lib/ui/styles';
+	import { EXTERNAL_LINKS } from '#lib/constants.ts';
+	import { appState } from '#lib/state.svelte.ts';
+	import { BTN_KOFI, BTN_SM, BTN_TRAKTEER, MODAL_DIALOG } from '#lib/ui/styles.ts';
 
 	let dialogEl: HTMLDialogElement | undefined = $state();
 

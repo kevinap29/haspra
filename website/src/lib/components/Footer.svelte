@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { base } from '$app/paths';
 	import { page } from '$app/state';
-	import { APP_VERSION, DEFAULT_DOC_SLUG, EXTERNAL_LINKS } from '$lib/constants';
-	import { I18N, type Lang } from '$lib/i18n';
-	import { appState } from '$lib/state.svelte';
-	import { CONTAINER, PILL_TEAL } from '$lib/ui/styles';
+	import { APP_VERSION, DEFAULT_DOC_SLUG, EXTERNAL_LINKS } from '#lib/constants.ts';
+	import { I18N, type Lang } from '#lib/i18n.ts';
+	import { changelogHref, demoHref, docHref } from '#lib/paths.ts';
+	import { appState } from '#lib/state.svelte.ts';
+	import { CONTAINER, PILL_TEAL } from '#lib/ui/styles.ts';
 	import BrandLogo from './BrandLogo.svelte';
 
 	let activeLang = $derived<Lang>(
@@ -27,7 +27,7 @@
 				<div class="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-zinc-100">
 					<span>Haspra</span>
 					<a
-						href="{base}/changelog/"
+						href={changelogHref()}
 						class="{PILL_TEAL} px-[7px] py-px font-mono text-[10.5px] tabular-nums transition-colors hover:border-teal-400 hover:bg-teal-500/20"
 						aria-label={`Haspra Changelog ${APP_VERSION}`}
 					>
@@ -41,21 +41,21 @@
 		<div class="flex flex-wrap items-center gap-x-4 gap-y-2.5">
 			<div class="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
 				<a
-					href="{base}/en/docs/{DEFAULT_DOC_SLUG}/"
+					href={docHref('en', DEFAULT_DOC_SLUG)}
 					class={FOOTER_LINK}
 					onclick={() => appState.setLang('en')}
 				>
 					Docs (EN)
 				</a>
 				<a
-					href="{base}/id/docs/{DEFAULT_DOC_SLUG}/"
+					href={docHref('id', DEFAULT_DOC_SLUG)}
 					class={FOOTER_LINK}
 					onclick={() => appState.setLang('id')}
 				>
 					Docs (ID)
 				</a>
-				<a href="{base}/changelog/" class={FOOTER_LINK}>{t.navChangelog}</a>
-				<a href="{base}/demo/" class={FOOTER_LINK}>{t.navDemo}</a>
+				<a href={changelogHref()} class={FOOTER_LINK}>{t.navChangelog}</a>
+				<a href={demoHref()} class={FOOTER_LINK}>{t.navDemo}</a>
 			</div>
 
 			<span class={GROUP_DIVIDER} aria-hidden="true"></span>

@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
-import { DEFAULT_DOC_SLUG } from '$lib/constants';
-import { getDocPage } from '$lib/docs';
+import { DEFAULT_DOC_SLUG } from '#lib/constants.ts';
+import { getDocPage } from '#lib/docs.ts';
 import type { EntryGenerator, PageLoad } from './$types';
 
 export const entries: EntryGenerator = () => [{ lang: 'en' }, { lang: 'id' }];

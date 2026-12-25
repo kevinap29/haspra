@@ -1,6 +1,6 @@
-import { browser } from '$app/environment';
-import { STORAGE_KEYS } from './constants';
-import { I18N, type Lang, type Theme } from './i18n';
+import { browser } from '$app/env';
+import { STORAGE_KEYS } from './constants.ts';
+import { I18N, type Lang, type Theme } from './i18n.ts';
 
 class AppState {
 	lang = $state<Lang>('en');

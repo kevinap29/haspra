@@ -1,11 +1,11 @@
 <script lang="ts">
-	import DocsShell from '$lib/components/DocsShell.svelte';
-	import SeoHead from '$lib/components/SeoHead.svelte';
+	import DocsShell from '#lib/components/DocsShell.svelte';
+	import SeoHead from '#lib/components/SeoHead.svelte';
 	import {
 		buildDocBreadcrumbJsonLd,
 		buildDocTechArticleJsonLd,
 		getDocAlternates
-	} from '$lib/seo';
+	} from '#lib/seo.ts';
 	import type { PageData } from './$types';
 
 	interface Props {

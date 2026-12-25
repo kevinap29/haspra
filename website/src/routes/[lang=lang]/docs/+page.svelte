@@ -1,8 +1,8 @@
 <script lang="ts">
-	import DocsShell from '$lib/components/DocsShell.svelte';
-	import SeoHead from '$lib/components/SeoHead.svelte';
-	import { DEFAULT_DOC_SLUG } from '$lib/constants';
-	import { buildDocTechArticleJsonLd, getDocAlternates } from '$lib/seo';
+	import DocsShell from '#lib/components/DocsShell.svelte';
+	import SeoHead from '#lib/components/SeoHead.svelte';
+	import { DEFAULT_DOC_SLUG } from '#lib/constants.ts';
+	import { buildDocTechArticleJsonLd, getDocAlternates } from '#lib/seo.ts';
 	import type { PageData } from './$types';
 
 	interface Props {
