@@ -5,6 +5,14 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.8] - 2026-12-25
+
+### Security
+- **Atomic `0600` creation mode & fail-closed permissions on Unix (`UnixFileModeSecretProtector`):** Replaced post-write `File.SetUnixFileMode` + empty `catch { }` blocks in `src/Haspra.Security/SecretProtectors.cs` with atomic `FileStreamOptions.UnixCreateMode = 0600` (guarded by `!OperatingSystem.IsWindows()`), `Directory.CreateDirectory(dir, 0700)`, and fail-closed `File.SetUnixFileMode` re-enforcement to eliminate the umask race window when writing `secrets.dat` on Linux/macOS.
+
+### Changed
+- **Expanded automated test suite & `v1.0.8` release metadata sync:** Added regression test `UnixFileModeSecretProtector_WritesAtomically_AndEnforces0600OnUnix` in `tests/Haspra.Tests/AuthAndCliTests.cs` (expanding the automated suite to **632/632** passing tests) and synced `v1.0.8` version metadata (`HaspraVersion.FallbackVersion`, `admin-ui`, `website`, static demo) and the bilingual `/changelog` catalog.
+
 ## [1.0.7] - 2026-12-24
 
 ### Security
@@ -135,6 +143,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.0.8]: https://github.com/kevinap29/haspra/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/kevinap29/haspra/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/kevinap29/haspra/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/kevinap29/haspra/compare/v1.0.4...v1.0.5

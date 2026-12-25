@@ -48,11 +48,59 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.0.8',
+		version: 'v1.0.8',
+		date: '2026-12-25',
+		tests: '632/632',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.8`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.7...v1.0.8`,
+		compareLabel: 'v1.0.7...v1.0.8',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.0.8/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Atomic Unix 0600 Secret Protection & Fail-Closed File Permissions',
+			id: 'Perlindungan Secret Unix 0600 Atomik & Izin File Fail-Closed'
+		},
+		groups: [
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: 'Atomic `0600` creation mode & fail-closed permissions on Unix (`UnixFileModeSecretProtector`):',
+							id: 'Mode pembuatan file `0600` atomik & izin fail-closed di Unix (`UnixFileModeSecretProtector`):'
+						},
+						text: {
+							en: 'Replaced post-write `File.SetUnixFileMode` and empty `catch { }` blocks in `src/Haspra.Security/SecretProtectors.cs` with atomic `FileStreamOptions.UnixCreateMode = 0600` (guarded by `!OperatingSystem.IsWindows()`), `Directory.CreateDirectory(dir, 0700)`, and fail-closed `File.SetUnixFileMode` re-enforcement to eliminate the umask race window when writing `secrets.dat` on Linux and macOS.',
+							id: 'Mengganti pemanggilan `File.SetUnixFileMode` pasca-tulis serta blok `catch { }` kosong di `src/Haspra.Security/SecretProtectors.cs` dengan `FileStreamOptions.UnixCreateMode = 0600` atomik (dilindungi `!OperatingSystem.IsWindows()`), `Directory.CreateDirectory(dir, 0700)`, dan penegakan ulang `File.SetUnixFileMode` fail-closed untuk menutup celah race window umask saat menulis `secrets.dat` di Linux dan macOS.'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Expanded automated test suite & `v1.0.8` release metadata sync:',
+							id: 'Perluasan suite tes otomatis & sinkronisasi metadata rilis `v1.0.8`:'
+						},
+						text: {
+							en: 'Added regression test `UnixFileModeSecretProtector_WritesAtomically_AndEnforces0600OnUnix` in `tests/Haspra.Tests/AuthAndCliTests.cs` (expanding the automated suite to `632/632` passing tests) and synced `v1.0.8` version metadata (`HaspraVersion.FallbackVersion`, `admin-ui`, `website`, static demo) and the bilingual `/changelog` catalog.',
+							id: 'Menambahkan tes regresi `UnixFileModeSecretProtector_WritesAtomically_AndEnforces0600OnUnix` pada `tests/Haspra.Tests/AuthAndCliTests.cs` (memperluas suite otomatis menjadi `632/632` tes lolos) serta menyinkronkan metadata versi `v1.0.8` (`HaspraVersion.FallbackVersion`, `admin-ui`, `website`, demo statis) dan katalog dwibahasa `/changelog`.'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.0.7',
 		version: 'v1.0.7',
 		date: '2026-12-24',
 		tests: '631/631',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.7`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.6...v1.0.7`,
 		compareLabel: 'v1.0.6...v1.0.7',
