@@ -48,11 +48,74 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.0.9',
+		version: 'v1.0.9',
+		date: '2026-12-25',
+		tests: '632/632',
+		badges: ['latest'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.9`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.8...v1.0.9`,
+		compareLabel: 'v1.0.8...v1.0.9',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.0.9/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Tailwind v4 Utility-First UI, Anti-Pileup UX & SvelteKit 3',
+			id: 'UI Utility-First Tailwind v4, UX Anti-Pileup & Upgrade SvelteKit 3'
+		},
+		groups: [
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Utility-First Tailwind CSS v4 Refactor (`admin-ui/`, `website/`):',
+							id: 'Refaktor Utility-First Tailwind CSS v4 (`admin-ui/`, `website/`):'
+						},
+						text: {
+							en: 'Migrated both the embedded Admin Console (`:5101`) and documentation site to utility-first Tailwind v4 styling.',
+							id: 'Memigrasikan Admin Console tertanam (`:5101`) dan situs dokumentasi ke styling utility-first Tailwind v4.'
+						}
+					},
+					{
+						lead: {
+							en: 'Changelog & Anti-Pileup Navigation UX:',
+							id: 'UX Changelog & Navigasi Anti-Pileup:'
+						},
+						text: {
+							en: 'Moved changelog version tags into a sticky right sidebar on desktop with a searchable dropdown on mobile, and added anti-pileup caps plus keyboard navigation across pickers and chips.',
+							id: 'Memindahkan tag versi changelog ke sidebar kanan sticky di desktop dengan dropdown pencarian di mobile, serta menambahkan batas anti-pileup dan navigasi keyboard di seluruh picker dan chip.'
+						}
+					},
+					{
+						lead: {
+							en: 'SvelteKit 3 + Vite 8 Upgrade (`website/`):',
+							id: 'Upgrade SvelteKit 3 + Vite 8 (`website/`):'
+						},
+						text: {
+							en: 'Upgraded `website/` to SvelteKit 3, Vite 8, and `@sveltejs/adapter-static` v4 with `mdsvexModuleScriptFix()` for warning-free Svelte 5 builds (`0` audit vulnerabilities, `0` build warnings).',
+							id: 'Meng-upgrade `website/` ke SvelteKit 3, Vite 8, dan `@sveltejs/adapter-static` v4 dengan `mdsvexModuleScriptFix()` untuk build Svelte 5 bebas peringatan (`0` kerentanan audit, `0` build warning).'
+						}
+					},
+					{
+						lead: {
+							en: 'EN/ID Documentation Sync:',
+							id: 'Sinkronisasi Dokumentasi EN/ID:'
+						},
+						text: {
+							en: 'Updated and deduplicated bilingual documentation covering keyboard shortcuts, active process force-stop, Global Auto-Approve modes, High-Risk manifests, OS secret protection, 8.8 KB spill pagination, and troubleshooting.',
+							id: 'Memperbarui dan mendeduplikasi dokumentasi dwibahasa yang mencakup pintasan keyboard, penghentian paksa proses aktif, mode Global Auto-Approve, manifest High-Risk, perlindungan secret OS, paginasi spill 8.8 KB, dan troubleshooting.'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.0.8',
 		version: 'v1.0.8',
 		date: '2026-12-25',
 		tests: '632/632',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.8`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.7...v1.0.8`,
 		compareLabel: 'v1.0.7...v1.0.8',

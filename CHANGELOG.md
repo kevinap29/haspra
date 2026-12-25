@@ -5,6 +5,14 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.9] - 2026-12-25
+
+### Changed
+- **Utility-First Tailwind CSS v4 Refactor (`admin-ui/`, `website/`):** Migrated both the embedded Admin Console (`:5101`) and documentation site to utility-first Tailwind v4 styling.
+- **Changelog & Anti-Pileup Navigation UX:** Moved changelog version tags into a sticky right sidebar on desktop with a searchable dropdown on mobile, and added anti-pileup caps plus keyboard navigation across pickers and chips.
+- **SvelteKit 3 + Vite 8 Upgrade (`website/`):** Upgraded `website/` to SvelteKit 3, Vite 8, and `@sveltejs/adapter-static` v4 with `mdsvexModuleScriptFix()` for warning-free Svelte 5 builds (`0` audit vulnerabilities, `0` build warnings).
+- **EN/ID Documentation Sync:** Updated and deduplicated bilingual documentation covering keyboard shortcuts, active process force-stop, Global Auto-Approve modes, High-Risk manifests, OS secret protection, 8.8 KB spill pagination, and troubleshooting.
+
 ## [1.0.8] - 2026-12-25
 
 ### Security
@@ -143,6 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.0.9]: https://github.com/kevinap29/haspra/compare/v1.0.8...v1.0.9
 [1.0.8]: https://github.com/kevinap29/haspra/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/kevinap29/haspra/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/kevinap29/haspra/compare/v1.0.5...v1.0.6
