@@ -5,6 +5,7 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { escapeSvelte, mdsvex } from 'mdsvex';
 import { createHighlighter, type Highlighter } from 'shiki';
+import type { PreprocessorGroup } from 'svelte/compiler';
 import { defineConfig } from 'vite';
 
 const SHIKI_LANGS = ['powershell', 'bash', 'yaml', 'nginx', 'json', 'ini', 'text'] as const;
@@ -186,6 +187,30 @@ function rehypeDocsEnhancer() {
 	};
 }
 
+/**
+ * Rewrites mdsvex 0.12.x's generated `<script context="module">` frontmatter wrapper
+ * to Svelte 5's `<script module>` syntax so builds stay warning-free.
+ */
+function mdsvexModuleScriptFix(): PreprocessorGroup {
+	return {
+		name: 'mdsvex-module-script-fix',
+		markup({ content, filename }) {
+			if (!filename) return;
+			const cleanFilename = filename.split('?', 1)[0];
+			if (!cleanFilename.endsWith('.md') && !cleanFilename.endsWith('.svx')) {
+				return;
+			}
+			const updated = content.replace(
+				/^(\s*)<script\s+context=["']module["']>/,
+				'$1<script module>'
+			);
+			if (updated !== content) {
+				return { code: updated };
+			}
+		}
+	};
+}
+
 const rawBasePath = process.env.BASE_PATH ?? '';
 const basePath: '' | `/${string}` = rawBasePath.startsWith('/')
 	? (rawBasePath as `/${string}`)
@@ -204,7 +229,8 @@ export default defineConfig({
 						highlighter: highlightCode
 					},
 					rehypePlugins: [rehypeDocsEnhancer]
-				})
+				}),
+				mdsvexModuleScriptFix()
 			],
 			adapter: adapter({
 				pages: 'build',
