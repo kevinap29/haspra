@@ -95,6 +95,12 @@ public sealed class WindowsDpapiSecretProtector : ISecretProtector
 
 public sealed class UnixFileModeSecretProtector : ISecretProtector
 {
+    private const UnixFileMode SecretDirMode =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    private const UnixFileMode SecretFileMode =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
     public string StorageKind => OperatingSystem.IsMacOS()
         ? "macOS File Mode 0600"
         : "Linux File Mode 0600";
@@ -107,21 +113,46 @@ public sealed class UnixFileModeSecretProtector : ISecretProtector
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(dir))
         {
-            Directory.CreateDirectory(dir);
             if (!OperatingSystem.IsWindows())
             {
-                try { File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+                Directory.CreateDirectory(dir, SecretDirMode);
+                // Re-enforce 0700 in case the directory already existed with broader permissions (fail-closed).
+                File.SetUnixFileMode(dir, SecretDirMode);
+            }
+            else
+            {
+                Directory.CreateDirectory(dir);
             }
         }
 
         var tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
-            await File.WriteAllBytesAsync(tempPath, plaintext, ct).ConfigureAwait(false);
+            var streamOptions = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = 4096,
+                Options = FileOptions.Asynchronous
+            };
             if (!OperatingSystem.IsWindows())
             {
-                try { File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+                // Atomic 0600 creation mode prevents any world-readable umask race window.
+                streamOptions.UnixCreateMode = SecretFileMode;
             }
+
+            await using (var fs = new FileStream(tempPath, streamOptions))
+            {
+                await fs.WriteAsync(plaintext, ct).ConfigureAwait(false);
+                await fs.FlushAsync(ct).ConfigureAwait(false);
+            }
+
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(tempPath, SecretFileMode);
+            }
+
             await ProtectedFileIoHelper.MoveOverwriteWithRetryAsync(tempPath, path, ct).ConfigureAwait(false);
         }
         catch

@@ -400,6 +400,34 @@ public sealed class AuthAndCliTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task UnixFileModeSecretProtector_WritesAtomically_AndEnforces0600OnUnix()
+    {
+        var protector = new UnixFileModeSecretProtector();
+        var secretDir = Path.Combine(_tempRoot, "unix-secrets");
+        var secretPath = Path.Combine(secretDir, "secrets.dat");
+        var payload1 = Encoding.UTF8.GetBytes("{\"version\":1,\"hash\":\"abc\"}");
+        var payload2 = Encoding.UTF8.GetBytes("{\"version\":2,\"hash\":\"def\"}");
+
+        await protector.WriteProtectedFileAsync(secretPath, payload1);
+        Assert.Equal(payload1, await protector.ReadProtectedFileAsync(secretPath));
+
+        // Overwrite existing file cleanly without leaving .tmp artifacts
+        await protector.WriteProtectedFileAsync(secretPath, payload2);
+        Assert.Equal(payload2, await protector.ReadProtectedFileAsync(secretPath));
+        Assert.Empty(Directory.GetFiles(secretDir, "*.tmp"));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+                File.GetUnixFileMode(secretDir));
+            Assert.Equal(
+                UnixFileMode.UserRead | UnixFileMode.UserWrite,
+                File.GetUnixFileMode(secretPath));
+        }
+    }
+
     public void Dispose()
     {
         try { if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, recursive: true); } catch { }
