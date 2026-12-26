@@ -39,6 +39,8 @@ public sealed class HaspraDbContext(DbContextOptions<HaspraDbContext> options) :
             entity.Property(e => e.DurationMs).HasColumnName("duration_ms").IsRequired();
             entity.Property(e => e.Summary).HasColumnName("summary").IsRequired();
             entity.Property(e => e.DetailsJson).HasColumnName("details_json").IsRequired();
+            entity.Property(e => e.RawBytes).HasColumnName("raw_bytes").IsRequired();
+            entity.Property(e => e.ReturnedBytes).HasColumnName("returned_bytes").IsRequired();
         });
     }
 }

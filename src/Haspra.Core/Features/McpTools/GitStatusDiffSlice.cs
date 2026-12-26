@@ -3,6 +3,7 @@ using Haspra.Core.Common;
 using Haspra.Core.Data;
 using Haspra.Core.Mediator;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace Haspra.Core.Features.McpTools;
 
@@ -49,7 +50,9 @@ public sealed class GitStatusDiffHandler(
     IWorkspacePathGuard pathGuard,
     IGitContextService gitContextService,
     ISpillCacheStore spillCacheStore,
-    IOutputRedactor outputRedactor)
+    IOutputRedactor outputRedactor,
+    IHaspraRequestContext? requestContext = null,
+    IOptions<HaspraOptions>? options = null)
     : IRequestHandler<GitStatusDiffQuery, Result<GitStatusDiffOutput>>
 {
     public async Task<Result<GitStatusDiffOutput>> HandleAsync(GitStatusDiffQuery request, CancellationToken ct = default)
@@ -84,6 +87,14 @@ public sealed class GitStatusDiffHandler(
 
         var redacted = outputRedactor.Redact(gitRes.Value!.Output);
         var budget = await spillCacheStore.ApplyBudgetAsync(redacted, ct).ConfigureAwait(false);
+
+        if (requestContext is not null)
+        {
+            requestContext.AuditRawBytes = budget.TotalBytes;
+            requestContext.AuditOutputBytes = System.Text.Encoding.UTF8.GetByteCount(budget.InlineText);
+            requestContext.AuditOutputCapBytes = options?.Value.SpillCache.MaxInlineBytes ?? 8800;
+            requestContext.AuditSpillId = budget.Truncated ? budget.SpillId : null;
+        }
 
         return Result<GitStatusDiffOutput>.Success(new GitStatusDiffOutput(
             Branch: gitRes.Value.Branch,

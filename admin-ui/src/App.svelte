@@ -16,6 +16,7 @@
 	import TopHeader from './lib/components/TopHeader.svelte';
 	import StatusBanners from './lib/components/StatusBanners.svelte';
 	import ApprovalQueue from './lib/components/ApprovalQueue.svelte';
+	import TokenSavingsCard from './lib/components/TokenSavingsCard.svelte';
 	import ActiveProcesses from './lib/components/ActiveProcesses.svelte';
 	import AuditTerminal from './lib/components/AuditTerminal.svelte';
 	import WorkspacesPanel from './lib/components/WorkspacesPanel.svelte';
@@ -45,7 +46,9 @@
 	let adminPort = $derived(store.state?.host?.adminPort ?? 5101);
 	let guardrailText = $derived(
 		store.state?.host
-			? `Guardrail: sdlc-guardrails.mjs (${store.state.host.sdlcGuardrailStatus || 'Unknown'})`
+			? store.state.host.sdlcGuardrailStatus === 'BuiltIn'
+				? 'Guardrail: Native C# (BuiltIn)'
+				: `Guardrail: sdlc-guardrails.mjs (${store.state.host.sdlcGuardrailStatus || 'Unknown'})`
 			: 'Guardrail: Loading...'
 	);
 
@@ -191,6 +194,9 @@
 					<ApprovalQueue {store} />
 				</svelte:boundary>
 				<div class="flex min-h-0 min-w-0 flex-col gap-3 xl:overflow-hidden">
+					<svelte:boundary failed={panelError} onerror={handlePanelError}>
+						<TokenSavingsCard {store} />
+					</svelte:boundary>
 					<svelte:boundary failed={panelError} onerror={handlePanelError}>
 						<ActiveProcesses {store} />
 					</svelte:boundary>

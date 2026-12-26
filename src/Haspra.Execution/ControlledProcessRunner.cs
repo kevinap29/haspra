@@ -177,11 +177,11 @@ public sealed class ControlledProcessRunner : IControlledProcessRunner
             var redactedStderr = _outputRedactor.Redact(stderrBuilder.ToString());
 
             var maxInlineBytes = _options.Value.SpillCache.MaxInlineBytes;
-            var totalInlineBytes = Encoding.UTF8.GetByteCount(redactedStdout) + Encoding.UTF8.GetByteCount(redactedStderr);
+            var totalRawBytes = Encoding.UTF8.GetByteCount(redactedStdout) + Encoding.UTF8.GetByteCount(redactedStderr);
             var truncated = captureBudget.WasTruncated;
             string? spillId = null;
 
-            if (totalInlineBytes > maxInlineBytes || captureBudget.WasTruncated)
+            if (totalRawBytes > maxInlineBytes || captureBudget.WasTruncated)
             {
                 var combinedForSpill = BuildCombinedSpillPayload(redactedStdout, redactedStderr);
                 if (Encoding.UTF8.GetByteCount(combinedForSpill) > maxInlineBytes)
@@ -203,7 +203,8 @@ public sealed class ControlledProcessRunner : IControlledProcessRunner
                 Stdout: redactedStdout,
                 Stderr: redactedStderr,
                 Truncated: truncated,
-                SpillId: spillId));
+                SpillId: spillId,
+                RawBytes: totalRawBytes));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

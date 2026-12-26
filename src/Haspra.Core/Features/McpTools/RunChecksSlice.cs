@@ -329,10 +329,12 @@ public sealed class RunChecksHandler(
             commandLabel: eval.CommandLineSummary,
             ct).ConfigureAwait(false);
 
+        var returnedBytes = Encoding.UTF8.GetByteCount(procResult.Stdout) + Encoding.UTF8.GetByteCount(procResult.Stderr);
         requestContext.AuditDecision = decision;
         requestContext.AuditDecisionReason = decisionReason;
         requestContext.AuditSpillId = procResult.SpillId;
-        requestContext.AuditOutputBytes = Encoding.UTF8.GetByteCount(procResult.Stdout) + Encoding.UTF8.GetByteCount(procResult.Stderr);
+        requestContext.AuditRawBytes = Math.Max(procResult.RawBytes, returnedBytes);
+        requestContext.AuditOutputBytes = returnedBytes;
         requestContext.AuditOutputCapBytes = options.Value.SpillCache.MaxInlineBytes;
         requestContext.AuditSummary = procResult.KilledByUser
             ? $"run_checks killed by user: {eval.CommandLineSummary}"

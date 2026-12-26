@@ -13,4 +13,6 @@ public sealed class AuditEntryEntity
     public long DurationMs { get; set; }
     public string Summary { get; set; } = string.Empty;
     public string DetailsJson { get; set; } = "{}";
+    public long RawBytes { get; set; }
+    public long ReturnedBytes { get; set; }
 }

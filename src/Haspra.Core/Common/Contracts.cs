@@ -7,6 +7,7 @@ public interface IHaspraRequestContext
     string? AuditDecisionReason { get; set; }
     string? AuditSummary { get; set; }
     IReadOnlyList<string>? AuditTouchedFiles { get; set; }
+    long? AuditRawBytes { get; set; }
     long? AuditOutputBytes { get; set; }
     long? AuditOutputCapBytes { get; set; }
     string? AuditSpillId { get; set; }
@@ -21,6 +22,7 @@ public sealed class HaspraRequestContext : IHaspraRequestContext
     public string? AuditDecisionReason { get; set; }
     public string? AuditSummary { get; set; }
     public IReadOnlyList<string>? AuditTouchedFiles { get; set; }
+    public long? AuditRawBytes { get; set; }
     public long? AuditOutputBytes { get; set; }
     public long? AuditOutputCapBytes { get; set; }
     public string? AuditSpillId { get; set; }
@@ -35,7 +37,8 @@ public sealed record AuditEntryDetailsDto(
     long? OutputCapBytes = null,
     string? SpillId = null,
     string? RejectReason = null,
-    string? Command = null);
+    string? Command = null,
+    long? RawBytes = null);
 
 public sealed record AuditEntryDto(
     string Id,
@@ -497,7 +500,8 @@ public sealed record ControlledProcessResult(
     string Stdout,
     string Stderr,
     bool Truncated,
-    string? SpillId);
+    string? SpillId,
+    long RawBytes = 0);
 
 public interface IControlledProcessRunner
 {
@@ -780,6 +784,27 @@ public sealed record WorkspaceDto(
     int GitignoreRuleCount,
     bool PathExists);
 
+public sealed record TokenSavingsToolBreakdownDto(
+    string Tool,
+    int Calls,
+    long RawBytes,
+    long ReturnedBytes,
+    long SavedBytes,
+    long EstimatedTokensSaved,
+    int SpillCount);
+
+public sealed record TokenSavingsSummaryDto(
+    int WindowDays,
+    int TotalCalls,
+    int BudgetedCalls,
+    int SpillCount,
+    long TotalRawBytes,
+    long TotalReturnedBytes,
+    long SavedBytes,
+    double SavingsPercent,
+    long EstimatedTokensSaved,
+    IReadOnlyList<TokenSavingsToolBreakdownDto> ByTool);
+
 public sealed record BootstrapStateDto(
     HostInfoDto Host,
     SystemModeDto Mode,
@@ -789,7 +814,8 @@ public sealed record BootstrapStateDto(
     IReadOnlyList<WorkspaceDto> Workspaces,
     TokenStatusDto TokenStatus,
     IReadOnlyList<string> HardGuardrails,
-    IReadOnlyList<AuditEntryDto> AuditLogs);
+    IReadOnlyList<AuditEntryDto> AuditLogs,
+    TokenSavingsSummaryDto? Telemetry = null);
 
 public sealed record AuditPruneResult(
     int DeletedByAge,

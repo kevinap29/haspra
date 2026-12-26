@@ -75,7 +75,8 @@ public sealed class BatchSearchHandler(
     ICodeSearchEngine searchEngine,
     ISpillCacheStore spillCacheStore,
     IOutputRedactor outputRedactor,
-    IOptions<HaspraOptions> options)
+    IOptions<HaspraOptions> options,
+    IHaspraRequestContext? requestContext = null)
     : IRequestHandler<BatchSearchQuery, Result<BatchSearchOutput>>
 {
     private static readonly JsonSerializerOptions CompactJsonOptions = new(JsonSerializerDefaults.Web);
@@ -115,6 +116,13 @@ public sealed class BatchSearchHandler(
         var maxInlineBytes = options.Value.SpillCache.MaxInlineBytes;
         if (envelopeBytes <= maxInlineBytes)
         {
+            if (requestContext is not null)
+            {
+                requestContext.AuditRawBytes = envelopeBytes;
+                requestContext.AuditOutputBytes = envelopeBytes;
+                requestContext.AuditOutputCapBytes = maxInlineBytes;
+            }
+
             return Result<BatchSearchOutput>.Success(fullEnvelope);
         }
 
@@ -151,12 +159,22 @@ public sealed class BatchSearchHandler(
             trimmedResults.Add(new BatchSearchResultItemDto(item.QueryIndex, fittedMatches, item.MatchCount));
         }
 
-        return Result<BatchSearchOutput>.Success(new BatchSearchOutput(
+        var truncatedEnvelope = new BatchSearchOutput(
             Results: trimmedResults,
             Truncated: true,
             SpillId: budget.SpillId,
             TotalLines: budget.TotalLines,
             TotalBytes: budget.TotalBytes,
-            Hint: spillHint));
+            Hint: spillHint);
+
+        if (requestContext is not null)
+        {
+            requestContext.AuditRawBytes = Math.Max(envelopeBytes, budget.TotalBytes);
+            requestContext.AuditOutputBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(truncatedEnvelope, CompactJsonOptions));
+            requestContext.AuditOutputCapBytes = maxInlineBytes;
+            requestContext.AuditSpillId = budget.SpillId;
+        }
+
+        return Result<BatchSearchOutput>.Success(truncatedEnvelope);
     }
 }

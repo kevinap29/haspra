@@ -54,9 +54,15 @@ haspra service status
 sudo haspra service install
 # Or rootless user systemd:
 haspra service install --user
+# Optional: diagnose local setup, or opt-in sync built-in SDLC pack to IDE clients (7 targets)
+haspra doctor
+haspra clients sync --targets detected --dry-run
+
+# Optional: run as a local stdio MCP server (zero open ports, logs strictly to stderr)
+haspra --stdio
 ```
 
-Then open **`http://127.0.0.1:5101`** locally (or via `ssh -N -L 5101:127.0.0.1:5101 user@vps`), click **`Alerts: OFF` → `Alerts: ON`** to enable native Desktop Approval Notifications, connect Gemini Web, and optionally click **`Copy Skill`** on the **Gemini Web OAuth 2.1 Connector** card to install the bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) skill in Gemini Web.
+Then open **`http://127.0.0.1:5101`** locally (or via `ssh -N -L 5101:127.0.0.1:5101 user@vps`), inspect live **Token Savings (30d)** telemetry, click **`Alerts: OFF` → `Alerts: ON`** to enable native Desktop Approval Notifications, connect Gemini Web, and optionally click **`Copy Skill`** on the **Gemini Web OAuth 2.1 Connector** card to install the bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) skill in Gemini Web.
 
 ---
 

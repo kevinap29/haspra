@@ -519,20 +519,29 @@ export class AdminConsoleStore {
 		this.sdlcModalOpen = false;
 	}
 
+	option1aBannerDismissed = $state(false);
+
 	validateSdlcBundle(path: string): Promise<SdlcBundleStatusDto> {
 		return this.client.validateSdlcBundle(path);
 	}
 
-	async saveSdlcBundle(path: string): Promise<string | null> {
+	async saveSdlcBundle(
+		path: string,
+		useBuiltInSdlcPack?: boolean | null
+	): Promise<string | null> {
 		try {
-			const res = await this.client.updateSdlcBundle(path);
+			const res = await this.client.updateSdlcBundle(path, useBuiltInSdlcPack);
 			if (this.state?.host) {
 				this.state = {
 					...this.state,
 					host: {
 						...this.state.host,
 						sdlcBundlePath: res.normalizedStoredPath || null,
-						sdlcGuardrailStatus: res.status || 'Unknown'
+						sdlcGuardrailStatus: res.status || 'Unknown',
+						useBuiltInSdlcPack:
+							res.useBuiltInSdlcPack !== undefined
+								? res.useBuiltInSdlcPack
+								: this.state.host.useBuiltInSdlcPack
 					}
 				};
 			}
@@ -540,17 +549,56 @@ export class AdminConsoleStore {
 			if (res.warning) {
 				this.toast(res.warning, 'warn');
 			} else {
-				this.toast(
-					res.normalizedStoredPath
-						? `SDLC bundle updated & applied live (${res.status})`
-						: 'SDLC bundle cleared (SilentSkip)',
-					'ok'
-				);
+				const msg =
+					res.status === 'BuiltIn'
+						? 'Built-in Embedded SDLC Pack enabled live (Zero Node.js)'
+						: res.normalizedStoredPath
+							? `SDLC bundle updated & applied live (${res.status})`
+							: 'SDLC bundle cleared (SilentSkip)';
+				this.toast(msg, 'ok');
 			}
 			return null;
 		} catch (err) {
 			return err instanceof Error ? err.message : 'Failed to save SDLC bundle path';
 		}
+	}
+
+	async enableBuiltInSdlcPack(): Promise<void> {
+		await this.withBusy('sdlc-bundle', async () => {
+			const err = await this.saveSdlcBundle('', true);
+			if (err) {
+				this.toast(err, 'error');
+			} else {
+				this.option1aBannerDismissed = true;
+			}
+		});
+	}
+
+	async keepSilentSkipSdlc(): Promise<void> {
+		await this.withBusy('sdlc-bundle', async () => {
+			const err = await this.saveSdlcBundle('', false);
+			if (err) {
+				this.toast(err, 'error');
+			} else {
+				this.option1aBannerDismissed = true;
+			}
+		});
+	}
+
+	async refreshTelemetry(days = 30): Promise<void> {
+		await this.withBusy('telemetry', async () => {
+			try {
+				const telemetry = await this.client.getTelemetry(days);
+				if (this.state) {
+					this.state = { ...this.state, telemetry };
+				}
+			} catch (err) {
+				this.toast(
+					err instanceof Error ? err.message : 'Failed to refresh token telemetry',
+					'error'
+				);
+			}
+		});
 	}
 
 	/* Tab 2: Credentials, Rotation & Gemini Web Skill */
@@ -855,9 +903,31 @@ export class AdminConsoleStore {
 				const entry = payload as AuditEntryDto;
 				if (!entry || typeof entry !== 'object') return;
 				const existing = this.state.auditLogs ?? [];
+				const isDuplicate = Boolean(entry.id && existing.some((e) => e.id === entry.id));
 				const filtered = entry.id ? existing.filter((e) => e.id !== entry.id) : existing;
 				const nextLogs = [entry, ...filtered].slice(0, 200);
-				this.state = { ...this.state, auditLogs: nextLogs };
+				let nextTelemetry = this.state.telemetry ?? null;
+				if (!isDuplicate && nextTelemetry) {
+					const ret = Math.max(0, entry.details?.outputBytes ?? 0);
+					const raw = Math.max(ret, entry.details?.rawBytes ?? ret);
+					const hasSpill = Boolean(entry.details?.spillId);
+					const totalRaw = nextTelemetry.totalRawBytes + raw;
+					const totalReturned = nextTelemetry.totalReturnedBytes + ret;
+					const saved = Math.max(0, totalRaw - totalReturned);
+					const pct = totalRaw > 0 ? Math.round((saved * 1000) / totalRaw) / 10 : 0;
+					nextTelemetry = {
+						...nextTelemetry,
+						totalCalls: nextTelemetry.totalCalls + 1,
+						budgetedCalls: nextTelemetry.budgetedCalls + (raw > 0 || ret > 0 ? 1 : 0),
+						spillCount: nextTelemetry.spillCount + (hasSpill ? 1 : 0),
+						totalRawBytes: totalRaw,
+						totalReturnedBytes: totalReturned,
+						savedBytes: saved,
+						savingsPercent: pct,
+						estimatedTokensSaved: Math.floor(saved / 4)
+					};
+				}
+				this.state = { ...this.state, auditLogs: nextLogs, telemetry: nextTelemetry };
 				break;
 			}
 			case 'mode_changed': {

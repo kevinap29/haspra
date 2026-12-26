@@ -83,7 +83,8 @@ public sealed class ReadSlicesHandler(
     IWorkspacePathGuard pathGuard,
     ISpillCacheStore spillCacheStore,
     IOutputRedactor outputRedactor,
-    IOptions<HaspraOptions> options)
+    IOptions<HaspraOptions> options,
+    IHaspraRequestContext? requestContext = null)
     : IRequestHandler<ReadSlicesQuery, Result<ReadSlicesOutput>>
 {
     public async Task<Result<ReadSlicesOutput>> HandleAsync(ReadSlicesQuery request, CancellationToken ct = default)
@@ -113,6 +114,14 @@ public sealed class ReadSlicesHandler(
                 EndLine: slice.EndLine,
                 TotalLines: slice.TotalLines,
                 Content: inlineContent);
+
+            if (requestContext is not null)
+            {
+                requestContext.AuditRawBytes = totalBytes;
+                requestContext.AuditOutputBytes = Encoding.UTF8.GetByteCount(inlineContent);
+                requestContext.AuditOutputCapBytes = maxInlineBytes;
+                requestContext.AuditSpillId = slice.SpillId;
+            }
 
             return Result<ReadSlicesOutput>.Success(new ReadSlicesOutput(
                 Chunks: [chunk],
@@ -202,6 +211,14 @@ public sealed class ReadSlicesHandler(
 
         var fullCombined = combinedBuilder.ToString();
         var totalBudget = await spillCacheStore.ApplyBudgetAsync(fullCombined, ct).ConfigureAwait(false);
+        if (requestContext is not null)
+        {
+            requestContext.AuditRawBytes = totalBudget.TotalBytes;
+            requestContext.AuditOutputBytes = Encoding.UTF8.GetByteCount(totalBudget.InlineText);
+            requestContext.AuditOutputCapBytes = maxInlineBytes;
+            requestContext.AuditSpillId = totalBudget.Truncated ? totalBudget.SpillId : null;
+        }
+
         if (!totalBudget.Truncated)
         {
             if (anySliceCapped)

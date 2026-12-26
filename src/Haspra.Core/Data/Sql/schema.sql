@@ -25,11 +25,11 @@ CREATE TABLE IF NOT EXISTS audit_entries (
     error_code TEXT NULL,
     duration_ms INTEGER NOT NULL DEFAULT 0,
     summary TEXT NOT NULL,
-    details_json TEXT NOT NULL
+    details_json TEXT NOT NULL,
+    raw_bytes INTEGER NOT NULL DEFAULT 0,
+    returned_bytes INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS ix_audit_entries_timestamp ON audit_entries (timestamp_utc DESC);
 CREATE INDEX IF NOT EXISTS ix_audit_entries_workspace_ts ON audit_entries (workspace, timestamp_utc DESC);
 CREATE INDEX IF NOT EXISTS ix_audit_entries_decision_ts ON audit_entries (decision, timestamp_utc DESC);
-
-PRAGMA user_version = 1;

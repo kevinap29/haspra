@@ -49,12 +49,16 @@
 			? 'Loading...'
 			: sdlcPath
 				? `${sdlcStatus} \u00B7 ${sdlcPath}`
-				: `${sdlcStatus} \u00B7 Not configured`
+				: sdlcStatus === 'BuiltIn'
+					? 'BuiltIn \u00B7 Embedded Pack (Zero Node.js)'
+					: `${sdlcStatus} \u00B7 Not configured`
 	);
 	let sdlcTitle = $derived(
 		sdlcPath
 			? `${sdlcStatus} \u00B7 ${sdlcPath} (sdlc-guardrails.mjs Fail-Closed)`
-			: `${sdlcStatus} \u00B7 No SDLC bundle configured`
+			: sdlcStatus === 'BuiltIn'
+				? 'BuiltIn \u00B7 Embedded SDLC Pack (Native C# Guardrails & Verify Gate)'
+				: `${sdlcStatus} \u00B7 No SDLC bundle configured`
 	);
 
 	function toggleBranchesExpanded(alias: string): void {

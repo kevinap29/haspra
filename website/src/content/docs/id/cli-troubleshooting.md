@@ -54,10 +54,14 @@ Anda dapat menimpa direktori data kapan saja dengan menyetel `HASPRA_DATA_DIR=/p
 
 ```bash
 haspra                                                # Jalankan daemon MCP (:5100) + Admin (:5101)
+haspra --stdio                                        # Jalankan server MCP stdio lokal (tanpa port terbuka, log ke stderr)
 haspra --version                                      # Tampilkan versi & RID aktif
 haspra help                                           # Tampilkan bantuan CLI
 haspra init                                           # Buat config.json default & bootstrap rahasia
-haspra setup [--non-interactive ...]                  # Wizard konfigurasi interaktif
+haspra setup [--non-interactive ...]                  # Wizard konfigurasi interaktif (--sdlc-bundle builtin|none|<path>)
+haspra doctor [--json]                                # Diagnostik lintas-OS (port, secrets, SQLite WAL, rg, SDLC pack, klien)
+haspra clients <detect|sync|unsync> [--targets ...]   # Sinkronisasi opt-in paket SDLC tertanam ke 7 klien IDE/agent
+haspra guardrail-check                                # Evaluator guardrail PreToolUse stdin mandiri (bebas Node.js)
 haspra check-config                                   # Validasi config.json & tampilkan diagnostik
 haspra service install|uninstall|restart|status [--with-tunnel <id>] [--user] [--dry-run]
 haspra update [--check] [--version vX.Y.Z] [--restart|--no-restart]
