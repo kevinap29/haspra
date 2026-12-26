@@ -78,8 +78,13 @@ public static partial class SetupWizardCommand
 
         pathProvider.EnsureDirectoriesExist();
 
-        // Step 1: Load existing config.json if present (fallback to defaults)
+        // Step 1: Load existing config.json if present (fallback to defaults with Option 1A built-in pack for fresh installs)
+        var isNewConfig = !File.Exists(pathProvider.ConfigFilePath);
         var config = await LoadExistingOrDefaultConfigAsync(pathProvider, errWriter, ct).ConfigureAwait(false);
+        if (isNewConfig && config.UseBuiltInSdlcPack is null)
+        {
+            config.UseBuiltInSdlcPack = true;
+        }
 
         outWriter.WriteLine($"Haspra Setup Wizard ({HaspraVersion.DisplayVersion})");
         outWriter.WriteLine("============================================================");
@@ -244,41 +249,60 @@ public static partial class SetupWizardCommand
             addedWorkspace = PromptOptionalWorkspace(inReader, outWriter, errWriter, pathGuard, config);
         }
 
-        // Step 4b: Optional Antigravity SDLC bundle
+        // Step 4b: Optional Antigravity SDLC bundle / Built-in SDLC pack
         if (parsed.NonInteractive || parsed.SdlcBundle is not null)
         {
             if (parsed.SdlcBundle is not null)
             {
-                if (!TryValidateSdlcBundleInput(
-                    parsed.SdlcBundle,
-                    homeDirOverride,
-                    out var validatedBundle,
-                    out var bundleWarning,
-                    out var bundleError))
+                var cleanedArg = StripSurroundingQuotes(parsed.SdlcBundle.Trim());
+                if (string.Equals(cleanedArg, "builtin", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(cleanedArg, "built-in", StringComparison.OrdinalIgnoreCase))
                 {
-                    errWriter.WriteLine(bundleError);
-                    return 1;
+                    config.SdlcBundlePath = null;
+                    config.UseBuiltInSdlcPack = true;
+                    outWriter.WriteLine("Configured SDLC pack: built-in embedded pack (zero Node.js required).");
                 }
-
-                config.SdlcBundlePath = validatedBundle;
-                if (!string.IsNullOrWhiteSpace(bundleWarning))
+                else
                 {
-                    outWriter.WriteLine(bundleWarning);
-                }
+                    if (!TryValidateSdlcBundleInput(
+                        parsed.SdlcBundle,
+                        homeDirOverride,
+                        out var validatedBundle,
+                        out var bundleWarning,
+                        out var bundleError))
+                    {
+                        errWriter.WriteLine(bundleError);
+                        return 1;
+                    }
 
-                outWriter.WriteLine(validatedBundle is not null
-                    ? $"Configured SDLC bundle: {validatedBundle}"
-                    : "SDLC bundle disabled (SilentSkip).");
+                    config.SdlcBundlePath = validatedBundle;
+                    if (validatedBundle is null)
+                    {
+                        config.UseBuiltInSdlcPack = false;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(bundleWarning))
+                    {
+                        outWriter.WriteLine(bundleWarning);
+                    }
+
+                    outWriter.WriteLine(validatedBundle is not null
+                        ? $"Configured SDLC bundle: {validatedBundle}"
+                        : "SDLC bundle disabled (SilentSkip).");
+                }
             }
         }
         else
         {
-            config.SdlcBundlePath = PromptOptionalSdlcBundle(
+            var (selectedBundlePath, selectedUseBuiltIn) = PromptOptionalSdlcBundle(
                 inReader,
                 outWriter,
                 errWriter,
                 config.SdlcBundlePath,
+                config.UseBuiltInSdlcPack,
                 homeDirOverride);
+            config.SdlcBundlePath = selectedBundlePath;
+            config.UseBuiltInSdlcPack = selectedUseBuiltIn;
         }
 
         // Step 5: Validate and atomically persist config.json (UTF-8 no BOM, 0600 on Unix)
@@ -695,11 +719,12 @@ public static partial class SetupWizardCommand
         return null;
     }
 
-    private static string? PromptOptionalSdlcBundle(
+    private static (string? SdlcBundlePath, bool? UseBuiltInSdlcPack) PromptOptionalSdlcBundle(
         TextReader stdin,
         TextWriter stdout,
         TextWriter stderr,
         string? existingBundlePath,
+        bool? existingUseBuiltIn,
         string? homeDirOverride)
     {
         var existing = string.IsNullOrWhiteSpace(existingBundlePath) ? null : existingBundlePath.Trim();
@@ -715,18 +740,18 @@ public static partial class SetupWizardCommand
         {
             if (suggestedDefault is not null)
             {
-                stdout.Write($"Antigravity SDLC bundle path (Enter to use {suggestedDefault}, 'none' to skip) [{suggestedDefault}]: ");
+                stdout.Write($"Antigravity SDLC bundle path (Enter to use {suggestedDefault}, 'builtin' for built-in pack, 'none' to skip) [{suggestedDefault}]: ");
             }
             else
             {
-                stdout.Write("Antigravity SDLC bundle path (optional, e.g. ~/.gemini; Enter to skip): ");
+                stdout.Write("Antigravity SDLC bundle path (optional, e.g. ~/.gemini; Enter for built-in pack, 'none' to skip): ");
             }
 
             var line = stdin.ReadLine();
             if (line is null)
             {
                 // EOF on truncated/non-interactive stdin: preserve existing setting without failing
-                return existing;
+                return (existing, existingUseBuiltIn);
             }
 
             var trimmed = StripSurroundingQuotes(line.Trim());
@@ -734,7 +759,7 @@ public static partial class SetupWizardCommand
             {
                 if (suggestedDefault is null)
                 {
-                    return null;
+                    return (null, existingUseBuiltIn ?? true);
                 }
 
                 if (!TryValidateSdlcBundleInput(
@@ -755,13 +780,20 @@ public static partial class SetupWizardCommand
                 }
 
                 stdout.WriteLine($"Configured SDLC bundle: {defaultValidated}");
-                return defaultValidated;
+                return (defaultValidated, existingUseBuiltIn);
+            }
+
+            if (string.Equals(trimmed, "builtin", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(trimmed, "built-in", StringComparison.OrdinalIgnoreCase))
+            {
+                stdout.WriteLine("Configured SDLC pack: built-in embedded pack.");
+                return (null, true);
             }
 
             if (string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase))
             {
                 stdout.WriteLine("SDLC bundle skipped (SilentSkip).");
-                return null;
+                return (null, false);
             }
 
             if (!TryValidateSdlcBundleInput(
@@ -781,10 +813,10 @@ public static partial class SetupWizardCommand
             }
 
             stdout.WriteLine($"Configured SDLC bundle: {validated}");
-            return validated;
+            return (validated, existingUseBuiltIn);
         }
 
-        return existing;
+        return (existing, existingUseBuiltIn);
     }
 
     private static bool TryValidateSdlcBundleInput(

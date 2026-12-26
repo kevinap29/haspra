@@ -75,6 +75,7 @@ public static class HaspraHostEntryPoint
         builder.Services.AddHaspraCore();
         builder.Services.AddHaspraExecution();
 
+        builder.Services.AddSingleton<IEmbeddedSdlcPackProvider, EmbeddedSdlcPackProvider>();
         builder.Services.AddSingleton<AdminNonceProvider>();
         builder.Services.AddSingleton<AuthFailureRateLimiter>();
         builder.Services.AddSingleton<AuthAuditAndRateLimitService>();

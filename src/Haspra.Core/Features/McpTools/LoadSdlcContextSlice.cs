@@ -30,7 +30,9 @@ public sealed record LoadSdlcContextOutput(
     IReadOnlyList<string>? Agents = null,
     IReadOnlyList<string>? Rules = null,
     IReadOnlyList<string>? Skills = null,
-    bool? HasVerifyGate = null);
+    bool? HasVerifyGate = null,
+    string? Source = null,
+    IReadOnlyDictionary<string, SdlcSkillTrigger>? SkillTriggers = null);
 
 public sealed partial class LoadSdlcContextQueryValidator : AbstractValidator<LoadSdlcContextQuery>
 {
@@ -73,7 +75,8 @@ public sealed class LoadSdlcContextHandler(
     IWorkspacePathGuard pathGuard,
     ISpillCacheStore spillCacheStore,
     IOutputRedactor outputRedactor,
-    ISdlcBundleConfigStore? bundleConfigStore = null)
+    ISdlcBundleConfigStore? bundleConfigStore = null,
+    IEmbeddedSdlcPackProvider? embeddedSdlcPack = null)
     : IRequestHandler<LoadSdlcContextQuery, Result<LoadSdlcContextOutput>>
 {
     private const string SpillHint = "Use read_slices with spillId + startLine/endLine";
@@ -86,19 +89,84 @@ public sealed class LoadSdlcContextHandler(
             ? bundleConfigStore.CurrentPath
             : options.Value.SdlcBundlePath;
         var resolvedBundleRoot = SdlcBundleLayoutResolver.NormalizeBundleRoot(configuredBundlePath);
-        if (string.IsNullOrWhiteSpace(resolvedBundleRoot) || !Directory.Exists(resolvedBundleRoot))
+        var category = request.Category.ToLowerInvariant();
+
+        if (!string.IsNullOrWhiteSpace(resolvedBundleRoot) && Directory.Exists(resolvedBundleRoot))
         {
-            return Result<LoadSdlcContextOutput>.Success(new LoadSdlcContextOutput(Status: "silent_skip"));
+            return await HandleCustomBundleAsync(resolvedBundleRoot, category, request.Name, ct).ConfigureAwait(false);
         }
 
-        var category = request.Category.ToLowerInvariant();
+        // Resolution priority: custom SdlcBundlePath > built-in embedded pack (when explicitly enabled) > silent_skip.
+        var useBuiltIn = (bundleConfigStore?.UseBuiltInSdlcPack ?? options.Value.UseBuiltInSdlcPack) == true;
+        if (string.IsNullOrWhiteSpace(configuredBundlePath) && useBuiltIn && embeddedSdlcPack is not null)
+        {
+            return await HandleBuiltInPackAsync(category, request.Name, ct).ConfigureAwait(false);
+        }
+
+        return Result<LoadSdlcContextOutput>.Success(new LoadSdlcContextOutput(Status: "silent_skip"));
+    }
+
+    private async Task<Result<LoadSdlcContextOutput>> HandleBuiltInPackAsync(
+        string category,
+        string? rawName,
+        CancellationToken ct)
+    {
+        if (category == "catalog")
+        {
+            var agents = embeddedSdlcPack!.GetAgents().Select(outputRedactor.Redact).ToList();
+            var rules = embeddedSdlcPack.GetRules().Select(outputRedactor.Redact).ToList();
+            var skills = embeddedSdlcPack.GetSkills().Select(outputRedactor.Redact).ToList();
+            var triggers = embeddedSdlcPack.GetSkillTriggers();
+
+            return await FormatCatalogWithBudgetAsync(
+                agents,
+                rules,
+                skills,
+                hasVerifyGate: false,
+                source: "builtin",
+                skillTriggers: triggers,
+                ct).ConfigureAwait(false);
+        }
+
+        var cleanName = rawName!.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            ? rawName[..^3]
+            : rawName;
+
+        if (!embeddedSdlcPack!.TryGetArtifact(category, cleanName, out var resolvedRel, out var content))
+        {
+            return Result<LoadSdlcContextOutput>.Failure(
+                HaspraErrorCodes.FileNotFound,
+                gate: 5,
+                message: $"Built-in SDLC {category} '{rawName}' was not found.");
+        }
+
+        var redacted = outputRedactor.Redact(content);
+        var budget = await spillCacheStore.ApplyBudgetAsync(redacted, ct).ConfigureAwait(false);
+
+        return Result<LoadSdlcContextOutput>.Success(new LoadSdlcContextOutput(
+            Status: "loaded",
+            ResolvedRelativePath: resolvedRel,
+            Content: budget.InlineText,
+            Truncated: budget.Truncated,
+            SpillId: budget.Truncated ? budget.SpillId : null,
+            TotalLines: budget.Truncated ? budget.TotalLines : null,
+            TotalBytes: budget.Truncated ? budget.TotalBytes : null,
+            Hint: budget.Truncated ? SpillHint : null,
+            Source: "builtin"));
+    }
+
+    private async Task<Result<LoadSdlcContextOutput>> HandleCustomBundleAsync(
+        string resolvedBundleRoot,
+        string category,
+        string? rawName,
+        CancellationToken ct)
+    {
         if (category == "catalog")
         {
             return await HandleCatalogAsync(resolvedBundleRoot, ct).ConfigureAwait(false);
         }
 
-        var rawName = request.Name!;
-        var cleanName = rawName.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+        var cleanName = rawName!.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
             ? rawName[..^3]
             : rawName;
 
@@ -152,7 +220,8 @@ public sealed class LoadSdlcContextHandler(
             SpillId: budget.Truncated ? budget.SpillId : null,
             TotalLines: budget.Truncated ? budget.TotalLines : null,
             TotalBytes: budget.Truncated ? budget.TotalBytes : null,
-            Hint: budget.Truncated ? SpillHint : null));
+            Hint: budget.Truncated ? SpillHint : null,
+            Source: "custom"));
     }
 
     private async Task<Result<LoadSdlcContextOutput>> HandleCatalogAsync(string resolvedBundleRoot, CancellationToken ct)
@@ -177,13 +246,34 @@ public sealed class LoadSdlcContextHandler(
         var rules = catalog.Rules.Select(outputRedactor.Redact).ToList();
         var skills = catalog.Skills.Select(outputRedactor.Redact).ToList();
 
+        return await FormatCatalogWithBudgetAsync(
+            agents,
+            rules,
+            skills,
+            catalog.HasVerifyGate,
+            source: "custom",
+            skillTriggers: null,
+            ct).ConfigureAwait(false);
+    }
+
+    private async Task<Result<LoadSdlcContextOutput>> FormatCatalogWithBudgetAsync(
+        List<string> agents,
+        List<string> rules,
+        List<string> skills,
+        bool hasVerifyGate,
+        string source,
+        IReadOnlyDictionary<string, SdlcSkillTrigger>? skillTriggers,
+        CancellationToken ct)
+    {
         var fullEnvelope = new LoadSdlcContextOutput(
             Status: "catalog",
             Truncated: false,
             Agents: agents,
             Rules: rules,
             Skills: skills,
-            HasVerifyGate: catalog.HasVerifyGate);
+            HasVerifyGate: hasVerifyGate,
+            Source: source,
+            SkillTriggers: skillTriggers);
 
         var maxInlineBytes = options.Value.SpillCache.MaxInlineBytes;
         if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(fullEnvelope, CompactJsonOptions)) <= maxInlineBytes)
@@ -194,10 +284,12 @@ public sealed class LoadSdlcContextHandler(
         var spillPayload = JsonSerializer.Serialize(new
         {
             status = "catalog",
+            source,
             agents,
             rules,
             skills,
-            hasVerifyGate = catalog.HasVerifyGate
+            hasVerifyGate,
+            skillTriggers
         }, IndentedJsonOptions);
 
         var budget = await spillCacheStore.ApplyBudgetAsync(spillPayload, ct).ConfigureAwait(false);
@@ -216,7 +308,9 @@ public sealed class LoadSdlcContextHandler(
             Agents: trimmedAgents,
             Rules: trimmedRules,
             Skills: trimmedSkills,
-            HasVerifyGate: catalog.HasVerifyGate);
+            HasVerifyGate: hasVerifyGate,
+            Source: source,
+            SkillTriggers: null);
 
         bool TryAddWithinBudget(List<string> target, string item)
         {

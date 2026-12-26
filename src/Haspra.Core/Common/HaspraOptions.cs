@@ -19,6 +19,16 @@ public sealed class HaspraOptions
     /// </summary>
     public bool TrustCloudflareHeaders { get; set; } = true;
     public string? SdlcBundlePath { get; set; }
+    /// <summary>
+    /// Enables the built-in embedded SDLC pack (agents, rules, skills, and native C# guardrails)
+    /// when <see cref="SdlcBundlePath"/> is unset. Nullable for strict non-breaking upgrades (Option 1A):
+    /// existing configs omitting this key preserve SilentSkip until explicitly enabled; new installs
+    /// via <c>haspra init</c> / <c>haspra setup</c> write <c>true</c>.
+    /// </summary>
+    public bool? UseBuiltInSdlcPack { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsBuiltInSdlcPackEffective =>
+        string.IsNullOrWhiteSpace(SdlcBundlePath) && UseBuiltInSdlcPack == true;
     public int ApprovalTimeoutSeconds { get; set; } = 75;
     public int MaxPendingApprovals { get; set; } = 20;
     public long MaxRequestBodyBytes { get; set; } = 2 * 1024 * 1024;

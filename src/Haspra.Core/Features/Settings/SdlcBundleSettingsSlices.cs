@@ -12,7 +12,7 @@ namespace Haspra.Core.Features.Settings;
 
 public sealed record ValidateSdlcBundleQuery(string? Path) : IRequest<Result<SdlcBundleStatusDto>>;
 
-public sealed record UpdateSdlcBundleCommand(string? Path) : IRequest<Result<SdlcBundleStatusDto>>;
+public sealed record UpdateSdlcBundleCommand(string? Path, bool? UseBuiltInSdlcPack = null) : IRequest<Result<SdlcBundleStatusDto>>;
 
 internal static class SdlcBundleInspector
 {
@@ -136,7 +136,8 @@ public sealed class UpdateSdlcBundleHandler(
     ISdlcGuardrailBridge guardrailBridge,
     IDbContextFactory<HaspraDbContext> dbContextFactory,
     IOutputRedactor outputRedactor,
-    IHaspraEventBroadcaster broadcaster)
+    IHaspraEventBroadcaster broadcaster,
+    IEmbeddedSdlcPackProvider? embeddedSdlcPack = null)
     : IRequestHandler<UpdateSdlcBundleCommand, Result<SdlcBundleStatusDto>>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -146,17 +147,44 @@ public sealed class UpdateSdlcBundleHandler(
         CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        var inspection = await SdlcBundleInspector.InspectAsync(request.Path, ct).ConfigureAwait(false);
-        if (!inspection.IsValid)
+        var nextUseBuiltIn = request.UseBuiltInSdlcPack ?? bundleConfigStore.UseBuiltInSdlcPack;
+        SdlcBundleStatusDto inspection;
+
+        if (string.IsNullOrWhiteSpace(request.Path) && nextUseBuiltIn == true && embeddedSdlcPack is not null)
         {
-            return Result<SdlcBundleStatusDto>.Failure(
-                HaspraErrorCodes.ValidationFailed,
-                gate: 1,
-                message: inspection.Error ?? "Invalid SDLC bundle path.");
+            inspection = new SdlcBundleStatusDto(
+                IsValid: true,
+                Status: "BuiltIn",
+                ConfiguredPath: null,
+                NormalizedStoredPath: null,
+                ResolvedRootPath: null,
+                DirectoryExists: false,
+                HasGuardrailsScript: true,
+                HasVerifyGateScript: false,
+                HasAgentsDir: embeddedSdlcPack.GetAgents().Count > 0,
+                HasRulesDir: embeddedSdlcPack.GetRules().Count > 0,
+                HasSkillsDir: embeddedSdlcPack.GetSkills().Count > 0,
+                NodeAvailable: true,
+                Warning: null,
+                Error: null,
+                UseBuiltInSdlcPack: true);
+        }
+        else
+        {
+            inspection = await SdlcBundleInspector.InspectAsync(request.Path, ct).ConfigureAwait(false);
+            if (!inspection.IsValid)
+            {
+                return Result<SdlcBundleStatusDto>.Failure(
+                    HaspraErrorCodes.ValidationFailed,
+                    gate: 1,
+                    message: inspection.Error ?? "Invalid SDLC bundle path.");
+            }
+
+            inspection = inspection with { UseBuiltInSdlcPack = nextUseBuiltIn };
         }
 
         var saveRes = await bundleConfigStore
-            .SetPathAsync(inspection.NormalizedStoredPath, ct)
+            .SetPreferenceAsync(inspection.NormalizedStoredPath, nextUseBuiltIn, ct)
             .ConfigureAwait(false);
         if (saveRes.IsFailure)
         {
@@ -165,9 +193,11 @@ public sealed class UpdateSdlcBundleHandler(
 
         sw.Stop();
 
-        var summaryText = inspection.NormalizedStoredPath is null
-            ? "SDLC bundle cleared (SilentSkip) via Admin Dashboard"
-            : $"SDLC bundle updated to '{inspection.NormalizedStoredPath}' ({inspection.Status}) via Admin Dashboard";
+        var summaryText = inspection.NormalizedStoredPath is not null
+            ? $"SDLC bundle updated to '{inspection.NormalizedStoredPath}' ({inspection.Status}) via Admin Dashboard"
+            : string.Equals(inspection.Status, "BuiltIn", StringComparison.Ordinal)
+                ? "SDLC bundle switched to Built-in Embedded Pack via Admin Dashboard"
+                : "SDLC bundle cleared (SilentSkip) via Admin Dashboard";
         var redactedSummary = outputRedactor.Redact(summaryText);
         var detailsDto = new AuditEntryDetailsDto(
             DecisionReason: redactedSummary,
@@ -215,7 +245,8 @@ public sealed class UpdateSdlcBundleHandler(
             processGuardFactory,
             secretProtector,
             guardrailBridge,
-            bundleConfigStore);
+            bundleConfigStore,
+            embeddedSdlcPack);
         await broadcaster.PublishAsync("host_updated", updatedHost, ct).ConfigureAwait(false);
 
         return Result<SdlcBundleStatusDto>.Success(inspection);

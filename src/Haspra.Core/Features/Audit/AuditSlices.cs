@@ -64,7 +64,8 @@ internal static class HostInfoBuilder
         IProcessGuardFactory processGuardFactory,
         ISecretProtector secretProtector,
         ISdlcGuardrailBridge guardrailBridge,
-        ISdlcBundleConfigStore bundleConfigStore)
+        ISdlcBundleConfigStore bundleConfigStore,
+        IEmbeddedSdlcPackProvider? embeddedSdlcPack = null)
     {
         var osRid = OperatingSystem.IsWindows()
             ? "win-x64"
@@ -83,7 +84,9 @@ internal static class HostInfoBuilder
             ProcessGuardKind: processGuardFactory.GuardKind,
             TokenStorageKind: secretProtector.StorageKind,
             SdlcGuardrailStatus: guardrailBridge.GuardrailStatus,
-            SdlcBundlePath: string.IsNullOrWhiteSpace(currentBundlePath) ? null : currentBundlePath);
+            SdlcBundlePath: string.IsNullOrWhiteSpace(currentBundlePath) ? null : currentBundlePath,
+            UseBuiltInSdlcPack: bundleConfigStore.UseBuiltInSdlcPack,
+            BuiltInSdlcPackAvailable: embeddedSdlcPack is not null);
     }
 }
 
@@ -102,7 +105,8 @@ public sealed class GetBootstrapStateHandler(
     IGitContextService gitContextService,
     IGitIgnoreMatcher gitIgnoreMatcher,
     IDbContextFactory<HaspraDbContext> dbContextFactory,
-    IOutputRedactor outputRedactor)
+    IOutputRedactor outputRedactor,
+    IEmbeddedSdlcPackProvider? embeddedSdlcPack = null)
     : IRequestHandler<GetBootstrapStateQuery, Result<BootstrapStateDto>>
 {
     private const int BootstrapMaxAuditLogs = 200;
@@ -117,7 +121,8 @@ public sealed class GetBootstrapStateHandler(
             processGuardFactory,
             secretProtector,
             guardrailBridge,
-            bundleConfigStore);
+            bundleConfigStore,
+            embeddedSdlcPack);
 
         var workspaces = await WorkspaceTelemetryMapper
             .LoadAllAsync(dbContextFactory, gitContextService, gitIgnoreMatcher, ct)

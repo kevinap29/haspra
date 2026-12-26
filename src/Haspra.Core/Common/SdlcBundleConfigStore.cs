@@ -24,6 +24,8 @@ public sealed class SdlcBundleConfigStore : ISdlcBundleConfigStore, IDisposable
     private readonly ILogger<SdlcBundleConfigStore> _logger;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private volatile string? _currentPath;
+    // 0 = null (legacy/unset), 1 = false, 2 = true
+    private int _useBuiltInState;
 
     public SdlcBundleConfigStore(
         IOptions<HaspraOptions> options,
@@ -36,29 +38,44 @@ public sealed class SdlcBundleConfigStore : ISdlcBundleConfigStore, IDisposable
         _outputRedactor = outputRedactor;
         _logger = logger;
         _currentPath = NormalizeBlank(options.Value.SdlcBundlePath);
+        _useBuiltInState = EncodeNullableBool(options.Value.UseBuiltInSdlcPack);
     }
 
     public string? CurrentPath => _currentPath;
+    public bool? UseBuiltInSdlcPack => DecodeNullableBool(Volatile.Read(ref _useBuiltInState));
 
     public async Task<Result<string?>> SetPathAsync(string? normalizedPath, CancellationToken ct = default)
     {
-        var nextValue = NormalizeBlank(normalizedPath);
+        var prefRes = await SetPreferenceAsync(normalizedPath, UseBuiltInSdlcPack, ct).ConfigureAwait(false);
+        return prefRes.IsFailure
+            ? Result<string?>.Failure(prefRes.Error!)
+            : Result<string?>.Success(prefRes.Value!.SdlcBundlePath);
+    }
+
+    public async Task<Result<SdlcBundlePreference>> SetPreferenceAsync(
+        string? normalizedPath,
+        bool? useBuiltInSdlcPack,
+        CancellationToken ct = default)
+    {
+        var nextPath = NormalizeBlank(normalizedPath);
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await PersistConfigAsync(nextValue, ct).ConfigureAwait(false);
-            _currentPath = nextValue;
-            _options.Value.SdlcBundlePath = nextValue;
-            return Result<string?>.Success(_currentPath);
+            await PersistConfigAsync(nextPath, useBuiltInSdlcPack, ct).ConfigureAwait(false);
+            _currentPath = nextPath;
+            Volatile.Write(ref _useBuiltInState, EncodeNullableBool(useBuiltInSdlcPack));
+            _options.Value.SdlcBundlePath = nextPath;
+            _options.Value.UseBuiltInSdlcPack = useBuiltInSdlcPack;
+            return Result<SdlcBundlePreference>.Success(new SdlcBundlePreference(_currentPath, useBuiltInSdlcPack));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             var safeMessage = _outputRedactor.Redact(ex.Message);
             _logger.LogError(
-                "Failed to persist SdlcBundlePath ({ExceptionType}): {Message}",
+                "Failed to persist SDLC bundle settings ({ExceptionType}): {Message}",
                 ex.GetType().Name,
                 safeMessage);
-            return Result<string?>.Failure(
+            return Result<SdlcBundlePreference>.Failure(
                 HaspraErrorCodes.AtomicCommitFailed,
                 gate: 5,
                 message: $"Failed to persist configuration to disk: {safeMessage}");
@@ -69,7 +86,7 @@ public sealed class SdlcBundleConfigStore : ISdlcBundleConfigStore, IDisposable
         }
     }
 
-    private async Task PersistConfigAsync(string? nextPath, CancellationToken ct)
+    private async Task PersistConfigAsync(string? nextPath, bool? useBuiltInSdlcPack, CancellationToken ct)
     {
         _pathProvider.EnsureDirectoriesExist();
         var configPath = _pathProvider.ConfigFilePath;
@@ -93,10 +110,15 @@ public sealed class SdlcBundleConfigStore : ISdlcBundleConfigStore, IDisposable
             rootObj = SerializeCurrentOptionsAsObject();
         }
 
-        SetCaseInsensitiveProperty(rootObj, "sdlcBundlePath", nextPath);
+        SetCaseInsensitiveStringProperty(rootObj, "sdlcBundlePath", "SdlcBundlePath", nextPath);
 
-        // If a nested "Haspra" section exists and already defines SdlcBundlePath, keep it in sync
-        // so startup binding order never re-introduces a stale override.
+        if (useBuiltInSdlcPack.HasValue || FindCaseInsensitiveKey(rootObj, "UseBuiltInSdlcPack") is not null)
+        {
+            SetCaseInsensitiveBoolProperty(rootObj, "useBuiltInSdlcPack", "UseBuiltInSdlcPack", useBuiltInSdlcPack);
+        }
+
+        // If a nested "Haspra" section exists and already defines SdlcBundlePath or UseBuiltInSdlcPack,
+        // keep them in sync so startup binding order never re-introduces a stale override.
         var nestedSectionKey = FindCaseInsensitiveKey(rootObj, HaspraOptions.SectionName);
         if (nestedSectionKey is not null && rootObj[nestedSectionKey] is JsonObject nestedObj)
         {
@@ -104,6 +126,14 @@ public sealed class SdlcBundleConfigStore : ISdlcBundleConfigStore, IDisposable
             if (nestedPropKey is not null)
             {
                 nestedObj[nestedPropKey] = nextPath is null ? null : JsonValue.Create(nextPath);
+            }
+
+            var nestedBuiltInKey = FindCaseInsensitiveKey(nestedObj, "UseBuiltInSdlcPack");
+            if (nestedBuiltInKey is not null)
+            {
+                nestedObj[nestedBuiltInKey] = useBuiltInSdlcPack.HasValue
+                    ? JsonValue.Create(useBuiltInSdlcPack.Value)
+                    : null;
             }
         }
 
@@ -121,12 +151,41 @@ public sealed class SdlcBundleConfigStore : ISdlcBundleConfigStore, IDisposable
         return JsonNode.Parse(json) as JsonObject ?? new JsonObject();
     }
 
-    private static void SetCaseInsensitiveProperty(JsonObject obj, string defaultKey, string? value)
+    private static void SetCaseInsensitiveStringProperty(
+        JsonObject obj,
+        string defaultKey,
+        string lookupName,
+        string? value)
     {
-        var existingKey = FindCaseInsensitiveKey(obj, "SdlcBundlePath");
+        var existingKey = FindCaseInsensitiveKey(obj, lookupName);
         var key = existingKey ?? defaultKey;
         obj[key] = value is null ? null : JsonValue.Create(value);
     }
+
+    private static void SetCaseInsensitiveBoolProperty(
+        JsonObject obj,
+        string defaultKey,
+        string lookupName,
+        bool? value)
+    {
+        var existingKey = FindCaseInsensitiveKey(obj, lookupName);
+        var key = existingKey ?? defaultKey;
+        obj[key] = value.HasValue ? JsonValue.Create(value.Value) : null;
+    }
+
+    private static int EncodeNullableBool(bool? value) => value switch
+    {
+        true => 2,
+        false => 1,
+        null => 0
+    };
+
+    private static bool? DecodeNullableBool(int state) => state switch
+    {
+        2 => true,
+        1 => false,
+        _ => null
+    };
 
     private static string? FindCaseInsensitiveKey(JsonObject obj, string targetName)
     {
