@@ -33,6 +33,12 @@ public static class HaspraHostEntryPoint
             return standaloneCliExit.Value;
         }
 
+        // Glama Step 2 & local IDE stdio MCP mode: zero port binding, logs strictly to stderr
+        if (StdioHostRunner.IsStdioInvocation(args))
+        {
+            return await StdioHostRunner.RunAsync(args);
+        }
+
         // Prevent CommandLineConfigurationProvider from throwing on Haspra CLI switches (e.g. --non-interactive)
         var builderArgs = CliCommandHandler.IsCliInvocation(args) ? Array.Empty<string>() : args;
         var builder = WebApplication.CreateBuilder(builderArgs);
@@ -118,10 +124,12 @@ public static class HaspraHostEntryPoint
         var pathProvider = app.Services.GetRequiredService<IHaspraPathProvider>();
         var authService = app.Services.GetRequiredService<IBearerTokenAuthService>();
         var pathGuard = app.Services.GetRequiredService<IWorkspacePathGuard>();
+        var gitContextService = app.Services.GetService<IGitContextService>();
+        var embeddedSdlcPack = app.Services.GetService<IEmbeddedSdlcPackProvider>();
         var dbContextFactory = app.Services.GetService<IDbContextFactory<HaspraDbContext>>();
         var dbInitializerForCli = app.Services.GetService<DbFirstSchemaInitializer>();
 
-        // Pass pre-bound configuredOptions so 'haspra check-config' / 'haspra init' / 'haspra setup' never crash with unhandled OptionsValidationException
+        // Pass pre-bound configuredOptions so 'haspra check-config' / 'haspra doctor' / 'haspra init' / 'haspra setup' never crash with unhandled OptionsValidationException
         var cliExitCode = await CliCommandHandler.TryHandleAsync(
             args,
             pathProvider,
@@ -129,7 +137,9 @@ public static class HaspraHostEntryPoint
             pathGuard,
             Options.Create(configuredOptions),
             dbContextFactory: dbContextFactory,
-            dbInitializer: dbInitializerForCli);
+            dbInitializer: dbInitializerForCli,
+            gitContextService: gitContextService,
+            embeddedSdlcPack: embeddedSdlcPack);
         if (cliExitCode.HasValue)
         {
             return cliExitCode.Value;

@@ -65,6 +65,7 @@ public static partial class SelfUpdateCommand
         public string? RequestedVersion { get; set; }
         public bool RestartService { get; set; }
         public bool NoRestart { get; set; }
+        public bool SyncClients { get; set; }
     }
 
     public static void CleanupStaleBackupBinary(string? exePathOverride = null) =>
@@ -690,6 +691,21 @@ public static partial class SelfUpdateCommand
                 {
                     return 1;
                 }
+            }
+
+            if (parsed.SyncClients)
+            {
+                var syncExit = await ClientsSyncCommand
+                    .ExecuteAsync(["clients", "sync", "--targets", "detected"], outWriter, errWriter, ct)
+                    .ConfigureAwait(false);
+                if (syncExit != 0)
+                {
+                    return syncExit;
+                }
+            }
+            else
+            {
+                outWriter.WriteLine("Tip: run 'haspra clients sync --targets detected --dry-run' to refresh opt-in IDE client packs (or pass --sync-clients).");
             }
 
             return 0;
@@ -1932,6 +1948,12 @@ public static partial class SelfUpdateCommand
                 continue;
             }
 
+            if (string.Equals(arg, "--sync-clients", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed.SyncClients = true;
+                continue;
+            }
+
             if (string.Equals(arg, "--version", StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 >= args.Length)
@@ -1971,6 +1993,7 @@ public static partial class SelfUpdateCommand
         writer.WriteLine("  --version <vX.Y.Z>   Install a specific release version");
         writer.WriteLine("  --restart            Restart installed background service (even if already up to date; verbose if none installed)");
         writer.WriteLine("  --no-restart         Skip automatic background service restart after updating");
+        writer.WriteLine("  --sync-clients       Opt-in: refresh Haspra-managed IDE client packs after updating");
         writer.WriteLine("Environment (optional, for private repositories):");
         writer.WriteLine("  HASPRA_GITHUB_TOKEN, GITHUB_TOKEN, or GH_TOKEN");
         writer.WriteLine("                       Fine-grained GitHub PAT with 'Contents: Read-only' permission");
