@@ -176,6 +176,9 @@ public sealed class ApplyEditsHandler(
                 DiffPreview: plan.DiffPreview));
         }
 
+        // Gate 3: Auto-downgrade expired Full mode TTL before rate tracking & policy evaluation
+        await loopBreaker.EnsureAutoApproveFullNotExpiredAsync(ct).ConfigureAwait(false);
+
         // Gate 3: Loop Breaker rate tracking (auto-drops Auto-Approve -> OFF on >10 mutations/60s)
         await loopBreaker.RecordMutationAttemptAsync(
             workspace.Alias,
@@ -187,12 +190,13 @@ public sealed class ApplyEditsHandler(
         var containsHighRiskManifest = Gate3PolicyEvaluator.ContainsHighRiskBuildOrManifestFile(touchedFiles);
         var isHighRisk = containsDelete || containsHighRiskManifest;
         var isLoopBreakerTriggered = loopBreaker.GetStatus().Triggered;
+        var isAlwaysAskWorkspace = string.Equals(workspace.AutoApproveOverride, "AlwaysAsk", StringComparison.OrdinalIgnoreCase);
 
-        // Gate 3 Precedence: SessionRule > Workspace.AutoApproveOverride (AlwaysAsk / Safe) > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
+        // Gate 3 Precedence: Workspace AlwaysAsk > SessionRule > Workspace Safe Override > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
         string decision;
         string decisionReason;
 
-        var matchedRule = isLoopBreakerTriggered
+        var matchedRule = isLoopBreakerTriggered || isAlwaysAskWorkspace
             ? null
             : sessionRuleStore.TryMatchApplyEdits(workspace.Alias, touchedFiles, containsDelete);
         if (matchedRule is not null)
@@ -219,7 +223,10 @@ public sealed class ApplyEditsHandler(
             else
             {
                 // Gate 4: Manual Approval Queue
-                var scopeOptions = Gate3PolicyEvaluator.BuildApplyEditsScopeOptions(workspace.Alias, plan);
+                var scopeOptions = Gate3PolicyEvaluator.BuildApplyEditsScopeOptions(
+                    workspace.Alias,
+                    plan,
+                    workspace.AutoApproveOverride);
                 var highRiskReason = (containsDelete, containsHighRiskManifest) switch
                 {
                     (true, true) => "High Risk (Delete + Build/Manifest File) — Manual Only in Safe Mode",

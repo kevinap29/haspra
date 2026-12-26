@@ -95,9 +95,11 @@ haspra update --restart
 - **5 Gerbang Keamanan (*5 Security Gates*):**
   1. **Gate 1:** Dual-Auth Bearer (`FixedTimeEquals`) + saklar darurat global `Pause All Calls`.
   2. **Gate 2 (Mutlak / Non-Overridable):** Allowlist workspace logis, batas path kanonik + guard symlink/Windows-ADS/8.3, kunci `.git/**`, Hard Secret Denylist, nested `.gitignore`, kunci tulis protected branch, dan bridge fail-closed `sdlc-guardrails.mjs`.
-  3. **Gate 3:** Policy per workspace (`AskApprove` / `ReadOnly`), `AutoApproveOverride` (`FollowGlobal` / `AlwaysAsk` / `Safe`), Session Rules di memori, dan Loop Breaker (`>10` mutasi/60s atau `3` gagal beruntun).
+  3. **Gate 3:** Policy per workspace (`AskApprove` / `ReadOnly`), `AutoApproveOverride` (kunci mutlak `AlwaysAsk` atas Session Rules / `Safe` / `FollowGlobal`), Session Rules di memori ber-TTL (`60m`, paritas allowlist Safe), auto-OFF TTL mode Global `Full` (`30m`), dan Loop Breaker (`>10` mutasi/60s atau `3` gagal beruntun yang otomatis membersihkan Session Rules aktif).
   4. **Gate 4:** Antrean Approval Lokal (`:5101`) dengan preview unified diff, pra-cek SHA-256 atomik, peringatan delete, countdown fail-closed 75s (`120s` untuk OAuth consent), dan heartbeat progress MCP tiap `10s`.
   5. **Gate 5:** Penulisan atomik bercek TOCTOU + rollback, eksekusi subproses direct-`ArgumentList` (`WindowsJobObject` / POSIX process-tree `Force-Stop`), redaksi output, spill cache 8.8 KB, dan audit trail SQLite WAL dengan ekspor NDJSON.
+
+> **Supervisi MCP Google Gemini Web & Penggunaan Bertanggung Jawab:** Haspra memakai protokol resmi **Remote MCP + OAuth 2.1 (`Connected Apps`)** tanpa ekstraksi cookie, tanpa binary patching IDE, dan tanpa *account pooling*. Gunakan Haspra khusus untuk sesi interaktif pengguna tunggal di bawah pengawasan manusia, serta tempatkan repositori pihak ketiga pada mode `OFF`/`Safe` dengan isolasi workspace `AlwaysAsk` atau `ReadOnly`.
 
 ---
 

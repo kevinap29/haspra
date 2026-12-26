@@ -298,6 +298,7 @@ public sealed class UpdateWorkspaceHandler(
         var oldPath = entity.RootPath;
         var oldEnabled = entity.Enabled;
         var oldPolicy = entity.Policy;
+        var oldOverride = entity.AutoApproveOverride;
         entity.RootPath = canonicalPath;
         entity.Enabled = request.Enabled;
         entity.Policy = request.Policy;
@@ -316,7 +317,9 @@ public sealed class UpdateWorkspaceHandler(
         var becameDisabled = oldEnabled && !request.Enabled;
         var becameReadOnly = !string.Equals(oldPolicy, "ReadOnly", StringComparison.OrdinalIgnoreCase) &&
                              string.Equals(request.Policy, "ReadOnly", StringComparison.OrdinalIgnoreCase);
-        if (rootPathChanged || becameDisabled || becameReadOnly)
+        var becameAlwaysAsk = !string.Equals(oldOverride, "AlwaysAsk", StringComparison.OrdinalIgnoreCase) &&
+                              string.Equals(request.AutoApproveOverride, "AlwaysAsk", StringComparison.OrdinalIgnoreCase);
+        if (rootPathChanged || becameDisabled || becameReadOnly || becameAlwaysAsk)
         {
             await sessionRuleStore.RemoveRulesForWorkspaceAsync(alias, ct).ConfigureAwait(false);
         }

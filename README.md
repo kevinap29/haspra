@@ -95,9 +95,11 @@ haspra update --restart
 - **5 Security Gates:**
   1. **Gate 1:** Dual-Auth Bearer (`FixedTimeEquals`) + Global `Pause All Calls` kill switch.
   2. **Gate 2 (Non-Overridable):** Logical workspace allowlist, canonical path boundary & symlink/Windows-ADS/8.3 guard, `.git/**` lock, Hard Secret Denylist, nested `.gitignore`, protected branch write lock, and fail-closed `sdlc-guardrails.mjs` bridge.
-  3. **Gate 3:** Per-workspace policy (`AskApprove` / `ReadOnly`), `AutoApproveOverride` (`FollowGlobal` / `AlwaysAsk` / `Safe`), in-memory Session Rules, and Loop Breaker (`>10` mutations/60s or `3` consecutive failures).
+  3. **Gate 3:** Per-workspace policy (`AskApprove` / `ReadOnly`), `AutoApproveOverride` (`AlwaysAsk` hard lock over Session Rules / `Safe` / `FollowGlobal`), TTL-bounded in-memory Session Rules (`60m`, Safe-command parity), Global `Full` mode auto-OFF TTL (`30m`), and Loop Breaker (`>10` mutations/60s or `3` consecutive failures, auto-clearing active Session Rules).
   4. **Gate 4:** Local Approval Queue (`:5101`) with unified diff preview, SHA-256 atomic pre-check, delete warnings, 75s fail-closed countdown (`120s` for OAuth consent), and `10s` MCP progress heartbeats.
   5. **Gate 5:** Atomic TOCTOU-checked writes with rollback, controlled direct-`ArgumentList` subprocess execution (`WindowsJobObject` / POSIX process-tree `Force-Stop`), output redaction, 8.8 KB spill cache, and SQLite WAL audit trail with NDJSON export.
+
+> **Google Gemini Web MCP Supervision & Responsible Use:** Haspra uses official **Remote MCP + OAuth 2.1 (`Connected Apps`)** with zero cookie extraction, zero IDE binary patching, and zero account pooling. Use Haspra strictly for single-user interactive sessions under human supervision, and keep untrusted third-party repositories on `OFF`/`Safe` mode with `AlwaysAsk` or `ReadOnly` workspace isolation.
 
 ---
 

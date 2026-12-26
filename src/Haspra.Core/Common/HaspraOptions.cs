@@ -31,6 +31,8 @@ public sealed class HaspraOptions
         string.IsNullOrWhiteSpace(SdlcBundlePath) && UseBuiltInSdlcPack == true;
     public int ApprovalTimeoutSeconds { get; set; } = 75;
     public int MaxPendingApprovals { get; set; } = 20;
+    public int SessionRuleTtlMinutes { get; set; } = 60;
+    public int AutoApproveFullTtlMinutes { get; set; } = 30;
     public long MaxRequestBodyBytes { get; set; } = 2 * 1024 * 1024;
     public OAuthOptions OAuth { get; set; } = new();
     public RunChecksOptions RunChecks { get; set; } = new();
@@ -162,6 +164,12 @@ public sealed partial class HaspraOptionsValidator : IValidateOptions<HaspraOpti
 
         if (options.MaxPendingApprovals is < 1 or > 200)
             failures.Add("MaxPendingApprovals must be between 1 and 200.");
+
+        if (options.SessionRuleTtlMinutes is < 5 or > 1440)
+            failures.Add("SessionRuleTtlMinutes must be between 5 and 1440.");
+
+        if (options.AutoApproveFullTtlMinutes != 0 && options.AutoApproveFullTtlMinutes is < 5 or > 240)
+            failures.Add("AutoApproveFullTtlMinutes must be 0 (disabled) or between 5 and 240.");
 
         if (options.MaxRequestBodyBytes is < 1024 or > 50 * 1024 * 1024)
             failures.Add("MaxRequestBodyBytes must be between 1 KiB and 50 MiB.");

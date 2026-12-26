@@ -284,21 +284,46 @@ public interface ISystemControlState
 {
     bool IsPaused { get; }
     string AutoApproveMode { get; }
+    DateTime? AutoApproveFullExpiresUtc { get; }
     void SetPaused(bool paused);
-    void SetAutoApproveMode(string mode);
+    void SetAutoApproveMode(string mode, DateTime? fullExpiresUtc = null);
+    bool TryExpireFullModeIfElapsed(DateTime utcNow);
 }
 
 public sealed class SystemControlState : ISystemControlState
 {
+    private readonly object _sync = new();
     private volatile bool _isPaused;
-    private volatile string _autoApproveMode = "off";
+    private string _autoApproveMode = "off";
+    private DateTime? _autoApproveFullExpiresUtc;
 
     public bool IsPaused => _isPaused;
-    public string AutoApproveMode => _autoApproveMode;
+
+    public string AutoApproveMode
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _autoApproveMode;
+            }
+        }
+    }
+
+    public DateTime? AutoApproveFullExpiresUtc
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _autoApproveFullExpiresUtc;
+            }
+        }
+    }
 
     public void SetPaused(bool paused) => _isPaused = paused;
 
-    public void SetAutoApproveMode(string mode)
+    public void SetAutoApproveMode(string mode, DateTime? fullExpiresUtc = null)
     {
         var normalized = (mode ?? "off").Trim().ToLowerInvariant();
         if (normalized is not ("off" or "safe" or "full"))
@@ -306,7 +331,28 @@ public sealed class SystemControlState : ISystemControlState
             throw new ArgumentOutOfRangeException(nameof(mode), $"Unsupported auto-approve mode '{mode}'.");
         }
 
-        _autoApproveMode = normalized;
+        lock (_sync)
+        {
+            _autoApproveMode = normalized;
+            _autoApproveFullExpiresUtc = normalized == "full" ? fullExpiresUtc : null;
+        }
+    }
+
+    public bool TryExpireFullModeIfElapsed(DateTime utcNow)
+    {
+        lock (_sync)
+        {
+            if (_autoApproveMode == "full" &&
+                _autoApproveFullExpiresUtc is DateTime expiresUtc &&
+                utcNow >= expiresUtc)
+            {
+                _autoApproveMode = "off";
+                _autoApproveFullExpiresUtc = null;
+                return true;
+            }
+
+            return false;
+        }
     }
 }
 
@@ -537,7 +583,8 @@ public sealed record LoopBreakerStatusDto(
 public sealed record SystemModeDto(
     string AutoApproveMode,
     bool IsPaused,
-    LoopBreakerStatusDto LoopBreaker);
+    LoopBreakerStatusDto LoopBreaker,
+    string? AutoApproveFullExpiresUtc = null);
 
 public sealed record SessionRuleDto(
     string Id,
@@ -546,7 +593,8 @@ public sealed record SessionRuleDto(
     string Pattern,
     string Label,
     string CreatedUtc,
-    int HitCount);
+    int HitCount,
+    string? ExpiresUtc = null);
 
 public sealed record SessionScopeOptionDto(
     string Scope,
@@ -669,6 +717,7 @@ public interface ILoopBreaker
 {
     LoopBreakerStatusDto GetStatus();
     SystemModeDto GetSystemModeSnapshot();
+    Task<bool> EnsureAutoApproveFullNotExpiredAsync(CancellationToken ct = default);
 
     Task<LoopBreakerCheckResult> RecordMutationAttemptAsync(
         string workspaceAlias,

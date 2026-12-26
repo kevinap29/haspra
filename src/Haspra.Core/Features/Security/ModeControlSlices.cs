@@ -1,6 +1,8 @@
 using FluentValidation;
 using Haspra.Core.Common;
+using Haspra.Core.Features.Approvals;
 using Haspra.Core.Mediator;
+using Microsoft.Extensions.Options;
 
 namespace Haspra.Core.Features.Security;
 
@@ -20,13 +22,25 @@ public sealed class SetAutoApproveCommandValidator : AbstractValidator<SetAutoAp
 public sealed class SetAutoApproveHandler(
     ISystemControlState controlState,
     ILoopBreaker loopBreaker,
-    IHaspraEventBroadcaster broadcaster)
+    IHaspraEventBroadcaster broadcaster,
+    IOptions<HaspraOptions>? options = null)
     : IRequestHandler<SetAutoApproveCommand, Result<SystemModeDto>>
 {
     public async Task<Result<SystemModeDto>> HandleAsync(SetAutoApproveCommand request, CancellationToken ct = default)
     {
         var mode = request.Mode.Trim().ToLowerInvariant();
-        controlState.SetAutoApproveMode(mode);
+        DateTime? fullExpiresUtc = null;
+        if (mode == "full")
+        {
+            var ttlMinutes = options?.Value.AutoApproveFullTtlMinutes ?? 30;
+            if (ttlMinutes > 0)
+            {
+                var nowUtc = loopBreaker is LoopBreaker lb ? lb.UtcNowProvider() : DateTime.UtcNow;
+                fullExpiresUtc = nowUtc.AddMinutes(ttlMinutes);
+            }
+        }
+
+        controlState.SetAutoApproveMode(mode, fullExpiresUtc);
         loopBreaker.ResetOnModeChange();
 
         var snapshot = loopBreaker.GetSystemModeSnapshot();

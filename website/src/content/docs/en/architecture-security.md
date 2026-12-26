@@ -13,6 +13,9 @@ headings:
   - id: secret-storage-hardening
     text: OS Secret Protection & Preset Hardening
     level: 2
+  - id: mcp-supervision
+    text: Google Gemini Web MCP Supervision & Responsible Use
+    level: 2
 keywords:
   - architecture
   - dual-port
@@ -32,6 +35,10 @@ keywords:
   - dpapi
   - unix 0600
   - no-custom-commands
+  - gemini web
+  - supervision
+  - alwaysask
+  - session rule ttl
 ---
 
 ## Dual-Port Kestrel Isolation {#dual-port}
@@ -47,12 +54,18 @@ Kestrel binds two isolated listeners inside the same daemon process:
 | :--- | :--- | :--- |
 | **Gate 1** | Authentication | `FixedTimeEquals` for `haspra_at_*` & `haspra_live_*`, Global Pause All Calls switch |
 | **Gate 2** | Non-Overridable Guards | Canonical path, symlink/ADS/8.3 block, `.git/**` lock, Hard Secret Denylist, `sdlc-guardrails.mjs` |
-| **Gate 3** | Policy & Loop Breaker | `AskApprove`/`ReadOnly`, `AutoApproveOverride`, Session Rules, High-Risk manifest hold, `>10` mutations/60s breaker |
+| **Gate 3** | Policy & Loop Breaker | `AskApprove`/`ReadOnly`, `AlwaysAsk` hard lock, TTL-bounded Session Rules (`60m`), High-Risk manifest hold, `>10` mutations/60s breaker (auto-clears Session Rules), `Full` mode auto-OFF TTL (`30m`) |
 | **Gate 4** | Human Approval | Unified diff preview, SHA-256 pre-check, 75s timeout (120s OAuth), 10s MCP heartbeats |
 | **Gate 5** | Execution & Audit | Atomic TOCTOU write + rollback, `WindowsJobObject`/Force-Stop, Output Redactor, SQLite WAL |
 
 ## OS Secret Protection & Preset Hardening {#secret-storage-hardening}
 
 - **Encrypted / Restricted Secret Storage (`secrets.dat`):** On Windows, OAuth client secrets and Static PATs are encrypted at rest via **Windows DPAPI** (`CurrentUser`). On Linux and macOS, `UnixFileModeSecretProtector` creates directories with `0700` and writes `secrets.dat` atomically using `UnixCreateMode = 0600` with fail-closed permission verification (eliminating umask race windows).
-- **Hardened `verify_gate` Execution:** When `run_checks(preset: "verify_gate")` runs a linked `scripts/verify-gate.mjs`, Haspra automatically appends `--no-custom-commands` so untrusted repository `.antigravity-sdlc.json` files cannot inject arbitrary verification commands during remote MCP sessions.
+- **Hardened `verify_gate` Execution:** When `run_checks(preset: "verify_gate")` runs a linked `scripts/verify-gate.mjs` or the built-in native C# runner, Haspra automatically enforces `--no-custom-commands` so untrusted repository `.antigravity-sdlc.json` files cannot inject arbitrary verification commands during remote MCP sessions.
 - **High-Risk Manifest Classification:** Gate 3 excludes `.antigravity-sdlc.json` alongside build/package manifests (`*.csproj`, `package.json`, `nuget.config`, etc.) from `Auto-Approve (Safe)` and Session Rule fast-paths, always requiring explicit manual approval.
+
+## Google Gemini Web MCP Supervision & Responsible Use {#mcp-supervision}
+
+- **Official Protocol Alignment:** Haspra connects to **Google Gemini Web** exclusively through official **Remote MCP + OAuth 2.1 (`Connected Apps`)** endpoints. It performs **zero browser cookie/session extraction**, **zero IDE binary/ASAR patching**, and **zero multi-account pooling**.
+- **Human-in-the-Loop Operational Boundaries:** Haspra is designed strictly for **single-user interactive sessions** supervised by a human developer (never for headless browser or bot automation over Gemini Web UI).
+- **Untrusted Repository Isolation:** When inspecting third-party or untrusted repositories, keep Global Auto-Approve set to **`OFF`** or **`Safe`** and isolate sensitive workspaces with **`ReadOnly`** or **`AlwaysAsk`**. Starting in `v1.1.1`, **`AlwaysAsk`** acts as an absolute lock that bypasses and purges workspace Session Rules, `run_checks` Session Rules enforce strict Safe-allowlist parity, Session Rules expire automatically (`SessionRuleTtlMinutes`, default `60m`) and clear on Loop Breaker trips, and Global **`Full`** mode auto-downgrades to **`OFF`** after `AutoApproveFullTtlMinutes` (default `30m`).

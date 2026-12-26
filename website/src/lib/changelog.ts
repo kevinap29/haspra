@@ -48,11 +48,94 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.1.1',
+		version: 'v1.1.1',
+		date: '2026-12-27',
+		tests: '694/694',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.1`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.0...v1.1.1`,
+		compareLabel: 'v1.1.0...v1.1.1',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.1.1/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Gate 3 Supervision Hardening (AlwaysAsk Lock, SessionRule & Full TTL) + Linux/macOS Single-File Restart Fix',
+			id: 'Penguatan Supervisi Gate 3 (Kunci AlwaysAsk, TTL SessionRule & Mode Full) + Fix Restart Single-File Unix'
+		},
+		groups: [
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: '`AlwaysAsk` Absolute Lock & Immediate SessionRule Purge:',
+							id: 'Kunci Mutlak `AlwaysAsk` & Pembersihan Instan SessionRule:'
+						},
+						text: {
+							en: 'Workspaces set to `AlwaysAsk` now bypass pre-existing Session Rules across `apply_edits` and `run_checks`, omit Approve-for-Session options at Gate 4, and immediately purge existing workspace rules when toggled to `AlwaysAsk` or `ReadOnly`.',
+							id: 'Workspace dengan mode `AlwaysAsk` kini mengabaikan Session Rules pada `apply_edits` maupun `run_checks`, meniadakan opsi Approve-for-Session di Gate 4, serta langsung menghapus aturan sesi saat workspace diubah ke `AlwaysAsk` atau `ReadOnly`.'
+						}
+					},
+					{
+						lead: {
+							en: '`run_checks` SessionRule Safe-Allowlist Parity:',
+							id: 'Paritas Safe-Allowlist SessionRule pada `run_checks`:'
+						},
+						text: {
+							en: '`TryMatchRunChecks` re-verifies `IsSafeRunChecksCommand` on every match and restricts session scopes to Safe commands only—preventing bypasses via `dotnet format` without `--verify-no-changes`, `npm -w/--workspace`, MSBuild overrides, or freeform `node`/`python` rules.',
+							id: '`TryMatchRunChecks` memverifikasi ulang `IsSafeRunChecksCommand` pada setiap pencocokan dan membatasi opsi sesi hanya untuk perintah Safe—menutup celah `dotnet format` tanpa `--verify-no-changes`, `npm -w/--workspace`, override MSBuild, maupun aturan `node`/`python` bebas.'
+						}
+					},
+					{
+						lead: {
+							en: 'TTL-Bounded Session Rules, Loop Breaker Auto-Clear & `Full` Mode Auto-OFF:',
+							id: 'Session Rules Ber-TTL, Auto-Clear Loop Breaker & Auto-OFF Mode `Full`:'
+						},
+						text: {
+							en: 'Added `SessionRuleTtlMinutes` (default `60m`), automatic Session Rule clearing when `LoopBreaker` trips, and `AutoApproveFullTtlMinutes` (default `30m`) that auto-downgrades Global `Full` mode back to `OFF` with SSE + SQLite audit events.',
+							id: 'Menambahkan `SessionRuleTtlMinutes` (default `60m`), pembersihan otomatis Session Rules saat `LoopBreaker` trip, serta `AutoApproveFullTtlMinutes` (default `30m`) yang otomatis menurunkan mode Global `Full` kembali ke `OFF` dengan event SSE + audit SQLite.'
+						}
+					}
+				]
+			},
+			{
+				category: 'fixed',
+				items: [
+					{
+						lead: {
+							en: 'Linux/macOS Single-File `haspra update --restart` Assembly Preload:',
+							id: 'Preload Assembly `haspra update --restart` Single-File Linux/macOS:'
+						},
+						text: {
+							en: 'Eagerly preloads `System.Diagnostics.Process` and post-swap dependencies before `AtomicSwapBinaryAsync` on non-Windows single-file binaries and delegates Unix daemon restart to the freshly swapped binary.',
+							id: 'Memuat lebih awal `System.Diagnostics.Process` beserta dependensi pasca-swap sebelum `AtomicSwapBinaryAsync` pada binary single-file non-Windows serta mendelegasikan restart daemon Unix ke binary baru.'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Admin UI TTL Countdowns & Bilingual Supervision Docs:',
+							id: 'Countdown TTL Admin UI & Dokumentasi Supervisi Dwibahasa:'
+						},
+						text: {
+							en: 'Displayed live remaining TTL badges in `SessionRulesDrawer` and `Auto-OFF` countdown in `StatusBanners`, added Google Gemini Web MCP Supervision guidance in EN/ID docs, and synced all 11 version manifests (`694/694` tests passing).',
+							id: 'Menampilkan lencana sisa TTL live di `SessionRulesDrawer` dan countdown `Auto-OFF` di `StatusBanners`, menambahkan panduan Supervisi MCP Google Gemini Web di dokumentasi EN/ID, serta menyinkronkan seluruh 11 manifest versi (`694/694` tes lolos).'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.1.0',
 		version: 'v1.1.0',
 		date: '2026-12-26',
 		tests: '688/688',
-		badges: ['latest'],
+		badges: [],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.0`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.9...v1.1.0`,
 		compareLabel: 'v1.0.9...v1.1.0',
