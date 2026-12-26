@@ -17,6 +17,7 @@ public static class ExecutionServiceCollectionExtensions
         services.AddSingleton<ActiveProcessRegistry>();
         services.AddSingleton<IActiveProcessRegistry>(sp => sp.GetRequiredService<ActiveProcessRegistry>());
         services.AddSingleton<IControlledProcessRunner, ControlledProcessRunner>();
+        services.AddSingleton<INativeVerifyGateRunner, NativeVerifyGateRunner>();
         return services;
     }
 }

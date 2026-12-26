@@ -259,6 +259,7 @@ public sealed class SdlcGuardrailBridge(
 
         string resolvedExe;
         List<string> resolvedArgs;
+        var useNativeVerifyGate = false;
 
         if (hasPreset)
         {
@@ -268,7 +269,7 @@ public sealed class SdlcGuardrailBridge(
                 return Result<GuardrailEvaluationResult>.Failure(presetRes.Error!);
             }
 
-            (resolvedExe, resolvedArgs) = presetRes.Value;
+            (resolvedExe, resolvedArgs, useNativeVerifyGate) = presetRes.Value;
         }
         else
         {
@@ -286,22 +287,27 @@ public sealed class SdlcGuardrailBridge(
             (resolvedExe, resolvedArgs) = staticRes.Value;
         }
 
-        var commandLine = FormatCommandLine(resolvedExe, resolvedArgs);
+        var commandLine = useNativeVerifyGate
+            ? $"verify_gate (native){(resolvedArgs.Count > 0 ? " " + string.Join(' ', resolvedArgs) : string.Empty)}"
+            : FormatCommandLine(resolvedExe, resolvedArgs);
         var bundlePath = CurrentBundlePath;
 
         if (string.IsNullOrWhiteSpace(bundlePath))
         {
             if (IsBuiltInGuardrailEnabled)
             {
-                var denyReason = BuiltInSdlcGuardrailEvaluator.EvaluateCommandLine(
-                    commandLine,
-                    new BuiltInGuardrailOptions { Cwd = spec.WorkingDirectory });
-                if (denyReason is not null)
+                if (!useNativeVerifyGate)
                 {
-                    return Result<GuardrailEvaluationResult>.Failure(
-                        HaspraErrorCodes.GuardrailBlocked,
-                        2,
-                        denyReason);
+                    var denyReason = BuiltInSdlcGuardrailEvaluator.EvaluateCommandLine(
+                        commandLine,
+                        new BuiltInGuardrailOptions { Cwd = spec.WorkingDirectory });
+                    if (denyReason is not null)
+                    {
+                        return Result<GuardrailEvaluationResult>.Failure(
+                            HaspraErrorCodes.GuardrailBlocked,
+                            2,
+                            denyReason);
+                    }
                 }
 
                 rulesChecked.Add("builtin-sdlc-guardrails");
@@ -312,7 +318,8 @@ public sealed class SdlcGuardrailBridge(
                 ResolvedArguments: resolvedArgs,
                 CommandLineSummary: commandLine,
                 RulesChecked: rulesChecked,
-                UsedSdlcScript: false));
+                UsedSdlcScript: false,
+                UseNativeVerifyGate: useNativeVerifyGate));
         }
 
         var guardrailScriptPath = ResolveDualLayoutScriptPath(bundlePath, "hooks", "sdlc-guardrails.mjs");
@@ -341,66 +348,80 @@ public sealed class SdlcGuardrailBridge(
             ResolvedArguments: resolvedArgs,
             CommandLineSummary: commandLine,
             RulesChecked: rulesChecked,
-            UsedSdlcScript: true));
+            UsedSdlcScript: true,
+            UseNativeVerifyGate: false));
     }
 
     public static string? ResolveDualLayoutScriptPath(string bundleRoot, string subdir, string fileName) =>
         SdlcBundleLayoutResolver.ResolveScriptPath(bundleRoot, subdir, fileName);
 
-    private Result<(string Executable, List<string> Arguments)> ResolvePresetCommand(
+    private Result<(string Executable, List<string> Arguments, bool UseNativeVerifyGate)> ResolvePresetCommand(
         GuardrailCommandSpec spec,
         List<string> rulesChecked)
     {
         var preset = spec.Preset!.Trim();
         if (!string.Equals(preset, "verify_gate", StringComparison.Ordinal))
         {
-            return Result<(string, List<string>)>.Failure(
+            return Result<(string, List<string>, bool)>.Failure(
                 HaspraErrorCodes.ValidationFailed,
                 1,
                 $"Unsupported preset '{preset}'. Only 'verify_gate' is supported.");
         }
 
-        var bundlePath = CurrentBundlePath;
-        if (string.IsNullOrWhiteSpace(bundlePath))
-        {
-            return Result<(string, List<string>)>.Failure(
-                HaspraErrorCodes.GuardrailUnavailable,
-                2,
-                "Preset 'verify_gate' requires SdlcBundlePath to be configured.");
-        }
-
-        var verifyScript = ResolveDualLayoutScriptPath(bundlePath, "scripts", "verify-gate.mjs");
-        if (verifyScript is null)
-        {
-            return Result<(string, List<string>)>.Failure(
-                HaspraErrorCodes.GuardrailUnavailable,
-                2,
-                $"Preset 'verify_gate' script (scripts/verify-gate.mjs) was not found under SdlcBundlePath '{bundlePath}'.");
-        }
-
-        var args = new List<string> { verifyScript, "--target-dir", spec.WorkspaceRootPath, "--no-custom-commands" };
+        var validatedFlags = new List<string>();
         if (spec.PresetFlags is not null)
         {
             foreach (var flag in spec.PresetFlags)
             {
                 if (!AllowedVerifyGateFlags.Contains(flag))
                 {
-                    return Result<(string, List<string>)>.Failure(
+                    return Result<(string, List<string>, bool)>.Failure(
                         HaspraErrorCodes.GuardrailBlocked,
                         2,
                         $"Forbidden presetFlag '{flag}' for verify_gate. Allowed: --skip-security, --strict.");
                 }
 
-                if (!args.Contains(flag, StringComparer.Ordinal))
+                if (!validatedFlags.Contains(flag, StringComparer.Ordinal))
                 {
-                    args.Add(flag);
+                    validatedFlags.Add(flag);
                 }
             }
         }
 
+        var bundlePath = CurrentBundlePath;
+        if (string.IsNullOrWhiteSpace(bundlePath))
+        {
+            if (IsBuiltInGuardrailEnabled)
+            {
+                var nativeArgs = new List<string> { "--target-dir", ".", "--no-custom-commands" };
+                nativeArgs.AddRange(validatedFlags);
+                rulesChecked.Add("preset:verify_gate");
+                rulesChecked.Add("verify_gate:native");
+                rulesChecked.Add("verify_gate:no_custom_commands");
+                return Result<(string, List<string>, bool)>.Success(("haspra-native-verify-gate", nativeArgs, true));
+            }
+
+            return Result<(string, List<string>, bool)>.Failure(
+                HaspraErrorCodes.GuardrailUnavailable,
+                2,
+                "Preset 'verify_gate' requires either SdlcBundlePath or UseBuiltInSdlcPack to be configured.");
+        }
+
+        var verifyScript = ResolveDualLayoutScriptPath(bundlePath, "scripts", "verify-gate.mjs");
+        if (verifyScript is null)
+        {
+            return Result<(string, List<string>, bool)>.Failure(
+                HaspraErrorCodes.GuardrailUnavailable,
+                2,
+                $"Preset 'verify_gate' script (scripts/verify-gate.mjs) was not found under SdlcBundlePath '{bundlePath}'.");
+        }
+
+        var args = new List<string> { verifyScript, "--target-dir", spec.WorkspaceRootPath, "--no-custom-commands" };
+        args.AddRange(validatedFlags);
+
         rulesChecked.Add("preset:verify_gate");
         rulesChecked.Add("verify_gate:no_custom_commands");
-        return Result<(string, List<string>)>.Success((NodeExecutable, args));
+        return Result<(string, List<string>, bool)>.Success((NodeExecutable, args, false));
     }
 
     private Result<(string Executable, List<string> Arguments)> ValidateStaticExecutableCommand(
