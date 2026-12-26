@@ -28,6 +28,27 @@ export function formatCountdown(ms: number): string {
 	return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+export function formatRemainingTtl(
+	expiresIso: string | null | undefined,
+	nowMs: number
+): string | null {
+	if (!expiresIso) return null;
+	const targetMs = new Date(expiresIso).getTime();
+	if (Number.isNaN(targetMs)) return null;
+	const remainingMs = targetMs - nowMs;
+	if (remainingMs <= 0) return 'Expiring';
+	const totalSec = Math.ceil(remainingMs / 1000);
+	if (totalSec < 60) return `${totalSec}s left`;
+	const totalMin = Math.floor(totalSec / 60);
+	if (totalMin < 60) {
+		const remSec = totalSec % 60;
+		return `${totalMin}m ${String(remSec).padStart(2, '0')}s`;
+	}
+	const h = Math.floor(totalMin / 60);
+	const remMin = totalMin % 60;
+	return `${h}h ${String(remMin).padStart(2, '0')}m`;
+}
+
 export function formatElapsed(ms: number): string {
 	const sec = Math.max(0, ms / 1000);
 	const m = Math.floor(sec / 60);

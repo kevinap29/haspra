@@ -5,6 +5,20 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-27
+
+### Security
+- **Gate 3 Human-in-the-Loop Supervision Hardening (`AlwaysAsk` Lock, SessionRule Parity/TTL & Auto-Approve Full TTL):**
+  - Enforced **`AlwaysAsk` absolute precedence** over in-memory `SessionRules` across `apply_edits` and `run_checks` (`SessionScopeOptions = []` on Gate 4 cards) and immediately purges existing workspace rules when switching a workspace to `AlwaysAsk` or `ReadOnly`.
+  - Closed the `run_checks` `SessionRuleStore.TryMatchRunChecks` parity gap by re-verifying `Gate3PolicyEvaluator.IsSafeRunChecksCommand(...)` on every match and restricting *Approve for Session* options strictly to Safe-allowlisted commands (blocking `dotnet format` without `--verify-no-changes`, `npm -w/--workspace`, MSBuild `-p:`/`--` overrides, and freeform `node`/`python`/`dotnet publish` session rules).
+  - Added configurable `SessionRuleTtlMinutes` (default `60`, range `5..1440`) with lazy expiry pruning + `session_rules_updated` SSE sync, auto-cleared all active Session Rules whenever `LoopBreaker` trips (preventing stale rule reactivation on Dismiss), and added `AutoApproveFullTtlMinutes` (default `30`, `0` or `5..240`) so Global `Full` mode automatically downgrades to `OFF` with SSE broadcast and SQLite audit logging.
+
+### Fixed
+- **Linux/macOS Single-File `haspra update --restart` Assembly Preload (`SelfUpdateCommand`):** Eagerly preloads post-swap dependencies (`System.Diagnostics.Process`, `ProcessStartInfo`, `HttpClient`, `ServiceManagerCommand`, `ClientsSyncCommand`) before `AtomicSwapBinaryAsync` on non-Windows single-file builds and delegates Unix service restarts to the freshly swapped binary (`targetExePath service restart`) with safe in-process fallback, preventing `Could not load file or assembly 'System.Diagnostics.Process'` after replacing the running single-file executable.
+
+### Changed
+- **Admin UI (`:5101`) & Bilingual Supervision Docs:** Added live remaining TTL badges in `SessionRulesDrawer.svelte` and `Auto-OFF` countdown in `StatusBanners.svelte` for Global `Full` mode, documented **Google Gemini Web MCP Supervision & Responsible Use** in EN/ID docs and READMEs, and synced all 11 version/changelog manifests (including `website/src/lib/i18n.ts` `694/694` test count parity).
+
 ## [1.1.0] - 2026-12-26
 
 ### Added
@@ -162,6 +176,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.1.1]: https://github.com/kevinap29/haspra/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/kevinap29/haspra/compare/v1.0.9...v1.1.0
 [1.0.9]: https://github.com/kevinap29/haspra/compare/v1.0.8...v1.0.9
 [1.0.8]: https://github.com/kevinap29/haspra/compare/v1.0.7...v1.0.8

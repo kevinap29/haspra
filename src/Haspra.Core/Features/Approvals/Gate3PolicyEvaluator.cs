@@ -179,8 +179,14 @@ public static class Gate3PolicyEvaluator
 
     public static IReadOnlyList<SessionScopeOptionDto> BuildApplyEditsScopeOptions(
         string workspaceAlias,
-        PreparedEditPlan plan)
+        PreparedEditPlan plan,
+        string? workspaceAutoApproveOverride = null)
     {
+        if (string.Equals(workspaceAutoApproveOverride?.Trim(), "AlwaysAsk", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
         if (plan.Files.Any(f => string.Equals(f.Op, "delete", StringComparison.OrdinalIgnoreCase)) ||
             plan.Files.Any(f => IsHighRiskBuildOrManifestFile(f.RelativePath)))
         {
@@ -207,8 +213,19 @@ public static class Gate3PolicyEvaluator
         string workspaceAlias,
         string? preset,
         string? executable,
-        IReadOnlyList<string>? arguments)
+        IReadOnlyList<string>? arguments,
+        string? workspaceAutoApproveOverride = null)
     {
+        if (string.Equals(workspaceAutoApproveOverride?.Trim(), "AlwaysAsk", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        if (!IsSafeRunChecksCommand(preset, executable, arguments))
+        {
+            return [];
+        }
+
         if (string.Equals(preset?.Trim(), "verify_gate", StringComparison.Ordinal))
         {
             return

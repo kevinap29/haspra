@@ -43,14 +43,40 @@ public sealed class LoopBreaker(
 
     public SystemModeDto GetSystemModeSnapshot()
     {
+        var now = UtcNowProvider();
+        var expiredFull = controlState.TryExpireFullModeIfElapsed(now);
+        SystemModeDto snapshot;
         lock (_sync)
         {
-            PruneWindowLocked(UtcNowProvider());
-            return new SystemModeDto(
-                AutoApproveMode: controlState.AutoApproveMode,
-                IsPaused: controlState.IsPaused,
-                LoopBreaker: BuildStatusLocked());
+            PruneWindowLocked(now);
+            snapshot = BuildModeSnapshotLocked();
         }
+
+        if (expiredFull)
+        {
+            _ = EmitFullModeExpiredSideEffectsAsync(snapshot, CancellationToken.None);
+        }
+
+        return snapshot;
+    }
+
+    public async Task<bool> EnsureAutoApproveFullNotExpiredAsync(CancellationToken ct = default)
+    {
+        var now = UtcNowProvider();
+        if (!controlState.TryExpireFullModeIfElapsed(now))
+        {
+            return false;
+        }
+
+        SystemModeDto snapshot;
+        lock (_sync)
+        {
+            PruneWindowLocked(now);
+            snapshot = BuildModeSnapshotLocked();
+        }
+
+        await EmitFullModeExpiredSideEffectsAsync(snapshot, ct).ConfigureAwait(false);
+        return true;
     }
 
     public async Task<LoopBreakerCheckResult> RecordMutationAttemptAsync(
@@ -79,14 +105,11 @@ public sealed class LoopBreaker(
             if (count > maxPerMinute && hasActiveFastPath && (!_triggered || autoApproveActive))
             {
                 justTripped = true;
-                tripReason = $"Auto-Approve disabled by Loop Breaker: mutation rate exceeded {maxPerMinute}/60s ({count} mutations in window).";
+                tripReason = $"Auto-Approve disabled by Loop Breaker: mutation rate exceeded {maxPerMinute}/60s ({count} mutations in window). Active session rules cleared.";
                 _triggered = true;
                 _reason = tripReason;
                 controlState.SetAutoApproveMode("off");
-                modeSnapshot = new SystemModeDto(
-                    AutoApproveMode: controlState.AutoApproveMode,
-                    IsPaused: controlState.IsPaused,
-                    LoopBreaker: BuildStatusLocked());
+                modeSnapshot = BuildModeSnapshotLocked();
             }
 
             status = BuildStatusLocked();
@@ -140,14 +163,11 @@ public sealed class LoopBreaker(
                 if (nextCount >= maxFailures && hasActiveFastPath && (!_triggered || autoApproveActive))
                 {
                     justTripped = true;
-                    tripReason = $"Auto-Approve disabled by Loop Breaker: {nextCount} consecutive failures on '{_lastFailedCommand}'.";
+                    tripReason = $"Auto-Approve disabled by Loop Breaker: {nextCount} consecutive failures on '{_lastFailedCommand}'. Active session rules cleared.";
                     _triggered = true;
                     _reason = tripReason;
                     controlState.SetAutoApproveMode("off");
-                    modeSnapshot = new SystemModeDto(
-                        AutoApproveMode: controlState.AutoApproveMode,
-                        IsPaused: controlState.IsPaused,
-                        LoopBreaker: BuildStatusLocked());
+                    modeSnapshot = BuildModeSnapshotLocked();
                 }
             }
 
@@ -184,15 +204,19 @@ public sealed class LoopBreaker(
             _reason = null;
             _consecutiveFailuresByKey.Clear();
             _lastFailedCommand = null;
-            snapshot = new SystemModeDto(
-                AutoApproveMode: controlState.AutoApproveMode,
-                IsPaused: controlState.IsPaused,
-                LoopBreaker: BuildStatusLocked());
+            snapshot = BuildModeSnapshotLocked();
         }
 
         await SafeBroadcastAsync("mode_changed", snapshot, ct).ConfigureAwait(false);
         return snapshot;
     }
+
+    private SystemModeDto BuildModeSnapshotLocked() =>
+        new(
+            AutoApproveMode: controlState.AutoApproveMode,
+            IsPaused: controlState.IsPaused,
+            LoopBreaker: BuildStatusLocked(),
+            AutoApproveFullExpiresUtc: controlState.AutoApproveFullExpiresUtc?.ToString("O"));
 
     private void PruneWindowLocked(DateTime nowUtc)
     {
@@ -231,6 +255,7 @@ public sealed class LoopBreaker(
         logger.LogWarning("LoopBreaker tripped on workspace={Workspace} tool={Tool}: {Reason}",
             workspaceAlias, tool, redactedReason);
 
+        await sessionRuleStore.ClearAllAsync(ct).ConfigureAwait(false);
         await SafeBroadcastAsync("mode_changed", modeSnapshot, ct).ConfigureAwait(false);
 
         var id = Guid.NewGuid().ToString("N");
@@ -284,6 +309,64 @@ public sealed class LoopBreaker(
             var baseEx = ex.GetBaseException();
             logger.LogError(
                 "Failed to persist LOOP_BREAKER_TRIPPED audit entry ({ExceptionType}): {SafeMessage}",
+                baseEx.GetType().Name,
+                outputRedactor.Redact(baseEx.Message));
+        }
+    }
+
+    private async Task EmitFullModeExpiredSideEffectsAsync(SystemModeDto modeSnapshot, CancellationToken ct)
+    {
+        const string summary = "Auto-Approve (Full) TTL expired; automatically downgraded to OFF.";
+        logger.LogInformation("{Summary}", summary);
+
+        await SafeBroadcastAsync("mode_changed", modeSnapshot, ct).ConfigureAwait(false);
+
+        var id = Guid.NewGuid().ToString("N");
+        var timestampUtc = UtcNowProvider().ToString("O");
+        var requestId = Guid.NewGuid().ToString("N")[..12];
+        var details = new AuditEntryDetailsDto(DecisionReason: summary);
+        var detailsJson = outputRedactor.Redact(JsonSerializer.Serialize(details, JsonOptions));
+
+        var entity = new AuditEntryEntity
+        {
+            Id = id,
+            TimestampUtc = timestampUtc,
+            RequestId = requestId,
+            Tool = "admin_settings",
+            Workspace = "global",
+            Decision = "ALLOWED",
+            Gate = 3,
+            ErrorCode = null,
+            DurationMs = 0,
+            Summary = summary,
+            DetailsJson = detailsJson
+        };
+
+        var dto = new AuditEntryDto(
+            Id: id,
+            TimestampUtc: timestampUtc,
+            RequestId: requestId,
+            Tool: "admin_settings",
+            Workspace: "global",
+            Decision: "ALLOWED",
+            Gate: 3,
+            ErrorCode: null,
+            DurationMs: 0,
+            Summary: summary,
+            Details: details);
+
+        try
+        {
+            await using var db = await dbContextFactory.CreateDbContextAsync(CancellationToken.None).ConfigureAwait(false);
+            db.AuditEntries.Add(entity);
+            await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
+            await SafeBroadcastAsync("audit_entry", dto, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            var baseEx = ex.GetBaseException();
+            logger.LogError(
+                "Failed to persist Auto-Approve Full TTL expiry audit entry ({ExceptionType}): {SafeMessage}",
                 baseEx.GetType().Name,
                 outputRedactor.Redact(baseEx.Message));
         }

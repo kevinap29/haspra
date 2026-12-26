@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { AdminConsoleStore } from '../state/console.svelte';
-	import { BTN_XS, BTN_XS_ROSE, BTN_XS_TEAL } from '../ui/styles';
+	import { BADGE_AMBER, BTN_XS, BTN_XS_ROSE, BTN_XS_TEAL } from '../ui/styles';
+	import { formatRemainingTtl } from '../utils/format';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
@@ -11,6 +12,11 @@
 		mode?.autoApproveMode === 'full'
 			? 'AUTO-APPROVE ACTIVE (Full \u00B7 Global)'
 			: 'AUTO-APPROVE ACTIVE (Safe \u00B7 Global)'
+	);
+	let fullTtlBadge = $derived(
+		mode?.autoApproveMode === 'full'
+			? formatRemainingTtl(mode.autoApproveFullExpiresUtc, store.nowMs)
+			: null
 	);
 	let lbCounters = $derived.by(() => {
 		const lb = mode?.loopBreaker ?? {
@@ -42,7 +48,7 @@
 {#if showOption1aBanner}
 	<div id="banner-sdlc-option1a" class={BANNER_TEAL}>
 		<div>
-			<strong>Built-In SDLC Pack Ready (v1.1.0)</strong> &mdash; Enable zero-Node native guardrails,
+			<strong>Built-In SDLC Pack Ready (v1.1+)</strong> &mdash; Enable zero-Node native guardrails,
 			native <code class="font-mono">verify_gate</code>, and 20 bundled SDLC agents/rules/skills
 			with 1 click.
 		</div>
@@ -71,8 +77,19 @@
 
 {#if showAuto}
 	<div id="banner-auto-approve" class={BANNER_AMBER}>
-		<div>
-			<strong id="banner-auto-label">{autoLabel}</strong> &mdash; Gate 2 Hard Guardrails remain enforced.
+		<div class="flex flex-wrap items-center gap-2">
+			<span>
+				<strong id="banner-auto-label">{autoLabel}</strong> &mdash; Gate 2 Hard Guardrails remain enforced.
+			</span>
+			{#if fullTtlBadge}
+				<span
+					id="banner-full-ttl"
+					class="{BADGE_AMBER} font-mono tabular-nums"
+					title={`Auto-downgrades to OFF at ${mode?.autoApproveFullExpiresUtc ?? ''}`}
+				>
+					Auto-OFF: {fullTtlBadge}
+				</span>
+			{/if}
 		</div>
 		<div id="banner-lb-counters" class="font-mono tabular-nums">{lbCounters}</div>
 		<button
@@ -112,7 +129,7 @@
 			{#if mode?.loopBreaker?.reason}
 				{mode.loopBreaker.reason}
 			{:else}
-				<strong>LOOP BREAKER TRIGGERED:</strong> Auto-Approve automatically reset to OFF.
+				<strong>LOOP BREAKER TRIGGERED:</strong> Auto-Approve automatically reset to OFF and active session rules were cleared.
 			{/if}
 		</div>
 		<button

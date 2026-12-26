@@ -3,6 +3,7 @@ using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -659,6 +660,15 @@ public static partial class SelfUpdateCommand
                     return 1;
                 }
 
+                // On Linux/macOS single-file bundles, replacing the running executable on disk invalidates
+                // lazy bundle-entry offsets for assemblies not yet loaded into memory (notably
+                // System.Diagnostics.Process used during --restart and ClientsSyncCommand during --sync-clients).
+                // Preload all post-swap assemblies eagerly BEFORE AtomicSwapBinaryAsync.
+                if (!OperatingSystem.IsWindows())
+                {
+                    PreloadPostSwapDependenciesForUnixSingleFile();
+                }
+
                 var swapResult = await AtomicSwapBinaryAsync(
                     stagedBinaryPath,
                     targetExePath,
@@ -684,7 +694,8 @@ public static partial class SelfUpdateCommand
                     targetExecutablePathOverride,
                     restartServiceOverride,
                     restartServiceStatusOverride,
-                    ct).ConfigureAwait(false);
+                    ct,
+                    updatedBinaryPathForDelegation: !isDirectoryBundle && !OperatingSystem.IsWindows() ? targetExePath : null).ConfigureAwait(false);
 
                 if (restartStatus == ServiceRestartStatus.Failed ||
                     (parsed.RestartService && restartStatus != ServiceRestartStatus.Restarted))
@@ -731,6 +742,98 @@ public static partial class SelfUpdateCommand
         }
     }
 
+    internal static void PreloadPostSwapDependenciesForUnixSingleFile()
+    {
+        // Eagerly touch managed types/assemblies required after overwriting a single-file binary on disk
+        // so CoreCLR never needs to read back from the replaced single-file bundle offset.
+        _ = typeof(Process).Assembly;
+        _ = typeof(ProcessStartInfo).Assembly;
+        _ = typeof(HttpClient).Assembly;
+        _ = typeof(ServiceManagerCommand).Assembly;
+        _ = typeof(ClientsSyncCommand).Assembly;
+
+        RuntimeHelpers.RunClassConstructor(typeof(Process).TypeHandle);
+        RuntimeHelpers.RunClassConstructor(typeof(ProcessStartInfo).TypeHandle);
+        RuntimeHelpers.RunClassConstructor(typeof(ServiceManagerCommand).TypeHandle);
+        RuntimeHelpers.RunClassConstructor(typeof(ClientsSyncCommand).TypeHandle);
+    }
+
+    internal static async Task<ServiceRestartStatus> TryDelegateUnixRestartToUpdatedBinaryAsync(
+        string updatedBinaryPath,
+        TextWriter outWriter,
+        TextWriter errWriter,
+        bool quietWhenMissing,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(updatedBinaryPath) || !File.Exists(updatedBinaryPath))
+        {
+            return ServiceRestartStatus.Failed;
+        }
+
+        using var proc = new Process();
+        proc.StartInfo = new ProcessStartInfo
+        {
+            FileName = updatedBinaryPath,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        proc.StartInfo.ArgumentList.Add("service");
+        proc.StartInfo.ArgumentList.Add("restart");
+
+        if (!proc.Start())
+        {
+            return ServiceRestartStatus.Failed;
+        }
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+        var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+
+        await proc.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+        var stdout = await stdoutTask.ConfigureAwait(false);
+        var stderr = await stderrTask.ConfigureAwait(false);
+
+        if (proc.ExitCode == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(stdout))
+            {
+                outWriter.Write(stdout);
+                if (!stdout.EndsWith('\n')) outWriter.WriteLine();
+            }
+
+            if (stdout.Contains("No installed", StringComparison.OrdinalIgnoreCase))
+            {
+                return ServiceRestartStatus.NotInstalled;
+            }
+
+            return ServiceRestartStatus.Restarted;
+        }
+
+        var combined = $"{stdout}\n{stderr}";
+        if (combined.Contains("No installed", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!quietWhenMissing && !string.IsNullOrWhiteSpace(stdout))
+            {
+                outWriter.Write(stdout);
+                if (!stdout.EndsWith('\n')) outWriter.WriteLine();
+            }
+
+            return ServiceRestartStatus.NotInstalled;
+        }
+
+        if (!string.IsNullOrWhiteSpace(stderr))
+        {
+            errWriter.Write(stderr);
+            if (!stderr.EndsWith('\n')) errWriter.WriteLine();
+        }
+
+        return ServiceRestartStatus.Failed;
+    }
+
     private static async Task<ServiceRestartStatus> TryRestartDaemonAfterUpdateAsync(
         TextWriter outWriter,
         TextWriter errWriter,
@@ -739,7 +842,8 @@ public static partial class SelfUpdateCommand
         string? targetExecutablePathOverride,
         Func<TextWriter, TextWriter, bool, CancellationToken, Task<bool>>? restartServiceOverride,
         Func<TextWriter, TextWriter, bool, string?, CancellationToken, Task<ServiceRestartStatus>>? restartServiceStatusOverride,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? updatedBinaryPathForDelegation = null)
     {
         if (restartServiceStatusOverride is not null)
         {
@@ -756,6 +860,31 @@ public static partial class SelfUpdateCommand
 
         if (targetExecutablePathOverride is null)
         {
+            // Prefer delegating the post-swap restart to the freshly written Unix binary so all
+            // service-restart assemblies execute cleanly from the new single-file bundle.
+            if (!OperatingSystem.IsWindows() &&
+                !string.IsNullOrWhiteSpace(updatedBinaryPathForDelegation) &&
+                File.Exists(updatedBinaryPathForDelegation))
+            {
+                try
+                {
+                    var delegated = await TryDelegateUnixRestartToUpdatedBinaryAsync(
+                        updatedBinaryPathForDelegation,
+                        outWriter,
+                        errWriter,
+                        quietWhenMissing,
+                        ct).ConfigureAwait(false);
+                    if (delegated != ServiceRestartStatus.Failed)
+                    {
+                        return delegated;
+                    }
+                }
+                catch
+                {
+                    // Fall back to in-process restart using preloaded assemblies
+                }
+            }
+
             return await ServiceManagerCommand.RestartInstalledServiceAsync(
                 outWriter,
                 errWriter,

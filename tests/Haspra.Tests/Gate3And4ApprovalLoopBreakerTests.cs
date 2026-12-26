@@ -156,14 +156,23 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
             Assert.Equal("APPROVED", editRes.Value!.Decision);
         }
 
-        // 5. SessionRule > AlwaysAsk (explicit user session rule bypasses AlwaysAsk!)
+        // 5. AlwaysAsk > SessionRule (Absolute Lock: pre-existing session rule is ignored & no session scope options offered!)
         await sessionStore.AddRuleAsync("apply_edits", "always-ask-ws", "workspace:*", "Allow workspace");
         using (var scope = sp.CreateScope())
         {
             var med = scope.ServiceProvider.GetRequiredService<IMediator>();
-            var res = await med.SendAsync(new ApplyEditsCommand("always-ask-ws", false, [new("b.txt", "overwrite", Content: "session-2\n")]));
+            var editTask = med.SendAsync(new ApplyEditsCommand("always-ask-ws", false, [new("b.txt", "overwrite", Content: "manual-2\n")]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.Equal("always-ask-ws", card.Workspace);
+            Assert.Empty(card.SessionScopeOptions);
+
+            var resolveRes = await approvalGate.ResolveAsync(card.Id, "once");
+            Assert.True(resolveRes.IsSuccess);
+
+            var res = await editTask;
             Assert.True(res.IsSuccess, res.Error?.Message);
-            Assert.Equal("SESSION", res.Value!.Decision);
+            Assert.Equal("APPROVED", res.Value!.Decision);
         }
 
         // 6. Auto-Approve Full auto-approves FollowGlobal workspace
@@ -527,6 +536,10 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
 
         await File.WriteAllTextAsync(Path.Combine(wsDir, "note.txt"), "hello world\n", new UTF8Encoding(false));
         await File.WriteAllTextAsync(Path.Combine(wsDir, "ok.mjs"), "console.log('E2E_RUN_CHECKS_OK');", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(
+            Path.Combine(wsDir, "package.json"),
+            """{"name":"e2e-demo","version":"1.0.0","scripts":{"test":"node ok.mjs"}}""",
+            new UTF8Encoding(false));
 
         var cfg = new HaspraOptions
         {
@@ -583,17 +596,18 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
             Assert.Contains("\"applied\":true", editText);
             Assert.Equal("hello haspra\n", await File.ReadAllTextAsync(Path.Combine(wsDir, "note.txt")));
 
-            // 2. Call run_checks over POST /mcp (approve for session, then 2nd call passes via SESSION!)
+            // 2. Call safe run_checks (npm test) over POST /mcp (approve for session, then 2nd call passes via SESSION!)
             var checkCall1Task = CallMcpToolAsync(client, pat, "run_checks", new
             {
                 workspace = "demo",
-                executable = "node",
-                arguments = new[] { "ok.mjs" }
+                executable = "npm",
+                arguments = new[] { "test" }
             });
 
             var checkCard = await WaitForSinglePendingAsync(gate);
             Assert.Equal("run_checks", checkCard.Tool);
-            await gate.ResolveAsync(checkCard.Id, "session", "cmd:node ok.mjs");
+            var resolveSessionRes = await gate.ResolveAsync(checkCard.Id, "session", "cmd:npm test");
+            Assert.True(resolveSessionRes.IsSuccess, resolveSessionRes.Error?.Message);
 
             var (c1Err, c1Text) = await checkCall1Task;
             Assert.False(c1Err, c1Text);
@@ -603,8 +617,8 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
             var (c2Err, c2Text) = await CallMcpToolAsync(client, pat, "run_checks", new
             {
                 workspace = "demo",
-                executable = "node",
-                arguments = new[] { "ok.mjs" }
+                executable = "npm",
+                arguments = new[] { "test" }
             });
             Assert.False(c2Err, c2Text);
             Assert.Contains("E2E_RUN_CHECKS_OK", c2Text);
@@ -729,9 +743,6 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
     [Fact]
     public async Task LoopBreaker_ConsecutiveFailuresWithActiveSessionRule_DoesNotEmitDuplicateAuditOrSseSpam()
     {
-        var failScript = Path.Combine(_fixture.WorkspaceDir, "fail-nospam.mjs");
-        await File.WriteAllTextAsync(failScript, "console.error('boom'); process.exit(1);", new UTF8Encoding(false));
-
         var (sp, events) = BuildServicesWithEvents(opts =>
         {
             opts.LoopBreaker.MaxConsecutiveFailures = 3;
@@ -747,33 +758,34 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
         var dbFactory = sp.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
 
         controlState.SetAutoApproveMode("off");
-        await sessionStore.AddRuleAsync("run_checks", "demo", "cmd:node fail-nospam.mjs", "Allow node fail-nospam.mjs");
+        await sessionStore.AddRuleAsync("run_checks", "demo", "cmd:dotnet build", "Allow dotnet build");
 
-        // Attempts 1..3 run via SESSION; 3rd failure trips LoopBreaker
+        // Attempts 1..3 run via SESSION; 3rd failure trips LoopBreaker and clears session rules
         for (var i = 1; i <= 3; i++)
         {
             using var scope = sp.CreateScope();
             var med = scope.ServiceProvider.GetRequiredService<IMediator>();
-            var res = await med.SendAsync(new RunChecksCommand("demo", Executable: "node", Arguments: ["fail-nospam.mjs"]));
+            var res = await med.SendAsync(new RunChecksCommand("demo", Executable: "dotnet", Arguments: ["build", "missing-nospam.csproj"]));
             Assert.True(res.IsSuccess, res.Error?.Message);
-            Assert.Equal(1, res.Value!.ExitCode);
+            Assert.NotEqual(0, res.Value!.ExitCode);
         }
 
         Assert.True(loopBreaker.GetStatus().Triggered);
+        Assert.Empty(sessionStore.GetRules());
 
         // Attempts 4 & 5 without Dismiss MUST route to Gate 4 manual and emit zero extra LOOP_BREAKER_TRIPPED entries
         for (var i = 4; i <= 5; i++)
         {
             using var scope = sp.CreateScope();
             var med = scope.ServiceProvider.GetRequiredService<IMediator>();
-            var task = med.SendAsync(new RunChecksCommand("demo", Executable: "node", Arguments: ["fail-nospam.mjs"]));
+            var task = med.SendAsync(new RunChecksCommand("demo", Executable: "dotnet", Arguments: ["build", "missing-nospam.csproj"]));
 
             var card = await WaitForSinglePendingAsync(approvalGate);
             await approvalGate.ResolveAsync(card.Id, "once");
 
             var res = await task;
             Assert.True(res.IsSuccess, res.Error?.Message);
-            Assert.Equal(1, res.Value!.ExitCode);
+            Assert.NotEqual(0, res.Value!.ExitCode);
         }
 
         await using (var db = await dbFactory.CreateDbContextAsync())
@@ -911,7 +923,11 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
     {
         Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "node", ["--version"]));
         Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "python", ["--version"]));
-        Assert.Single(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "node", ["scripts/check.mjs"]));
+        // High-risk non-safe commands (node, python, dotnet publish) must NOT offer Approve for Session
+        Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "node", ["scripts/check.mjs"]));
+        Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "python", ["script.py"]));
+        Assert.Empty(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "dotnet", ["publish"]));
+        Assert.Single(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", null, "dotnet", ["test"]));
         Assert.Single(Gate3PolicyEvaluator.BuildRunChecksScopeOptions("demo", "verify_gate", null, null));
 
         Assert.False(SessionRuleStore.IsValidPattern("run_checks", "cmd:node"));
@@ -1129,6 +1145,217 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
             Assert.True(del.IsSuccess, del.Error?.Message);
         }
         Assert.Empty(sessionStore.GetRules());
+    }
+
+    [Fact]
+    public async Task AlwaysAsk_AbsoluteLock_BlocksRunChecksSessionRule_EmitsEmptyScopes_AndPurgesOnWorkspaceUpdate()
+    {
+        var askDir = Path.Combine(_fixture.TempRoot, "ask-lock-ws");
+        Directory.CreateDirectory(askDir);
+        await File.WriteAllTextAsync(Path.Combine(askDir, "item.txt"), "v1\n", new UTF8Encoding(false));
+
+        var (sp, _) = BuildServicesWithEvents(opts =>
+        {
+            opts.Workspaces.Add(new WorkspaceSeedOptions
+            {
+                Alias = "ask-lock",
+                RootPath = askDir,
+                Enabled = true,
+                Policy = "AskApprove",
+                AutoApproveOverride = "AlwaysAsk"
+            });
+        });
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+
+        // 1. Pre-existing run_checks SessionRule on AlwaysAsk workspace MUST be ignored and emit empty scopes
+        await sessionStore.AddRuleAsync("run_checks", "ask-lock", "cmd:dotnet build", "Allow dotnet build");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var runTask = med.SendAsync(new RunChecksCommand("ask-lock", Executable: "dotnet", Arguments: ["build", "none.csproj"]));
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.Equal("run_checks", card.Tool);
+            Assert.Empty(card.SessionScopeOptions);
+            await approvalGate.ResolveAsync(card.Id, "reject", reason: "test-stop");
+            var runRes = await runTask;
+            Assert.True(runRes.IsFailure);
+        }
+
+        // 2. Updating FollowGlobal workspace 'demo' to AlwaysAsk immediately purges its session rules
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "workspace:*", "Allow demo edits");
+        Assert.Contains(sessionStore.GetRules(), r => r.Workspace == "demo");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var upd = await med.SendAsync(new UpdateWorkspaceCommand("demo", _fixture.WorkspaceDir, true, "AskApprove", "AlwaysAsk"));
+            Assert.True(upd.IsSuccess, upd.Error?.Message);
+        }
+        Assert.DoesNotContain(sessionStore.GetRules(), r => r.Workspace == "demo");
+    }
+
+    [Fact]
+    public async Task SessionRuleStore_TryMatchRunChecks_EnforcesSafeCommandParity_AndRejectsHighRiskModifiers()
+    {
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+
+        await sessionStore.AddRuleAsync("run_checks", "demo", "cmd:dotnet format", "Allow dotnet format");
+        await sessionStore.AddRuleAsync("run_checks", "demo", "cmd:npm run build", "Allow npm run build");
+        await sessionStore.AddRuleAsync("run_checks", "demo", "cmd:dotnet build", "Allow dotnet build");
+        await sessionStore.AddRuleAsync("run_checks", "demo", "cmd:dotnet test", "Allow dotnet test");
+        await sessionStore.AddRuleAsync("run_checks", "demo", "cmd:node scripts/check.mjs", "Legacy node rule");
+
+        // Safe variants match
+        Assert.NotNull(sessionStore.TryMatchRunChecks("demo", null, "dotnet", ["format", "--verify-no-changes"]));
+        Assert.NotNull(sessionStore.TryMatchRunChecks("demo", null, "npm", ["run", "build"]));
+        Assert.NotNull(sessionStore.TryMatchRunChecks("demo", null, "dotnet", ["build"]));
+        Assert.NotNull(sessionStore.TryMatchRunChecks("demo", null, "dotnet", ["test"]));
+
+        // High-risk modifiers MUST NOT match even with a matching prefix rule
+        Assert.Null(sessionStore.TryMatchRunChecks("demo", null, "dotnet", ["format"]));
+        Assert.Null(sessionStore.TryMatchRunChecks("demo", null, "npm", ["run", "build", "-w", "other"]));
+        Assert.Null(sessionStore.TryMatchRunChecks("demo", null, "npm", ["run", "build", "--workspace=other"]));
+        Assert.Null(sessionStore.TryMatchRunChecks("demo", null, "dotnet", ["build", "-p:Configuration=Release"]));
+        Assert.Null(sessionStore.TryMatchRunChecks("demo", null, "dotnet", ["test", "--", "extra"]));
+        Assert.Null(sessionStore.TryMatchRunChecks("demo", null, "node", ["scripts/check.mjs"]));
+    }
+
+    [Fact]
+    public async Task SessionRuleStore_AutoExpiresRulesPastTtl_AndBroadcastsUpdate()
+    {
+        var (sp, events) = BuildServicesWithEvents(opts =>
+        {
+            opts.SessionRuleTtlMinutes = 15;
+        });
+        using var _ = sp;
+
+        var store = (SessionRuleStore)sp.GetRequiredService<ISessionRuleStore>();
+        var clock = new DateTime(2026, 12, 27, 0, 0, 0, DateTimeKind.Utc);
+        store.UtcNowProvider = () => clock;
+
+        var added = await store.AddRuleAsync("apply_edits", "demo", "workspace:*", "Allow edits");
+        Assert.Equal(clock.AddMinutes(15).ToString("O"), added.ExpiresUtc);
+        Assert.NotNull(store.TryMatchApplyEdits("demo", ["a.txt"], containsDelete: false));
+
+        events.Clear();
+        clock = clock.AddMinutes(16);
+
+        Assert.Null(store.TryMatchApplyEdits("demo", ["a.txt"], containsDelete: false));
+        Assert.Empty(store.GetRules());
+        Assert.Contains(events, e => e.EventName == "session_rules_updated");
+    }
+
+    [Fact]
+    public async Task LoopBreaker_Trip_ClearsSessionRules_SoDismissDoesNotReactivateStaleRules()
+    {
+        var (sp, _) = BuildServicesWithEvents(opts =>
+        {
+            opts.LoopBreaker.MaxMutationsPerMinute = 2;
+        });
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+        var loopBreaker = sp.GetRequiredService<ILoopBreaker>();
+
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "workspace:*", "Allow edits");
+
+        for (var i = 1; i <= 2; i++)
+        {
+            using var scope = sp.CreateScope();
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand("demo", false, [new($"lb_clear_{i}.txt", "create", Content: "ok\n")]));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("SESSION", res.Value!.Decision);
+        }
+
+        // 3rd mutation trips LoopBreaker and MUST clear active session rules
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var task3 = med.SendAsync(new ApplyEditsCommand("demo", false, [new("lb_clear_3.txt", "create", Content: "ok\n")]));
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.True(loopBreaker.GetStatus().Triggered);
+            Assert.Empty(sessionStore.GetRules());
+            await approvalGate.ResolveAsync(card.Id, "once");
+            var res3 = await task3;
+            Assert.True(res3.IsSuccess);
+        }
+
+        // Dismiss LoopBreaker: stale session rules remain cleared, so 4th mutation MUST still require manual Gate 4!
+        await loopBreaker.DismissAsync();
+        Assert.Empty(sessionStore.GetRules());
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var task4 = med.SendAsync(new ApplyEditsCommand("demo", false, [new("lb_clear_4.txt", "create", Content: "ok\n")]));
+            var card4 = await WaitForSinglePendingAsync(approvalGate);
+            await approvalGate.ResolveAsync(card4.Id, "once");
+            var res4 = await task4;
+            Assert.True(res4.IsSuccess);
+            Assert.Equal("APPROVED", res4.Value!.Decision);
+        }
+    }
+
+    [Fact]
+    public async Task AutoApproveFullMode_AutoDowngradesToOffAfterTtl_BroadcastsAndAudits()
+    {
+        var (sp, events) = BuildServicesWithEvents(opts =>
+        {
+            opts.AutoApproveFullTtlMinutes = 10;
+        });
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var loopBreaker = (LoopBreaker)sp.GetRequiredService<ILoopBreaker>();
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+        var dbFactory = sp.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+
+        var clock = new DateTime(2026, 12, 27, 1, 0, 0, DateTimeKind.Utc);
+        loopBreaker.UtcNowProvider = () => clock;
+
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var setRes = await med.SendAsync(new SetAutoApproveCommand("full"));
+            Assert.True(setRes.IsSuccess);
+            Assert.Equal("full", setRes.Value!.AutoApproveMode);
+            Assert.Equal(clock.AddMinutes(10).ToString("O"), setRes.Value.AutoApproveFullExpiresUtc);
+        }
+
+        events.Clear();
+        clock = clock.AddMinutes(11);
+
+        // Next mutation detects expired Full TTL, downgrades to OFF, audits, broadcasts mode_changed, and routes to Gate 4
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var editTask = med.SendAsync(new ApplyEditsCommand("demo", false, [new("full_ttl.txt", "create", Content: "after-ttl\n")]));
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.Equal("off", controlState.AutoApproveMode);
+            Assert.Null(controlState.AutoApproveFullExpiresUtc);
+            await approvalGate.ResolveAsync(card.Id, "once");
+            var editRes = await editTask;
+            Assert.True(editRes.IsSuccess);
+            Assert.Equal("APPROVED", editRes.Value!.Decision);
+        }
+
+        Assert.Contains(events, e => e.EventName == "mode_changed");
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var settingsAudits = await db.AuditEntries
+                .Where(a => a.Tool == "admin_settings")
+                .Select(a => a.Summary)
+                .ToListAsync();
+            Assert.Contains(settingsAudits, s => s.Contains("Auto-Approve (Full) TTL expired", StringComparison.Ordinal));
+        }
     }
 
     private static async Task<PendingApprovalDto> WaitForSinglePendingAsync(IApprovalGateService gate)

@@ -3306,6 +3306,25 @@ public sealed class CliDxAndUpdateTests : IDisposable
             Task.FromResult(responder(request));
     }
 
+    [Fact]
+    public async Task SelfUpdate_UnixSingleFilePreload_AndDelegationGuard_AreSafeAndFailClosed()
+    {
+        // Eager preloading post-swap dependencies must never throw on any OS
+        SelfUpdateCommand.PreloadPostSwapDependenciesForUnixSingleFile();
+
+        // Delegating restart to a non-existent binary path must fail closed cleanly without throwing
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var missingPath = Path.Combine(_tempRoot, "does-not-exist-haspra");
+        var status = await SelfUpdateCommand.TryDelegateUnixRestartToUpdatedBinaryAsync(
+            missingPath,
+            stdout,
+            stderr,
+            quietWhenMissing: false,
+            CancellationToken.None);
+        Assert.Equal(ServiceRestartStatus.Failed, status);
+    }
+
     public void Dispose()
     {
         try { if (Directory.Exists(_tempRoot)) Directory.Delete(_tempRoot, recursive: true); } catch { }

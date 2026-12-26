@@ -51,6 +51,7 @@ export interface SystemModeDto {
 	autoApproveMode: AutoApproveMode;
 	isPaused: boolean;
 	loopBreaker: LoopBreakerStatusDto;
+	autoApproveFullExpiresUtc?: string | null;
 }
 
 export interface SessionScopeOptionDto {
@@ -147,6 +148,7 @@ export interface SessionRuleDto {
 	label: string;
 	createdUtc: string;
 	hitCount: number;
+	expiresUtc?: string | null;
 }
 
 export interface WorkspaceDto {

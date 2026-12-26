@@ -2,6 +2,7 @@
 	import type { Attachment } from 'svelte/attachments';
 	import type { AdminConsoleStore } from '../state/console.svelte';
 	import {
+		BADGE_AMBER,
 		BADGE_NEUTRAL,
 		BADGE_TEAL,
 		BTN_ROSE_OUTLINE,
@@ -13,6 +14,7 @@
 		HINT_TEXT,
 		PILL_BASE
 	} from '../ui/styles';
+	import { formatRemainingTtl } from '../utils/format';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
@@ -104,8 +106,9 @@
 			<div
 				class="border-b border-slate-200 px-4 py-2.5 text-xs text-slate-600 dark:border-zinc-800 dark:text-zinc-400"
 			>
-				These rules exist only in memory for the current Haspra runtime session and are cleared
-				automatically on restart.
+				These rules exist only in memory, auto-expire after their TTL, and are cleared automatically
+				on restart or whenever the Loop Breaker trips. Workspaces set to
+				<strong class="font-semibold">AlwaysAsk</strong> always bypass session rules.
 			</div>
 
 			<div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
@@ -119,12 +122,18 @@
 				{:else}
 					<div id="session-rules-list" class="flex flex-col gap-2">
 						{#each rules as rule (rule.id)}
+							{const ttlText = $derived(formatRemainingTtl(rule.expiresUtc, store.nowMs))}
 							<div class="{CARD_SURFACE} flex items-start justify-between gap-2 px-3 py-2.5">
 								<div class="flex min-w-0 flex-col gap-1">
 									<div class="flex flex-wrap items-center gap-1.5">
 										<span class="{BADGE_TEAL} font-mono">{rule.tool}</span>
 										<span class="{PILL_BASE} font-mono">{rule.workspace}</span>
 										<span class="{BADGE_NEUTRAL} tabular-nums">Hit: {rule.hitCount}x</span>
+										{#if ttlText}
+											<span class="{BADGE_AMBER} font-mono tabular-nums" title={rule.expiresUtc ?? ''}>
+												{ttlText}
+											</span>
+										{/if}
 									</div>
 									<div class="break-all font-mono text-xs">{rule.pattern}</div>
 									<div class={HINT_TEXT}>{rule.label}</div>
@@ -145,7 +154,7 @@
 			</div>
 
 			<div class="{DLG_FTR} justify-between">
-				<span class={HINT_TEXT}>Evaluated at Gate 3</span>
+				<span class={HINT_TEXT}>Evaluated at Gate 3 (Safe &amp; TTL-Bounded)</span>
 				<button
 					id="btn-reset-session-rules"
 					type="button"

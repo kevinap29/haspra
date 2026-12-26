@@ -130,6 +130,9 @@ public sealed class RunChecksHandler(
 
         var normalizedActionKey = BuildNormalizedCommandKey(request.Preset, request.PresetFlags, request.Executable, request.Arguments);
 
+        // Gate 3: Auto-downgrade expired Full mode TTL before rate tracking & policy evaluation
+        await loopBreaker.EnsureAutoApproveFullNotExpiredAsync(ct).ConfigureAwait(false);
+
         // Gate 3: Loop Breaker mutation rate check (auto-drops Auto-Approve -> OFF on >10 mutations/60s)
         await loopBreaker.RecordMutationAttemptAsync(
             workspace.Alias,
@@ -138,12 +141,13 @@ public sealed class RunChecksHandler(
             ct).ConfigureAwait(false);
 
         var isLoopBreakerTriggered = loopBreaker.GetStatus().Triggered;
+        var isAlwaysAskWorkspace = string.Equals(workspace.AutoApproveOverride, "AlwaysAsk", StringComparison.OrdinalIgnoreCase);
 
-        // Gate 3 Precedence: SessionRule > Workspace.AutoApproveOverride (AlwaysAsk / Safe) > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
+        // Gate 3 Precedence: Workspace AlwaysAsk > SessionRule > Workspace Safe Override > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
         string decision;
         string decisionReason;
 
-        var matchedRule = isLoopBreakerTriggered
+        var matchedRule = isLoopBreakerTriggered || isAlwaysAskWorkspace
             ? null
             : sessionRuleStore.TryMatchRunChecks(
                 workspace.Alias,
@@ -196,7 +200,8 @@ public sealed class RunChecksHandler(
                     workspace.Alias,
                     request.Preset,
                     request.Executable,
-                    request.Arguments);
+                    request.Arguments,
+                    workspace.AutoApproveOverride);
 
                 var approvalSpec = new ApprovalRequestSpec(
                     RequestId: requestContext.RequestId,
