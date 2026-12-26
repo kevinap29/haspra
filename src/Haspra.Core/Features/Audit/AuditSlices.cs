@@ -13,6 +13,8 @@ namespace Haspra.Core.Features.Audit;
 
 public sealed record GetBootstrapStateQuery() : IRequest<Result<BootstrapStateDto>>;
 
+public sealed record GetTokenSavingsTelemetryQuery(int Days = 30) : IRequest<Result<TokenSavingsSummaryDto>>;
+
 public sealed record GetAuditLogsQuery(
     int? Limit = 200,
     string? Decision = null,
@@ -139,6 +141,7 @@ public sealed class GetBootstrapStateHandler(
             .ConfigureAwait(false);
 
         var auditLogs = rawLogs.Select(e => AuditEntryMapper.ToDto(e, outputRedactor)).ToList();
+        var telemetry = await TokenSavingsAggregator.ComputeAsync(db, windowDays: 30, ct).ConfigureAwait(false);
 
         var snapshot = new BootstrapStateDto(
             Host: hostInfo,
@@ -149,9 +152,113 @@ public sealed class GetBootstrapStateHandler(
             Workspaces: workspaces,
             TokenStatus: tokenStatus,
             HardGuardrails: pathGuard.HardSecretDenylistPatterns,
-            AuditLogs: auditLogs);
+            AuditLogs: auditLogs,
+            Telemetry: telemetry);
 
         return Result<BootstrapStateDto>.Success(snapshot);
+    }
+}
+
+internal static class TokenSavingsAggregator
+{
+    public static async Task<TokenSavingsSummaryDto> ComputeAsync(
+        HaspraDbContext db,
+        int windowDays,
+        CancellationToken ct)
+    {
+        var days = Math.Clamp(windowDays, 1, 365);
+        var cutoffIso = DateTime.UtcNow.AddDays(-days).ToString("O");
+
+        var rows = await db.AuditEntries
+            .AsNoTracking()
+            .Where(a => string.Compare(a.TimestampUtc, cutoffIso) >= 0)
+            .Select(a => new { a.Tool, a.RawBytes, a.ReturnedBytes, a.DetailsJson })
+            .ToListAsync(ct)
+            .ConfigureAwait(false);
+
+        var totalCalls = rows.Count;
+        var budgetedCalls = 0;
+        var totalSpills = 0;
+        long totalRaw = 0;
+        long totalReturned = 0;
+
+        var byTool = new Dictionary<string, (int Calls, long Raw, long Returned, int Spills)>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var r in rows)
+        {
+            var raw = Math.Max(0L, r.RawBytes);
+            var ret = Math.Max(0L, r.ReturnedBytes);
+            if (raw < ret) raw = ret;
+
+            var hasSpill = !string.IsNullOrEmpty(r.DetailsJson) &&
+                           r.DetailsJson.Contains("\"spillId\":\"sp_", StringComparison.Ordinal);
+
+            if (raw > 0 || ret > 0)
+            {
+                budgetedCalls++;
+                totalRaw += raw;
+                totalReturned += ret;
+            }
+
+            if (hasSpill)
+            {
+                totalSpills++;
+            }
+
+            if (raw > 0 || ret > 0 || hasSpill)
+            {
+                byTool.TryGetValue(r.Tool, out var cur);
+                byTool[r.Tool] = (cur.Calls + 1, cur.Raw + raw, cur.Returned + ret, cur.Spills + (hasSpill ? 1 : 0));
+            }
+        }
+
+        var savedBytes = Math.Max(0L, totalRaw - totalReturned);
+        var savingsPercent = totalRaw > 0 ? Math.Round(savedBytes * 100.0 / totalRaw, 1) : 0.0;
+        var estTokensSaved = savedBytes / 4L;
+
+        var breakdown = byTool
+            .Select(kvp =>
+            {
+                var saved = Math.Max(0L, kvp.Value.Raw - kvp.Value.Returned);
+                return new TokenSavingsToolBreakdownDto(
+                    Tool: kvp.Key,
+                    Calls: kvp.Value.Calls,
+                    RawBytes: kvp.Value.Raw,
+                    ReturnedBytes: kvp.Value.Returned,
+                    SavedBytes: saved,
+                    EstimatedTokensSaved: saved / 4L,
+                    SpillCount: kvp.Value.Spills);
+            })
+            .OrderByDescending(x => x.SavedBytes)
+            .ThenByDescending(x => x.Calls)
+            .Take(8)
+            .ToList();
+
+        return new TokenSavingsSummaryDto(
+            WindowDays: days,
+            TotalCalls: totalCalls,
+            BudgetedCalls: budgetedCalls,
+            SpillCount: totalSpills,
+            TotalRawBytes: totalRaw,
+            TotalReturnedBytes: totalReturned,
+            SavedBytes: savedBytes,
+            SavingsPercent: savingsPercent,
+            EstimatedTokensSaved: estTokensSaved,
+            ByTool: breakdown);
+    }
+}
+
+public sealed class GetTokenSavingsTelemetryHandler(
+    IDbContextFactory<HaspraDbContext> dbContextFactory)
+    : IRequestHandler<GetTokenSavingsTelemetryQuery, Result<TokenSavingsSummaryDto>>
+{
+    public async Task<Result<TokenSavingsSummaryDto>> HandleAsync(
+        GetTokenSavingsTelemetryQuery request,
+        CancellationToken ct = default)
+    {
+        await using var db = await dbContextFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        var summary = await TokenSavingsAggregator.ComputeAsync(db, request.Days, ct).ConfigureAwait(false);
+        return Result<TokenSavingsSummaryDto>.Success(summary);
     }
 }
 

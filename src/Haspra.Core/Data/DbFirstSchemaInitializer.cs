@@ -36,6 +36,8 @@ public sealed class DbFirstSchemaInitializer(
                 cmd.CommandText = stmt + ";";
                 await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
             }
+
+            await EnsureSchemaV2MigrationsAsync(conn, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -162,6 +164,41 @@ public sealed class DbFirstSchemaInitializer(
         {
             logger.LogWarning(ex, "Could not apply strict Unix file permissions to SQLite database.");
         }
+    }
+
+    private static async Task EnsureSchemaV2MigrationsAsync(System.Data.Common.DbConnection conn, CancellationToken ct)
+    {
+        var existingCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var infoCmd = conn.CreateCommand())
+        {
+            infoCmd.CommandText = "PRAGMA table_info(audit_entries);";
+            await using var reader = await infoCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                if (!reader.IsDBNull(1))
+                {
+                    existingCols.Add(reader.GetString(1));
+                }
+            }
+        }
+
+        if (!existingCols.Contains("raw_bytes"))
+        {
+            await using var alterRaw = conn.CreateCommand();
+            alterRaw.CommandText = "ALTER TABLE audit_entries ADD COLUMN raw_bytes INTEGER NOT NULL DEFAULT 0;";
+            await alterRaw.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        if (!existingCols.Contains("returned_bytes"))
+        {
+            await using var alterRet = conn.CreateCommand();
+            alterRet.CommandText = "ALTER TABLE audit_entries ADD COLUMN returned_bytes INTEGER NOT NULL DEFAULT 0;";
+            await alterRet.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await using var verCmd = conn.CreateCommand();
+        verCmd.CommandText = "PRAGMA user_version = 2;";
+        await verCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     private static string LoadEmbeddedSchemaSql()

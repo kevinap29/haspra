@@ -78,6 +78,7 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<IRequestHandler<GetActiveProcessesQuery, Result<IReadOnlyList<ActiveProcessDto>>>, GetActiveProcessesHandler>();
         services.AddScoped<IRequestHandler<KillProcessCommand, Result<ActiveProcessDto>>, KillProcessHandler>();
         services.AddScoped<IRequestHandler<GetBootstrapStateQuery, Result<BootstrapStateDto>>, GetBootstrapStateHandler>();
+        services.AddScoped<IRequestHandler<GetTokenSavingsTelemetryQuery, Result<TokenSavingsSummaryDto>>, GetTokenSavingsTelemetryHandler>();
         services.AddScoped<IRequestHandler<GetAuditLogsQuery, Result<IReadOnlyList<AuditEntryDto>>>, GetAuditLogsHandler>();
         services.AddScoped<IRequestHandler<ExportAuditJsonlCommand, Result<int>>, ExportAuditJsonlHandler>();
         services.AddScoped<IRequestHandler<ValidateSdlcBundleQuery, Result<SdlcBundleStatusDto>>, ValidateSdlcBundleHandler>();

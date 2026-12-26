@@ -48,11 +48,74 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.1.0',
+		version: 'v1.1.0',
+		date: '2026-12-26',
+		tests: '688/688',
+		badges: ['latest'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.0`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.9...v1.1.0`,
+		compareLabel: 'v1.0.9...v1.1.0',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.1.0/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Built-In Embedded SDLC Pack, Native Verify Gate, Doctor/Clients Sync CLI, --stdio & Token Telemetry',
+			id: 'Paket SDLC Tertanam, Verify Gate Native, CLI Doctor/Clients Sync, --stdio & Telemetri Token'
+		},
+		groups: [
+			{
+				category: 'added',
+				items: [
+					{
+						lead: {
+							en: 'Built-In Embedded SDLC Pack & Native C# Guardrails (Zero Node.js):',
+							id: 'Paket SDLC Tertanam & Guardrail C# Native (Bebas Node.js):'
+						},
+						text: {
+							en: 'Bundled 11 agents, 4 rules, and 5 skills inside the .NET 10 binary with native C# command guardrails (`haspra guardrail-check`) and Option 1A non-breaking upgrade.',
+							id: 'Membundel 11 agent, 4 aturan, dan 5 skill di dalam binary .NET 10 lengkap dengan guardrail perintah C# native (`haspra guardrail-check`) dan upgrade non-breaking Opsi 1A.'
+						}
+					},
+					{
+						lead: {
+							en: 'Native Multi-Stack `verify_gate` & Diff Anti-Slop Scanner:',
+							id: '`verify_gate` Multi-Stack Native & Diff Anti-Slop Scanner:'
+						},
+						text: {
+							en: 'Auto-detects .NET, Node/npm (Vitest-aware, respects `.gitignore`), and Python without Node.js, paired with a zero-dep diff-only hygiene scanner.',
+							id: 'Mendeteksi otomatis .NET, Node/npm (sadar Vitest & `.gitignore`), dan Python tanpa Node.js, dipadukan dengan pemindai kebersihan diff tanpa dependensi.'
+						}
+					},
+					{
+						lead: {
+							en: '`haspra doctor` & Opt-In 7-Target `haspra clients sync`:',
+							id: '`haspra doctor` & `haspra clients sync` Opt-In 7 Target:'
+						},
+						text: {
+							en: 'Cross-OS diagnostics (`--json`) and SHA-256 managed SDLC sync for Antigravity, Claude, Codex, Cursor, OpenCode, Copilot, and `agentskills.io` with strict `director-agent` non-collision guards.',
+							id: 'Diagnostik lintas-OS (`--json`) dan sinkronisasi SDLC terkelola SHA-256 untuk Antigravity, Claude, Codex, Cursor, OpenCode, Copilot, dan `agentskills.io` dengan proteksi non-kolisi `director-agent`.'
+						}
+					},
+					{
+						lead: {
+							en: 'Local `--stdio` Transport, Glama.ai Packaging & Token-Savings Telemetry:',
+							id: 'Transport `--stdio`, Paket Glama.ai & Telemetri Penghematan Token:'
+						},
+						text: {
+							en: 'Added `haspra --stdio`, MCP tool annotations, `glama.json` + `deploy/glama.Dockerfile`, SHA-256 CodeQL workflow, SQLite v2 `raw_bytes`/`returned_bytes` tracking, and live Token Savings card in Admin Console (`:5101`).',
+							id: 'Menambahkan `haspra --stdio`, anotasi MCP tool, `glama.json` + `deploy/glama.Dockerfile`, workflow CodeQL SHA-256, pelacakan SQLite v2 `raw_bytes`/`returned_bytes`, dan kartu Token Savings live di Admin Console (`:5101`).'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.0.9',
 		version: 'v1.0.9',
 		date: '2026-12-25',
 		tests: '632/632',
-		badges: ['latest'],
+		badges: [],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.0.9`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.0.8...v1.0.9`,
 		compareLabel: 'v1.0.8...v1.0.9',

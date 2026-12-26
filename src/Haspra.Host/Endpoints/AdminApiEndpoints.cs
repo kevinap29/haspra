@@ -383,6 +383,13 @@ public static class AdminApiEndpoints
                     Markdown: EmbeddedSkillTemplateProvider.GetGeminiWorkspaceSkillMarkdown()),
                 JsonOptions));
 
+        // 25. Token-Savings Telemetry Summary (GET /admin/api/telemetry?days=30)
+        api.MapGet("/telemetry", async (int? days, IMediator mediator, CancellationToken ct) =>
+        {
+            var res = await mediator.SendAsync(new GetTokenSavingsTelemetryQuery(days ?? 30), ct).ConfigureAwait(false);
+            return ToResult(res);
+        });
+
         return app;
     }
 

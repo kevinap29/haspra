@@ -54,9 +54,15 @@ haspra service status
 sudo haspra service install
 # Atau rootless user systemd:
 haspra service install --user
+# Opsional: diagnostik lokal, atau sinkronisasi opt-in paket SDLC tertanam ke klien IDE (7 target)
+haspra doctor
+haspra clients sync --targets detected --dry-run
+
+# Opsional: jalankan sebagai server MCP stdio lokal (tanpa port terbuka, log ketat ke stderr)
+haspra --stdio
 ```
 
-Lalu buka **`http://127.0.0.1:5101`** secara lokal (atau lewat `ssh -N -L 5101:127.0.0.1:5101 user@vps`), klik **`Alerts: OFF` → `Alerts: ON`** untuk mengaktifkan notifikasi desktop approval, hubungkan klien MCP Anda, dan opsional klik **`Copy Skill`** di kartu **Gemini Web OAuth 2.1 Connector** untuk memasang skill bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) di Gemini Web.
+Lalu buka **`http://127.0.0.1:5101`** secara lokal (atau lewat `ssh -N -L 5101:127.0.0.1:5101 user@vps`), pantau telemetri **Token Savings (30d)** secara live, klik **`Alerts: OFF` → `Alerts: ON`** untuk mengaktifkan notifikasi desktop approval, hubungkan klien MCP Anda, dan opsional klik **`Copy Skill`** di kartu **Gemini Web OAuth 2.1 Connector** untuk memasang skill bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) di Gemini Web.
 
 ---
 

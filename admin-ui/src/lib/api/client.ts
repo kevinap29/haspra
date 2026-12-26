@@ -12,6 +12,7 @@ import type {
 	SseEventType,
 	StaticTokenRotationResult,
 	SystemModeDto,
+	TokenSavingsSummaryDto,
 	TokenStatusDto,
 	WorkspaceDto,
 	WorkspaceUpsertRequest
@@ -244,8 +245,22 @@ export class LiveHaspraClient {
 		});
 	}
 
-	updateSdlcBundle(path: string | null): Promise<SdlcBundleStatusDto> {
-		return this.request<SdlcBundleStatusDto>('PUT', '/admin/api/settings/sdlc-bundle', { path });
+	updateSdlcBundle(
+		path: string | null,
+		useBuiltInSdlcPack?: boolean | null
+	): Promise<SdlcBundleStatusDto> {
+		const payload: { path: string | null; useBuiltInSdlcPack?: boolean | null } = { path };
+		if (useBuiltInSdlcPack !== undefined) {
+			payload.useBuiltInSdlcPack = useBuiltInSdlcPack;
+		}
+		return this.request<SdlcBundleStatusDto>('PUT', '/admin/api/settings/sdlc-bundle', payload);
+	}
+
+	getTelemetry(days = 30): Promise<TokenSavingsSummaryDto> {
+		return this.request<TokenSavingsSummaryDto>(
+			'GET',
+			`/admin/api/telemetry?days=${encodeURIComponent(String(days))}`
+		);
 	}
 
 	getGeminiSkillTemplate(): Promise<GeminiSkillTemplateDto> {

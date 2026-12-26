@@ -52,6 +52,9 @@ public sealed class AuditBehavior<TRequest, TResponse>(
 
         var touchedSource = requestContext.AuditTouchedFiles ?? mcpRequest.TargetRelativePaths;
         var redactedSummary = outputRedactor.Redact(rawSummary);
+        var returnedBytes = Math.Max(0L, requestContext.AuditOutputBytes ?? 0L);
+        var rawBytes = Math.Max(returnedBytes, requestContext.AuditRawBytes ?? returnedBytes);
+
         var detailsDto = new AuditEntryDetailsDto(
             DecisionReason: outputRedactor.Redact(
                 requestContext.AuditDecisionReason ?? (isSuccess ? "Read-only auto-allowed" : (error?.Message ?? "Blocked"))),
@@ -60,7 +63,8 @@ public sealed class AuditBehavior<TRequest, TResponse>(
             OutputCapBytes: requestContext.AuditOutputCapBytes,
             SpillId: requestContext.AuditSpillId,
             RejectReason: requestContext.AuditRejectReason is null ? null : outputRedactor.Redact(requestContext.AuditRejectReason),
-            Command: requestContext.AuditCommand is null ? null : outputRedactor.Redact(requestContext.AuditCommand));
+            Command: requestContext.AuditCommand is null ? null : outputRedactor.Redact(requestContext.AuditCommand),
+            RawBytes: rawBytes > 0 ? rawBytes : requestContext.AuditRawBytes);
 
         var detailsJson = outputRedactor.Redact(JsonSerializer.Serialize(detailsDto, JsonOptions));
 
@@ -80,7 +84,9 @@ public sealed class AuditBehavior<TRequest, TResponse>(
             ErrorCode = error?.ErrorCode,
             DurationMs = sw.ElapsedMilliseconds,
             Summary = redactedSummary,
-            DetailsJson = detailsJson
+            DetailsJson = detailsJson,
+            RawBytes = rawBytes,
+            ReturnedBytes = returnedBytes
         };
 
         var broadcastDto = new AuditEntryDto(

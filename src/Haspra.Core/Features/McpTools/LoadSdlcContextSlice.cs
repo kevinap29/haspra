@@ -76,7 +76,8 @@ public sealed class LoadSdlcContextHandler(
     ISpillCacheStore spillCacheStore,
     IOutputRedactor outputRedactor,
     ISdlcBundleConfigStore? bundleConfigStore = null,
-    IEmbeddedSdlcPackProvider? embeddedSdlcPack = null)
+    IEmbeddedSdlcPackProvider? embeddedSdlcPack = null,
+    IHaspraRequestContext? requestContext = null)
     : IRequestHandler<LoadSdlcContextQuery, Result<LoadSdlcContextOutput>>
 {
     private const string SpillHint = "Use read_slices with spillId + startLine/endLine";
@@ -142,6 +143,7 @@ public sealed class LoadSdlcContextHandler(
 
         var redacted = outputRedactor.Redact(content);
         var budget = await spillCacheStore.ApplyBudgetAsync(redacted, ct).ConfigureAwait(false);
+        RecordBudgetTelemetry(budget);
 
         return Result<LoadSdlcContextOutput>.Success(new LoadSdlcContextOutput(
             Status: "loaded",
@@ -211,6 +213,7 @@ public sealed class LoadSdlcContextHandler(
 
         var redacted = outputRedactor.Redact(content);
         var budget = await spillCacheStore.ApplyBudgetAsync(redacted, ct).ConfigureAwait(false);
+        RecordBudgetTelemetry(budget);
 
         return Result<LoadSdlcContextOutput>.Success(new LoadSdlcContextOutput(
             Status: "loaded",
@@ -340,6 +343,15 @@ public sealed class LoadSdlcContextHandler(
         }
 
         return Result<LoadSdlcContextOutput>.Success(BuildTrimmed());
+    }
+
+    private void RecordBudgetTelemetry(SpillBudgetResult budget)
+    {
+        if (requestContext is null) return;
+        requestContext.AuditRawBytes = budget.TotalBytes;
+        requestContext.AuditOutputBytes = Encoding.UTF8.GetByteCount(budget.InlineText);
+        requestContext.AuditOutputCapBytes = options.Value.SpillCache.MaxInlineBytes;
+        requestContext.AuditSpillId = budget.Truncated ? budget.SpillId : null;
     }
 
     private static async Task<(bool ExceededLimit, string? Text)> ReadBoundedUtf8TextAsync(

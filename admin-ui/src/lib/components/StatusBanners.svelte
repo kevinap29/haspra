@@ -1,10 +1,11 @@
 <script lang="ts">
 	import type { AdminConsoleStore } from '../state/console.svelte';
-	import { BTN_XS, BTN_XS_ROSE } from '../ui/styles';
+	import { BTN_XS, BTN_XS_ROSE, BTN_XS_TEAL } from '../ui/styles';
 
 	let { store }: { store: AdminConsoleStore } = $props();
 
 	let mode = $derived(store.state?.mode);
+	let host = $derived(store.state?.host);
 	let showAuto = $derived(Boolean(mode && mode.autoApproveMode !== 'off'));
 	let autoLabel = $derived(
 		mode?.autoApproveMode === 'full'
@@ -22,12 +23,51 @@
 	});
 	let isPaused = $derived(Boolean(mode?.isPaused));
 	let lbTriggered = $derived(Boolean(mode?.loopBreaker?.triggered));
+	let showOption1aBanner = $derived(
+		Boolean(
+			host?.builtInSdlcPackAvailable &&
+				!host.sdlcBundlePath &&
+				(host.useBuiltInSdlcPack === null || host.useBuiltInSdlcPack === undefined) &&
+				!store.option1aBannerDismissed
+		)
+	);
 
 	const BANNER_BASE =
 		'flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-4 py-[7px] text-xs';
 	const BANNER_AMBER = `${BANNER_BASE} border-amber-500/35 bg-amber-100 text-amber-800 dark:bg-amber-500/14 dark:text-amber-400`;
+	const BANNER_TEAL = `${BANNER_BASE} border-teal-500/35 bg-teal-50 text-teal-900 dark:bg-teal-500/14 dark:text-teal-300`;
 	const BANNER_ROSE = `${BANNER_BASE} border-rose-600/45 bg-rose-100 text-rose-800 dark:bg-rose-600/16 dark:text-rose-300`;
 </script>
+
+{#if showOption1aBanner}
+	<div id="banner-sdlc-option1a" class={BANNER_TEAL}>
+		<div>
+			<strong>Built-In SDLC Pack Ready (v1.1.0)</strong> &mdash; Enable zero-Node native guardrails,
+			native <code class="font-mono">verify_gate</code>, and 20 bundled SDLC agents/rules/skills
+			with 1 click.
+		</div>
+		<div class="flex items-center gap-1.5">
+			<button
+				id="btn-banner-enable-builtin-sdlc"
+				type="button"
+				class={BTN_XS_TEAL}
+				disabled={store.isBusy('sdlc-bundle')}
+				onclick={() => store.enableBuiltInSdlcPack()}
+			>
+				Enable Built-In Pack
+			</button>
+			<button
+				id="btn-banner-keep-silentskip"
+				type="button"
+				class={BTN_XS}
+				disabled={store.isBusy('sdlc-bundle')}
+				onclick={() => store.keepSilentSkipSdlc()}
+			>
+				Keep SilentSkip
+			</button>
+		</div>
+	</div>
+{/if}
 
 {#if showAuto}
 	<div id="banner-auto-approve" class={BANNER_AMBER}>

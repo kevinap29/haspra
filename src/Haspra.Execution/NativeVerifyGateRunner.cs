@@ -459,7 +459,8 @@ public sealed partial class NativeVerifyGateRunner(
             Stdout: redactedStdout,
             Stderr: redactedStderr,
             Truncated: truncated,
-            SpillId: spillId));
+            SpillId: spillId,
+            RawBytes: totalBytes));
     }
 
     public static DotnetDetectionResult DetectDotnetProjects(

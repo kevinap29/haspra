@@ -54,10 +54,14 @@ Override the data directory anytime by setting `HASPRA_DATA_DIR=/custom/path`.
 
 ```bash
 haspra                                                # Start MCP (:5100) + Admin (:5101) daemon
+haspra --stdio                                        # Start local stdio MCP server (zero open ports, logs to stderr)
 haspra --version                                      # Print version & current RID
 haspra help                                           # Show CLI help
 haspra init                                           # Create default config.json & bootstrap secrets
-haspra setup [--non-interactive ...]                  # Interactive setup wizard
+haspra setup [--non-interactive ...]                  # Interactive setup wizard (--sdlc-bundle builtin|none|<path>)
+haspra doctor [--json]                                # Cross-OS diagnostics (ports, secrets, SQLite WAL, rg, SDLC pack, clients)
+haspra clients <detect|sync|unsync> [--targets ...]   # Opt-in sync of built-in SDLC pack to 7 IDE/agent clients
+haspra guardrail-check                                # Standalone PreToolUse stdin guardrail evaluator (zero Node.js)
 haspra check-config                                   # Validate config.json & print diagnostics
 haspra service install|uninstall|restart|status [--with-tunnel <id>] [--user] [--dry-run]
 haspra update [--check] [--version vX.Y.Z] [--restart|--no-restart]

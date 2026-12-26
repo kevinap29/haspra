@@ -46,7 +46,8 @@ public sealed class QuickOutlineHandler(
     IOutlineExtractor outlineExtractor,
     ISpillCacheStore spillCacheStore,
     IOutputRedactor outputRedactor,
-    IOptions<HaspraOptions> options)
+    IOptions<HaspraOptions> options,
+    IHaspraRequestContext? requestContext = null)
     : IRequestHandler<QuickOutlineQuery, Result<QuickOutlineOutput>>
 {
     private static readonly JsonSerializerOptions CompactJsonOptions = new(JsonSerializerDefaults.Web);
@@ -107,6 +108,13 @@ public sealed class QuickOutlineHandler(
         var envelopeBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(fullEnvelope, CompactJsonOptions));
         if (envelopeBytes <= maxInlineBytes)
         {
+            if (requestContext is not null)
+            {
+                requestContext.AuditRawBytes = envelopeBytes;
+                requestContext.AuditOutputBytes = envelopeBytes;
+                requestContext.AuditOutputCapBytes = maxInlineBytes;
+            }
+
             return Result<QuickOutlineOutput>.Success(fullEnvelope);
         }
 
@@ -154,12 +162,22 @@ public sealed class QuickOutlineHandler(
             }
         }
 
-        return Result<QuickOutlineOutput>.Success(new QuickOutlineOutput(
+        var truncatedEnvelope = new QuickOutlineOutput(
             Files: trimmed,
             Truncated: true,
             SpillId: budget.SpillId,
             TotalLines: budget.TotalLines,
             TotalBytes: budget.TotalBytes,
-            Hint: spillHint));
+            Hint: spillHint);
+
+        if (requestContext is not null)
+        {
+            requestContext.AuditRawBytes = Math.Max(envelopeBytes, budget.TotalBytes);
+            requestContext.AuditOutputBytes = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(truncatedEnvelope, CompactJsonOptions));
+            requestContext.AuditOutputCapBytes = maxInlineBytes;
+            requestContext.AuditSpillId = budget.SpillId;
+        }
+
+        return Result<QuickOutlineOutput>.Success(truncatedEnvelope);
     }
 }

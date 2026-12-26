@@ -33,6 +33,8 @@ export interface HostInfoDto {
 	tokenStorageKind: string;
 	sdlcGuardrailStatus: string;
 	sdlcBundlePath: string | null;
+	useBuiltInSdlcPack?: boolean | null;
+	builtInSdlcPackAvailable?: boolean;
 }
 
 export interface LoopBreakerStatusDto {
@@ -201,6 +203,7 @@ export interface AuditEntryDetailsDto {
 	spillId?: string | null;
 	rejectReason?: string | null;
 	command?: string | null;
+	rawBytes?: number | null;
 }
 
 export interface AuditEntryDto {
@@ -217,6 +220,29 @@ export interface AuditEntryDto {
 	details: AuditEntryDetailsDto;
 }
 
+export interface TokenSavingsToolBreakdownDto {
+	tool: string;
+	calls: number;
+	rawBytes: number;
+	returnedBytes: number;
+	savedBytes: number;
+	estimatedTokensSaved: number;
+	spillCount: number;
+}
+
+export interface TokenSavingsSummaryDto {
+	windowDays: number;
+	totalCalls: number;
+	budgetedCalls: number;
+	spillCount: number;
+	totalRawBytes: number;
+	totalReturnedBytes: number;
+	savedBytes: number;
+	savingsPercent: number;
+	estimatedTokensSaved: number;
+	byTool: TokenSavingsToolBreakdownDto[];
+}
+
 export interface BootstrapStateDto {
 	host: HostInfoDto;
 	mode: SystemModeDto;
@@ -227,6 +253,7 @@ export interface BootstrapStateDto {
 	tokenStatus: TokenStatusDto;
 	hardGuardrails: string[];
 	auditLogs: AuditEntryDto[];
+	telemetry?: TokenSavingsSummaryDto | null;
 }
 
 export interface SdlcBundleStatusDto {
@@ -244,6 +271,7 @@ export interface SdlcBundleStatusDto {
 	nodeAvailable: boolean;
 	warning?: string | null;
 	error?: string | null;
+	useBuiltInSdlcPack?: boolean | null;
 }
 
 export interface GeminiSkillTemplateDto {

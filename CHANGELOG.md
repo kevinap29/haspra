@@ -5,6 +5,17 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-26
+
+### Added
+- **Built-In Embedded SDLC Pack & Native C# Guardrails (Zero Node.js):** Bundled 11 SDLC agents, 4 engineering/UI rules, 5 domain skills, and `pack.manifest.json` (with whole-word `skillTriggers`) directly inside the `.NET 10` binary via `<EmbeddedResource>` (`HASPRA002` fail-fast guard). Ported deterministic SDLC command guardrails (`DB-First`, Git safety, wipe protection, shell/substitution recursion, PowerShell `-EncodedCommand`, opt-out detection) to native C# (`BuiltInSdlcGuardrailEvaluator`) and exposed standalone `haspra guardrail-check` for zero-Node IDE hooks.
+- **Option 1A Strict Non-Breaking Upgrade (`UseBuiltInSdlcPack`):** Enforces priority `custom SdlcBundlePath > BuiltIn > SilentSkip`. Existing v1.0.x configs omitting `useBuiltInSdlcPack` keep `SilentSkip` with a 1-click migration banner in the Admin Console (`:5101`), while fresh installs (`haspra init` / `haspra setup`) enable `useBuiltInSdlcPack: true` by default (`--sdlc-bundle builtin|none|<path>`).
+- **Native Multi-Stack `verify_gate` & Zero-Dep Diff Anti-Slop Scanner (`Haspra.Execution`):** Added `NativeVerifyGateRunner` (auto-detecting `.NET` `.slnx`/`.sln`/`.csproj`, monorepo `Node/npm` + Vitest `-- --run`, and `Python` `pytest`, respecting `.gitignore` and always enforcing `--no-custom-commands`) and `DiffAntiSlopScanner` (scanning strictly added `+` lines for `file:///`, stray debug statements, empty `catch`, and hardcoded home paths).
+- **Cross-OS Diagnostics (`haspra doctor [--json]`):** Non-destructive checks across `config.json`, `secrets.dat` (Unix `0600` / Windows DPAPI), SQLite WAL & `user_version`, loopback `:5100`/`:5101` probes, `rg`, SDLC pack status, workspaces/protected branches, and detected local IDE clients (exit `0` OK, `1` ERROR, `2` WARN).
+- **Opt-In 7-Target Client Sync (`haspra clients detect|sync|unsync`):** Syncs built-in SDLC packs across `antigravity` (`~/.gemini` + zero-Node `hooks.json` + optional safe `mcp_config.json` merge), `claude`, `codex`, `cursor`, `opencode`, `copilot`, and `standard` (`.agents/` `agentskills.io`) with `.haspra-managed.json` SHA-256 ownership tracking (`--dry-run`, `--force`, `--with-mcp-config`, `--no-hooks`) and a strict `director-agent` non-collision guard.
+- **Local `--stdio` MCP Transport & Glama.ai Packaging:** Added `haspra --stdio` (zero open ports, strict `stderr` logging), `[McpServerTool]` annotations across all 8 MCP tools, `glama.json`, `deploy/glama.Dockerfile`, and SHA-256-compatible `.github/workflows/codeql.yml`.
+- **SQLite `user_version = 2` Token-Savings Telemetry & Admin UI Card:** Added idempotent DB-First migration (`raw_bytes`, `returned_bytes` on `audit_entries`), `GET /admin/api/telemetry?days=30`, live SSE `TokenSavingsCard` in the Admin Console (`:5101`), and a 3-mode selector (`Built-In Pack` / `Custom Path` / `SilentSkip`) in `SdlcBundleModal`.
+
 ## [1.0.9] - 2026-12-25
 
 ### Changed
@@ -151,6 +162,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.1.0]: https://github.com/kevinap29/haspra/compare/v1.0.9...v1.1.0
 [1.0.9]: https://github.com/kevinap29/haspra/compare/v1.0.8...v1.0.9
 [1.0.8]: https://github.com/kevinap29/haspra/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/kevinap29/haspra/compare/v1.0.6...v1.0.7
