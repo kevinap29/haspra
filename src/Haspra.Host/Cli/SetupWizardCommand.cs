@@ -369,6 +369,7 @@ public static partial class SetupWizardCommand
         }
         outWriter.WriteLine("  2. Or start in foreground:     haspra");
         outWriter.WriteLine($"  3. Open local Admin Console:   http://127.0.0.1:{config.AdminPort}");
+        outWriter.WriteLine("  4. Optional IDE client sync:   haspra clients sync --targets detected --dry-run");
 
         return 0;
     }

@@ -45,11 +45,14 @@ public static class CliCommandHandler
         var cmd = args[0].Trim().ToLowerInvariant();
         return cmd is "init"
             or "check-config"
+            or "doctor"
+            or "clients"
             or "guardrail-check"
             or "token"
             or "setup"
             or "service"
             or "update"
+            or "--stdio"
             or "version"
             or "--version"
             or "-v"
@@ -86,6 +89,11 @@ public static class CliCommandHandler
         if (cmd == "guardrail-check")
         {
             return await HandleGuardrailCheckAsync(stdin ?? Console.In, outWriter, ct).ConfigureAwait(false);
+        }
+
+        if (cmd == "clients")
+        {
+            return await ClientsSyncCommand.ExecuteAsync(args, outWriter, errWriter, ct).ConfigureAwait(false);
         }
 
         if (cmd == "service")
@@ -161,7 +169,9 @@ public static class CliCommandHandler
         TextWriter? stderr = null,
         TextReader? stdin = null,
         IDbContextFactory<HaspraDbContext>? dbContextFactory = null,
-        DbFirstSchemaInitializer? dbInitializer = null)
+        DbFirstSchemaInitializer? dbInitializer = null,
+        IGitContextService? gitContextService = null,
+        IEmbeddedSdlcPackProvider? embeddedSdlcPack = null)
     {
         if (args.Length == 0) return null;
 
@@ -175,6 +185,21 @@ public static class CliCommandHandler
         }
 
         var cmd = args[0].Trim().ToLowerInvariant();
+        if (cmd == "doctor")
+        {
+            return await DoctorCommand.ExecuteAsync(
+                args,
+                pathProvider,
+                pathGuard,
+                options,
+                gitContextService: gitContextService,
+                dbContextFactory: dbContextFactory,
+                embeddedSdlcPack: embeddedSdlcPack,
+                stdout: outWriter,
+                stderr: errWriter,
+                ct: ct).ConfigureAwait(false);
+        }
+
         if (cmd == "setup")
         {
             return await SetupWizardCommand.ExecuteAsync(
@@ -337,9 +362,12 @@ public static class CliCommandHandler
         outWriter.WriteLine();
         outWriter.WriteLine("Usage:");
         outWriter.WriteLine("  haspra                                     Start MCP (:5100) + Admin UI (:5101) daemon");
+        outWriter.WriteLine("  haspra --stdio                             Start local stdio MCP server (zero open ports, logs to stderr)");
         outWriter.WriteLine("  haspra setup [--non-interactive ...]       Interactive setup wizard (domain, tunnel, workspace)");
+        outWriter.WriteLine("  haspra doctor [--json]                     Run cross-OS diagnostics (ports, secrets, SQLite WAL, rg, SDLC pack, workspaces)");
+        outWriter.WriteLine("  haspra clients <detect|sync|unsync> [...]  Opt-in sync of built-in SDLC pack to Antigravity/Claude/Codex/Cursor/OpenCode/Copilot/Standard");
         outWriter.WriteLine("  haspra service <install|uninstall|restart|status>  Manage OS background service [--with-tunnel <id>] [--user] [--dry-run]");
-        outWriter.WriteLine("  haspra update [--check] [--version vX.Y.Z]         Verified SHA-256 self-updater from GitHub Releases [--restart|--no-restart]");
+        outWriter.WriteLine("  haspra update [--check] [--version vX.Y.Z]         Verified SHA-256 self-updater from GitHub Releases [--restart|--no-restart] [--sync-clients]");
         outWriter.WriteLine("  haspra init                                Create default config.json and bootstrap secrets");
         outWriter.WriteLine("  haspra check-config                        Validate config.json, workspace paths, and runtime prerequisites");
         outWriter.WriteLine("  haspra guardrail-check                     Evaluate PreToolUse JSON payload from stdin via built-in SDLC guardrails (zero Node.js)");
