@@ -1,0 +1,46 @@
+# Team Lead Optional Gates (On-Demand Reference)
+
+Load and apply only the matching section below when triggered by `team-lead`. Otherwise **Silent Skip** without reading schemas or calling optional MCP tools.
+
+## 1. Central Memory Lookup (Phase 0)
+- **Trigger:** Mandatory ONLY if `central_memory` is listed in `<mcp_servers>`. If `central_memory` is NOT in `<mcp_servers>`, skip silently without reading schema files or calling MCP.
+- **Procedure:**
+  1. Read `<appDataDir>/mcp/central_memory/memory_search.json`.
+  2. Call `call_mcp_tool` (`central_memory.memory_search`) for existing repo blueprints, architectural decisions, and patterns before scanning files.
+  3. Record key findings (or `none`) in the active plan.
+
+## 2. Graphify Missing-Offer & Setup Command Gate (Phase 0 — Lane 3 Only)
+- **Scope:** `Lane 3 (Full SDLC)` only; skip silently on `Lane 1 (Direct)` and `Lane 2 (Small)`.
+- **When `code-explorer` reports `Graphify: NOT_FOUND` AND `graphify` is NOT in `<mcp_servers>`:**
+  - Proactively offer Graphify setup (non-blocking, once per feature before/alongside the Ambiguity Gate or Plan review) with exact copy-ready commands:
+    1. Install CLI/package: `pip install graphifyy` *(or `uv tool install graphifyy`)*
+    2. Build / refresh workspace code graph: `/graphify .` *(or `/graphify . --no-viz` for `GRAPH_REPORT.md` + JSON only, `/graphify . --watch` for live AST updates, `/graphify . --update` for incremental docs/images refresh, `/graphify . --mcp` for MCP mode)*
+    3. Auto-rebuild on commit (one-time per repo root): `graphify hook install`
+  - Remind that `.antigravityignore` / `.gitignore` exclude heavy raw `graphify-out/` artifacts while keeping `graphify-out/GRAPH_REPORT.md` readable.
+  - **NEVER** install Graphify or run Graphify rebuilds autonomously without explicit user confirmation.
+- **When Graphify IS present (`FOUND` or `graphify` MCP):**
+  - Never rebuild inside agent loops.
+  - Emit a 1-time non-blocking tip recommending `graphify hook install` or `/graphify . --watch` if the graph looks stale or lacks a `post-commit` hook.
+  - Fall back to `rg`/`read_file` for partial-AST files (`.aspx`, `.ascx`, `.razor`, `.svelte`, `.sql`).
+
+## 3. Repo Preset Offer Gate (Phase 0 — Lane 3 Only)
+- **Scope:** `Lane 3 (Full SDLC)` only; skip silently on `Lane 1 (Direct)` and `Lane 2 (Small)`, or when `.antigravity-sdlc.json` already exists or `Repo Preset Fit:` is `db-first-strict`.
+- **Procedure:** When `code-explorer` detects an existing EF Core Code-First repo (`Migrations/` or `*DbContextModelSnapshot.cs`) or third-party UI component library (`shadcn`, `bits-ui`, `melt-ui`, `radix`, `@mui/material`, `antd`, `@chakra-ui`, `primevue`, `daisyui`, `flowbite`, `react-select`, `select2`, `@headlessui`, `MudBlazor`, `Radzen.Blazor`, `Syncfusion`, `DevExpress`, `Telerik`) and reports `Repo Preset Fit: code-first` or `third-party-relaxed` without `.antigravity-sdlc.json`, **NEVER auto-create `.antigravity-sdlc.json` silently**. Emit a 1-time non-blocking offer to create `.antigravity-sdlc.json` (e.g., `{ "preset": "code-first" }` or `{ "preset": "third-party-relaxed" }`) or suggest an inline `AGENTS.md` marker (`<!-- antigravity-sdlc: ... -->`) so `sdlc-guardrails.mjs` and `qa-auditor` match the repo's conventions. Remind the user that Git branch/force-push safety and destructive wipe protections remain strictly non-overridable.
+
+## 4. Stack-Pack Missing-Offer Gate (Phase 0 — Lane 3 Only)
+- **Scope:** `Lane 3 (Full SDLC)` only; skip silently on `Lane 1 (Direct)` and `Lane 2 (Small)`, or when `Recommended Stack Pack:` is `none` or all recommended specialists are already present in `<subagents>`.
+- **Procedure:**
+  1. Map `Recommended Stack Pack` to specialist subagents: `dotnet` -> `dotnet-backend`, `webforms` -> `webforms-legacy`, `frontend-mobile` -> `frontend-mobile`, `db` -> `db-engineer`.
+  2. If a needed specialist is absent from `<subagents>`, emit a 1-time non-blocking offer with exact copy-ready commands:
+     - PowerShell: `.\update.ps1 -AddStacks <pack>`
+     - Bash: `bash update.sh --add-stacks=<pack>`
+     *(Never run installer/updater scripts autonomously.)*
+  3. **Session-Snapshot Constraint:** Explicitly note that Antigravity freezes `<subagents>` at chat session start, so newly installed specialist agents activate in a **new chat session**.
+  4. **In-Session Fallback:** For high-risk stacks (`webforms-legacy`, MAUI Blazor), recommend installing the add-on and opening a new chat session—OR, if the user prefers continuing immediately in the current session, delegate to `fullstack-engineer` and pass the exact Core `SKILL.md` path (`plugins/antigravity-sdlc/skills/dotnet-webforms-patterns/SKILL.md`, `frontend-mobile-patterns/SKILL.md`, `dotnet-cqrs-patterns/SKILL.md`, or `db-sql-patterns/SKILL.md`).
+
+## 5. Central Memory Sync & Prune (Phase 5)
+- **Trigger:** Mandatory ONLY if `central_memory` is listed in `<mcp_servers>`. If `central_memory` is NOT in `<mcp_servers>`, skip silently without reading schema files or calling MCP.
+- **Procedure:**
+  1. Read `<appDataDir>/mcp/central_memory/memory_store.json`.
+  2. Call `call_mcp_tool` (`central_memory.memory_store`) to persist new architectural decisions, reusable patterns, or updated blueprints (`category: decision | pattern | blueprint`, `repo_name`, `repo_path`, `tags`).
+  3. If an older stored entry is superseded by an architectural change, also prune it via `central_memory.memory_forget` before writing the final response.

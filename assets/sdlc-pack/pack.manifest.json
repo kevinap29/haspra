@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "packVersion": "1.1.0",
+  "agents": [
+    "code-explorer",
+    "db-engineer",
+    "devops-release",
+    "dotnet-backend",
+    "frontend-mobile",
+    "fullstack-engineer",
+    "pr-fixer",
+    "qa-auditor",
+    "team-lead",
+    "ui-prototyper",
+    "webforms-legacy"
+  ],
+  "rules": [
+    "ENGINEERING_RULES",
+    "RATIO_PROFILES",
+    "TEAM_LEAD_OPTIONAL_GATES",
+    "UI_STANDARDS"
+  ],
+  "skills": {
+    "db-sql-patterns": {
+      "keywords": [
+        "sql",
+        "sqlite",
+        "tsql",
+        "t-sql",
+        "schema",
+        "migration",
+        "stored procedure",
+        "index",
+        "wal",
+        "db-first"
+      ],
+      "globs": [
+        "**/*.sql",
+        "**/schema.sql",
+        "**/migrations/*.sql"
+      ]
+    },
+    "dotnet-cqrs-patterns": {
+      "keywords": [
+        "dotnet",
+        "csharp",
+        "cqrs",
+        "mediator",
+        "ef core",
+        "linq",
+        "vertical slice",
+        "minimal api",
+        "xunit",
+        "aspnet"
+      ],
+      "globs": [
+        "**/*.csproj",
+        "**/*.slnx",
+        "**/*.sln",
+        "**/*.cs"
+      ]
+    },
+    "dotnet-webforms-patterns": {
+      "keywords": [
+        "webforms",
+        "aspx",
+        "ascx",
+        "ashx",
+        "viewstate",
+        "ispostback",
+        "designer.cs",
+        "web.config",
+        "ef6",
+        "msbuild"
+      ],
+      "globs": [
+        "**/*.aspx",
+        "**/*.ascx",
+        "**/*.aspx.cs",
+        "**/*.designer.cs",
+        "**/Web.config"
+      ]
+    },
+    "frontend-mobile-patterns": {
+      "keywords": [
+        "svelte",
+        "sveltekit",
+        "tailwind",
+        "runes",
+        "maui",
+        "blazor",
+        "razor",
+        "dropdown",
+        "dark mode",
+        "accessibility"
+      ],
+      "globs": [
+        "**/*.svelte",
+        "**/*.razor",
+        "**/MauiProgram.cs",
+        "**/svelte.config.*",
+        "**/vite.config.*"
+      ]
+    },
+    "portainer-harbor-deploy": {
+      "keywords": [
+        "docker",
+        "dockerfile",
+        "docker-compose",
+        "portainer",
+        "harbor",
+        "systemd",
+        "cloudflared",
+        "ci/cd",
+        "github actions",
+        "vps"
+      ],
+      "globs": [
+        "**/Dockerfile*",
+        "**/docker-compose*.yml",
+        "**/.github/workflows/*.yml",
+        "**/*.service"
+      ]
+    }
+  }
+}

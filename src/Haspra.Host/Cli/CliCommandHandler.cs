@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Haspra.Core.Common;
 using Haspra.Core.Data;
+using Haspra.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -30,7 +31,9 @@ public static class CliCommandHandler
         }
 
         // Flat config.json format matching Haspra Specification.md §5
-        var json = JsonSerializer.Serialize(new HaspraOptions(), JsonOptions);
+        // Option 1A: brand-new installs enable the built-in embedded SDLC pack explicitly.
+        var defaultOptions = new HaspraOptions { UseBuiltInSdlcPack = true };
+        var json = JsonSerializer.Serialize(defaultOptions, JsonOptions);
         await WriteFileAtomicAsync(pathProvider.ConfigFilePath, json, restrictUnixPermissions: true, ct).ConfigureAwait(false);
         return true;
     }
@@ -42,6 +45,7 @@ public static class CliCommandHandler
         var cmd = args[0].Trim().ToLowerInvariant();
         return cmd is "init"
             or "check-config"
+            or "guardrail-check"
             or "token"
             or "setup"
             or "service"
@@ -58,7 +62,8 @@ public static class CliCommandHandler
         string[] args,
         CancellationToken ct = default,
         TextWriter? stdout = null,
-        TextWriter? stderr = null)
+        TextWriter? stderr = null,
+        TextReader? stdin = null)
     {
         if (args.Length == 0) return null;
 
@@ -78,6 +83,11 @@ public static class CliCommandHandler
             return 0;
         }
 
+        if (cmd == "guardrail-check")
+        {
+            return await HandleGuardrailCheckAsync(stdin ?? Console.In, outWriter, ct).ConfigureAwait(false);
+        }
+
         if (cmd == "service")
         {
             return await ServiceManagerCommand.ExecuteAsync(args, outWriter, errWriter, ct).ConfigureAwait(false);
@@ -89,6 +99,55 @@ public static class CliCommandHandler
         }
 
         return null;
+    }
+
+    private const int MaxGuardrailStdinChars = 256 * 1024;
+    private static readonly JsonSerializerOptions CompactJsonOptions = new(JsonSerializerDefaults.Web);
+
+    internal static async Task<int> HandleGuardrailCheckAsync(
+        TextReader stdin,
+        TextWriter stdout,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            var buffer = new char[4096];
+            var total = 0;
+            while (true)
+            {
+                var read = await stdin.ReadAsync(buffer.AsMemory(0, buffer.Length), ct).ConfigureAwait(false);
+                if (read == 0) break;
+
+                total += read;
+                if (total > MaxGuardrailStdinChars)
+                {
+                    var oversizedDecision = BuiltInSdlcGuardrailEvaluator.IsFailClosedEnabled()
+                        ? new BuiltInGuardrailHookDecision(
+                            "deny",
+                            "[SDLC Guardrail] Oversized hook stdin payload blocked (fail-closed).")
+                        : new BuiltInGuardrailHookDecision("allow");
+                    await stdout.WriteLineAsync(JsonSerializer.Serialize(oversizedDecision, CompactJsonOptions)).ConfigureAwait(false);
+                    return 0;
+                }
+
+                sb.Append(buffer, 0, read);
+            }
+
+            var decision = BuiltInSdlcGuardrailEvaluator.HandleStdinPayload(sb.ToString());
+            await stdout.WriteLineAsync(JsonSerializer.Serialize(decision, CompactJsonOptions)).ConfigureAwait(false);
+            return 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var fallback = BuiltInSdlcGuardrailEvaluator.IsFailClosedEnabled()
+                ? new BuiltInGuardrailHookDecision(
+                    "deny",
+                    "[SDLC Guardrail] Unexpected hook runtime error blocked (fail-closed; set SDLC_GUARDRAIL_FAIL_CLOSED=0 to allow).")
+                : new BuiltInGuardrailHookDecision("allow");
+            await stdout.WriteLineAsync(JsonSerializer.Serialize(fallback, CompactJsonOptions)).ConfigureAwait(false);
+            return 0;
+        }
     }
 
     public static async Task<int?> TryHandleAsync(
@@ -109,7 +168,7 @@ public static class CliCommandHandler
         var outWriter = stdout ?? Console.Out;
         var errWriter = stderr ?? Console.Error;
 
-        var standaloneExit = await TryHandleStandaloneAsync(args, ct, outWriter, errWriter).ConfigureAwait(false);
+        var standaloneExit = await TryHandleStandaloneAsync(args, ct, outWriter, errWriter, stdin).ConfigureAwait(false);
         if (standaloneExit.HasValue)
         {
             return standaloneExit.Value;
@@ -283,6 +342,7 @@ public static class CliCommandHandler
         outWriter.WriteLine("  haspra update [--check] [--version vX.Y.Z]         Verified SHA-256 self-updater from GitHub Releases [--restart|--no-restart]");
         outWriter.WriteLine("  haspra init                                Create default config.json and bootstrap secrets");
         outWriter.WriteLine("  haspra check-config                        Validate config.json, workspace paths, and runtime prerequisites");
+        outWriter.WriteLine("  haspra guardrail-check                     Evaluate PreToolUse JSON payload from stdin via built-in SDLC guardrails (zero Node.js)");
         outWriter.WriteLine("  haspra token rotate --mode <mode>          Rotate static bearer PAT (grace_10m | revoke_now)");
         outWriter.WriteLine("  haspra --version, -v, version              Print Haspra version");
         outWriter.WriteLine("  haspra --help, -h, help                    Show this help message");

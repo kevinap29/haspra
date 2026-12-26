@@ -414,11 +414,20 @@ public interface ISdlcGuardrailBridge
         CancellationToken ct = default);
 }
 
+public sealed record SdlcBundlePreference(
+    string? SdlcBundlePath,
+    bool? UseBuiltInSdlcPack);
+
 public interface ISdlcBundleConfigStore
 {
     string? CurrentPath { get; }
+    bool? UseBuiltInSdlcPack { get; }
 
     Task<Result<string?>> SetPathAsync(string? normalizedPath, CancellationToken ct = default);
+    Task<Result<SdlcBundlePreference>> SetPreferenceAsync(
+        string? normalizedPath,
+        bool? useBuiltInSdlcPack,
+        CancellationToken ct = default);
 }
 
 public sealed record SdlcBundleStatusDto(
@@ -435,7 +444,8 @@ public sealed record SdlcBundleStatusDto(
     bool HasSkillsDir,
     bool NodeAvailable,
     string? Warning = null,
-    string? Error = null);
+    string? Error = null,
+    bool? UseBuiltInSdlcPack = null);
 
 public sealed record ActiveProcessDto(
     int Pid,
@@ -737,7 +747,9 @@ public sealed record HostInfoDto(
     string ProcessGuardKind,
     string TokenStorageKind,
     string SdlcGuardrailStatus,
-    string? SdlcBundlePath);
+    string? SdlcBundlePath,
+    bool? UseBuiltInSdlcPack = null,
+    bool BuiltInSdlcPackAvailable = false);
 
 public sealed record WorkspaceDto(
     string Alias,

@@ -19,6 +19,8 @@ public sealed class SdlcGuardrailBridge(
     private string? CurrentBundlePath => bundleConfigStore is not null
         ? bundleConfigStore.CurrentPath
         : options.Value.SdlcBundlePath;
+    private bool IsBuiltInGuardrailEnabled =>
+        (bundleConfigStore?.UseBuiltInSdlcPack ?? options.Value.UseBuiltInSdlcPack) == true;
     private static readonly HashSet<string> AllowedExecutables = new(StringComparer.OrdinalIgnoreCase)
     {
         "dotnet",
@@ -229,7 +231,7 @@ public sealed class SdlcGuardrailBridge(
             var bundlePath = CurrentBundlePath;
             if (string.IsNullOrWhiteSpace(bundlePath))
             {
-                return "SilentSkip";
+                return IsBuiltInGuardrailEnabled ? "BuiltIn" : "SilentSkip";
             }
 
             return ResolveDualLayoutScriptPath(bundlePath, "hooks", "sdlc-guardrails.mjs") is not null
@@ -289,6 +291,22 @@ public sealed class SdlcGuardrailBridge(
 
         if (string.IsNullOrWhiteSpace(bundlePath))
         {
+            if (IsBuiltInGuardrailEnabled)
+            {
+                var denyReason = BuiltInSdlcGuardrailEvaluator.EvaluateCommandLine(
+                    commandLine,
+                    new BuiltInGuardrailOptions { Cwd = spec.WorkingDirectory });
+                if (denyReason is not null)
+                {
+                    return Result<GuardrailEvaluationResult>.Failure(
+                        HaspraErrorCodes.GuardrailBlocked,
+                        2,
+                        denyReason);
+                }
+
+                rulesChecked.Add("builtin-sdlc-guardrails");
+            }
+
             return Result<GuardrailEvaluationResult>.Success(new GuardrailEvaluationResult(
                 ResolvedExecutable: resolvedExe,
                 ResolvedArguments: resolvedArgs,

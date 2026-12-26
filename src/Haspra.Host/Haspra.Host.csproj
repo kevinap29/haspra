@@ -44,12 +44,18 @@
     <EmbeddedResource Include="..\..\docs\skills\haspra-workspace-lead.md"
                       Link="Resources\haspra-workspace-lead.md"
                       LogicalName="Haspra.Host.Resources.haspra-workspace-lead.md" />
+    <EmbeddedResource Include="..\..\assets\sdlc-pack\**\*"
+                      Link="Resources\SdlcPack\%(RecursiveDir)%(Filename)%(Extension)"
+                      LogicalName="Haspra.Host.Resources.SdlcPack.%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <Target Name="VerifyEmbeddedAdminUi" BeforeTargets="BeforeBuild;PrepareResources">
     <Error Condition="!Exists('$(EmbeddedAdminUiDir)\index.html') Or !Exists('$(EmbeddedAdminUiDir)\css\app.css') Or !Exists('$(EmbeddedAdminUiDir)\js\app.js')"
            Code="HASPRA001"
            Text="Embedded Admin UI assets are missing in src/Haspra.Host/wwwroot/ (expected index.html, css/app.css, js/app.js). Run: cd admin-ui &amp;&amp; npm ci &amp;&amp; npm run build" />
+    <Error Condition="!Exists('..\..\assets\sdlc-pack\pack.manifest.json')"
+           Code="HASPRA002"
+           Text="Embedded SDLC pack manifest is missing at assets/sdlc-pack/pack.manifest.json." />
   </Target>
 
   <ItemGroup>

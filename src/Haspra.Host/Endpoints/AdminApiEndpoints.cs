@@ -370,7 +370,7 @@ public static class AdminApiEndpoints
             IMediator mediator,
             CancellationToken ct) =>
         {
-            var res = await mediator.SendAsync(new UpdateSdlcBundleCommand(body.Path), ct).ConfigureAwait(false);
+            var res = await mediator.SendAsync(new UpdateSdlcBundleCommand(body.Path, body.UseBuiltInSdlcPack), ct).ConfigureAwait(false);
             return ToResult(res);
         });
 
@@ -553,7 +553,7 @@ public static class AdminApiEndpoints
     public sealed record ResolveApprovalBody(string? Decision, string? SessionScope = null, string? Reason = null);
     public sealed record SetAutoApproveBody(string? Mode);
     public sealed record RotateModeBody(string? Mode);
-    public sealed record SdlcBundlePathBody(string? Path = null);
+    public sealed record SdlcBundlePathBody(string? Path = null, bool? UseBuiltInSdlcPack = null);
     public sealed record GeminiSkillTemplateDto(string SkillName, string FileName, string Markdown);
     public sealed record WorkspaceUpsertBody(
         string? Alias = null,
