@@ -160,7 +160,7 @@ public sealed class UpdateSdlcBundleHandler(
                 ResolvedRootPath: null,
                 DirectoryExists: false,
                 HasGuardrailsScript: true,
-                HasVerifyGateScript: false,
+                HasVerifyGateScript: true,
                 HasAgentsDir: embeddedSdlcPack.GetAgents().Count > 0,
                 HasRulesDir: embeddedSdlcPack.GetRules().Count > 0,
                 HasSkillsDir: embeddedSdlcPack.GetSkills().Count > 0,

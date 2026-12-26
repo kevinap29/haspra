@@ -68,7 +68,8 @@ public sealed class RunChecksHandler(
     ILoopBreaker loopBreaker,
     IApprovalGateService approvalGateService,
     IOptions<HaspraOptions> options,
-    IHaspraRequestContext requestContext)
+    IHaspraRequestContext requestContext,
+    INativeVerifyGateRunner? nativeVerifyGateRunner = null)
     : IRequestHandler<RunChecksCommand, Result<RunChecksOutput>>
 {
     public async Task<Result<RunChecksOutput>> HandleAsync(RunChecksCommand request, CancellationToken ct = default)
@@ -275,16 +276,42 @@ public sealed class RunChecksHandler(
             }
         }
 
-        var execRes = await processRunner.ExecuteAsync(
-            new ControlledProcessRequest(
-                RequestId: requestContext.RequestId,
-                WorkspaceAlias: workspace.Alias,
-                WorkingDirectory: workingDir,
-                Executable: eval.ResolvedExecutable,
-                Arguments: eval.ResolvedArguments,
-                CommandSummary: eval.CommandLineSummary,
-                TimeoutSeconds: request.TimeoutSeconds),
-            ct).ConfigureAwait(false);
+        Result<ControlledProcessResult> execRes;
+        if (eval.UseNativeVerifyGate)
+        {
+            if (nativeVerifyGateRunner is null)
+            {
+                return Result<RunChecksOutput>.Failure(
+                    HaspraErrorCodes.GuardrailUnavailable,
+                    gate: 2,
+                    message: "Native verify_gate runner is not registered on this host.");
+            }
+
+            var skipSecurity = request.PresetFlags?.Contains("--skip-security", StringComparer.Ordinal) == true;
+            var strict = request.PresetFlags?.Contains("--strict", StringComparer.Ordinal) == true;
+            execRes = await nativeVerifyGateRunner.ExecuteAsync(
+                new NativeVerifyGateRequest(
+                    RequestId: requestContext.RequestId,
+                    WorkspaceAlias: workspace.Alias,
+                    WorkspaceRootPath: workspace.RootPath,
+                    SkipSecurity: skipSecurity,
+                    Strict: strict,
+                    TimeoutSeconds: request.TimeoutSeconds),
+                ct).ConfigureAwait(false);
+        }
+        else
+        {
+            execRes = await processRunner.ExecuteAsync(
+                new ControlledProcessRequest(
+                    RequestId: requestContext.RequestId,
+                    WorkspaceAlias: workspace.Alias,
+                    WorkingDirectory: workingDir,
+                    Executable: eval.ResolvedExecutable,
+                    Arguments: eval.ResolvedArguments,
+                    CommandSummary: eval.CommandLineSummary,
+                    TimeoutSeconds: request.TimeoutSeconds),
+                ct).ConfigureAwait(false);
+        }
 
         if (execRes.IsFailure)
         {

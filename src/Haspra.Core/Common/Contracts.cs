@@ -403,7 +403,8 @@ public sealed record GuardrailEvaluationResult(
     IReadOnlyList<string> ResolvedArguments,
     string CommandLineSummary,
     IReadOnlyList<string> RulesChecked,
-    bool UsedSdlcScript);
+    bool UsedSdlcScript,
+    bool UseNativeVerifyGate = false);
 
 public interface ISdlcGuardrailBridge
 {
@@ -502,6 +503,21 @@ public interface IControlledProcessRunner
 {
     Task<Result<ControlledProcessResult>> ExecuteAsync(
         ControlledProcessRequest request,
+        CancellationToken ct = default);
+}
+
+public sealed record NativeVerifyGateRequest(
+    string RequestId,
+    string WorkspaceAlias,
+    string WorkspaceRootPath,
+    bool SkipSecurity = false,
+    bool Strict = false,
+    int? TimeoutSeconds = null);
+
+public interface INativeVerifyGateRunner
+{
+    Task<Result<ControlledProcessResult>> ExecuteAsync(
+        NativeVerifyGateRequest request,
         CancellationToken ct = default);
 }
 

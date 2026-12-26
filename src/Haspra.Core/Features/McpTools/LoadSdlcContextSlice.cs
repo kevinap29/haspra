@@ -122,7 +122,7 @@ public sealed class LoadSdlcContextHandler(
                 agents,
                 rules,
                 skills,
-                hasVerifyGate: false,
+                hasVerifyGate: true,
                 source: "builtin",
                 skillTriggers: triggers,
                 ct).ConfigureAwait(false);
