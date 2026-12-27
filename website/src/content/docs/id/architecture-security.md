@@ -45,7 +45,7 @@ keywords:
 
 Kestrel menjalankan dua listener terpisah di dalam satu proses daemon:
 
-- **`:5100` (MCP Publik & OAuth 2.1):** Hanya mengizinkan `/mcp`, `/healthz`, `/.well-known/oauth-*`, dan `/oauth/*`. Memvalidasi `AllowedHosts`, `Origin`, batas payload 2 MiB, serta rate-limit `429`. Rute `/admin/*` selalu mengembalikan `404`.
+- **`:5100` (MCP Publik & OAuth 2.1):** Hanya mengizinkan `/mcp`, `/healthz`, `/.well-known/oauth-*`, dan `/oauth/*`. Memvalidasi `AllowedHosts`, `Origin`, CSP consent OAuth ketat (`base-uri 'self'; form-action 'self'; frame-ancestors 'none'`), batas payload 2 MiB, serta rate-limit `429`. Rute `/admin/*` selalu mengembalikan `404`.
 - **`127.0.0.1:5101` (Konsol Admin):** Wajib header `Host` loopback, nol CORS, pemeriksaan `Sec-Fetch-Site`, nonce `X-Haspra-Csrf` 256-bit per-boot, dan CSP ketat.
 
 ## 5 Gerbang Keamanan Berurutan {#five-gates}
@@ -53,10 +53,10 @@ Kestrel menjalankan dua listener terpisah di dalam satu proses daemon:
 | Gerbang | Fokus Penegakan | Kontrol Utama |
 | :--- | :--- | :--- |
 | **Gate 1** | Autentikasi | `FixedTimeEquals` untuk `haspra_at_*` & `haspra_live_*`, saklar global Pause All Calls |
-| **Gate 2** | Penjaga Mutlak | Path kanonikal, blokir symlink/ADS/8.3, kunci `.git/**`, Hard Secret Denylist, `sdlc-guardrails.mjs` |
+| **Gate 2** | Penjaga Mutlak | Path kanonikal, blokir symlink/ADS/8.3, kunci `.git/**`, Hard Secret Denylist, `BuiltInSdlcGuardrailEvaluator` C# native (`haspra guardrail-check`) atau `sdlc-guardrails.mjs` kustom |
 | **Gate 3** | Kebijakan & Loop Breaker | `AskApprove`/`ReadOnly`, kunci mutlak `AlwaysAsk`, Session Rules ber-TTL (`60m`), tahan manifest berisiko tinggi, pemutus `>10` mutasi/60d (auto-clear Session Rules), auto-OFF TTL mode `Full` (`30m`) |
 | **Gate 4** | Persetujuan Lokal | Pratinjau unified diff, pra-cek SHA-256, batas waktu 75d (120d OAuth), heartbeat 10d |
-| **Gate 5** | Eksekusi & Audit | Penulisan atomik anti-TOCTOU + rollback, `WindowsJobObject`/Force-Stop, Output Redactor, SQLite WAL |
+| **Gate 5** | Eksekusi & Audit | Penulisan atomik anti-TOCTOU + rollback, `WindowsJobObject`/Force-Stop, `OutputRedactor` (`haspra_*`, token pendamping Vaultra `vlt_*`, Bearer & PEM key), SQLite WAL v2 |
 
 ## Proteksi Rahasia OS & Penguatan Preset {#secret-storage-hardening}
 

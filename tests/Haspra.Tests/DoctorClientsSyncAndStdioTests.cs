@@ -446,10 +446,51 @@ public sealed class DoctorClientsSyncAndStdioTests : IDisposable
                 var listWs = tools.Single(t => t.GetProperty("name").GetString() == "list_workspaces");
                 Assert.True(listWs.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
                 Assert.False(listWs.GetProperty("annotations").GetProperty("destructiveHint").GetBoolean());
+                Assert.True(listWs.TryGetProperty("outputSchema", out _));
 
                 var applyEdits = tools.Single(t => t.GetProperty("name").GetString() == "apply_edits");
                 Assert.False(applyEdits.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
                 Assert.True(applyEdits.GetProperty("annotations").GetProperty("destructiveHint").GetBoolean());
+                Assert.True(applyEdits.TryGetProperty("outputSchema", out _));
+
+                // Verify TDQS JSON Schema 2020-12 input constraints & outputSchema across all 8 tools
+                foreach (var tool in tools)
+                {
+                    Assert.True(
+                        tool.TryGetProperty("outputSchema", out var outSchema) && outSchema.ValueKind == JsonValueKind.Object,
+                        $"Tool '{tool.GetProperty("name").GetString()}' must advertise typed outputSchema.");
+                }
+
+                var gitStatus = tools.Single(t => t.GetProperty("name").GetString() == "git_status_diff");
+                var modeProp = gitStatus.GetProperty("inputSchema").GetProperty("properties").GetProperty("mode");
+                var modeEnums = modeProp.GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToArray();
+                Assert.Contains("status", modeEnums);
+                Assert.Contains("diff_stat", modeEnums);
+
+                var runChecks = tools.Single(t => t.GetProperty("name").GetString() == "run_checks");
+                var timeoutProp = runChecks.GetProperty("inputSchema").GetProperty("properties").GetProperty("timeoutSeconds");
+                Assert.Equal(1, timeoutProp.GetProperty("minimum").GetInt32());
+                Assert.Equal(600, timeoutProp.GetProperty("maximum").GetInt32());
+
+                var batchSearch = tools.Single(t => t.GetProperty("name").GetString() == "batch_search");
+                var queriesProp = batchSearch.GetProperty("inputSchema").GetProperty("properties").GetProperty("queries");
+                Assert.Equal(1, queriesProp.GetProperty("minItems").GetInt32());
+                Assert.Equal(20, queriesProp.GetProperty("maxItems").GetInt32());
+            }
+
+            // 3. Call list_workspaces and verify dual TextContentBlock + StructuredContent
+            await writer.WriteLineAsync("""{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}""");
+            var callLine = await reader.ReadLineAsync(cts.Token);
+            Assert.NotNull(callLine);
+            using (var callDoc = JsonDocument.Parse(callLine!))
+            {
+                Assert.Equal(3, callDoc.RootElement.GetProperty("id").GetInt32());
+                var callResult = callDoc.RootElement.GetProperty("result");
+                Assert.False(callResult.TryGetProperty("isError", out var isErr) && isErr.GetBoolean());
+                Assert.True(callResult.TryGetProperty("structuredContent", out var structured));
+                Assert.True(structured.TryGetProperty("workspaces", out _));
+                var textBlock = callResult.GetProperty("content")[0].GetProperty("text").GetString();
+                Assert.Contains("workspaces", textBlock);
             }
 
             await clientToServer.Writer.CompleteAsync();

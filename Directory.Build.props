@@ -1,5 +1,7 @@
 <Project>
   <PropertyGroup>
+    <Version Condition="'$(Version)' == ''">1.1.3</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Haspra</Product>
     <Company>Haspra Project</Company>
     <Authors>kevinap29</Authors>

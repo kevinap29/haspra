@@ -25,6 +25,7 @@ Before planning or editing non-trivial changes, discover project rules dynamical
    - **If `status: "catalog"` (SDLC bundle linked):** Inspect the returned `agents`, `rules`, `skills`, and `hasVerifyGate` flag. Load only the artifacts relevant to the current task via `load_sdlc_context(category, name)`. If the bundle defines a multi-phase workflow or specialist roles (planner, implementor, reviewer/auditor), follow them sequentially in this chat context (role-switching explicitly per phase when subagents are unavailable).
    - **If `status: "silent_skip"` (no SDLC bundle linked):** Proceed cleanly using the repository's own guidance (`AGENTS.md`, `README.md`, `CONTRIBUTING.md`, and root project manifests).
 2. **Detect Stack & Verification Commands:** Inspect root manifests (`*.slnx`, `*.csproj`, `package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `Dockerfile`, `.github/workflows/*`) to determine build, lint, typecheck, and unit test commands.
+3. **Optional Companion Memory MCP (`vaultra` — Silent Skip):** If a companion memory MCP server (such as `vaultra`) is connected in this session, call `memory_search` in parallel during discovery to retrieve existing repository blueprints, architectural decisions, and patterns, and call `memory_store` after verified architectural changes (respecting Secret-Guard — never store raw secrets or tokens). If no memory MCP server is connected, skip silently.
 
 ## 3. Right-Sized Execution Strategy
 

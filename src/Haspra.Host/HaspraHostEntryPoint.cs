@@ -117,7 +117,7 @@ public static class HaspraHostEntryPoint
                 options.Stateless = true;
             })
             .AddAuthorizationFilters()
-            .WithTools<HaspraMcpTools>();
+            .AddHaspraMcpTools();
 
         builder.Services
             .AddAuthentication(HaspraMcpBearerAuthenticationOptions.SchemeName)

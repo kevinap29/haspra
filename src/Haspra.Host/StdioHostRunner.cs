@@ -6,6 +6,7 @@ using Haspra.Host.Configuration;
 using Haspra.Host.Mcp;
 using Haspra.Host.Services;
 using Haspra.Security;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace Haspra.Host;
@@ -63,6 +64,7 @@ public static class StdioHostRunner
         {
             consoleOptions.LogToStandardErrorThreshold = LogLevel.Trace;
         });
+        builder.Logging.AddFilter(DbLoggerCategory.Database.Command.Name, LogLevel.Warning);
         builder.Services.Configure<ConsoleLifetimeOptions>(o => o.SuppressStatusMessages = true);
 
         builder.Services
@@ -86,7 +88,7 @@ public static class StdioHostRunner
                 options.ServerInfo = new() { Name = "haspra", Version = HaspraVersion.Current };
                 options.ServerInstructions = HaspraMcpTools.ServerInstructions;
             })
-            .WithTools<HaspraMcpTools>();
+            .AddHaspraMcpTools();
 
         if (inputStream is not null && outputStream is not null)
         {

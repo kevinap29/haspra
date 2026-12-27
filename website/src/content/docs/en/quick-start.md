@@ -13,10 +13,18 @@ headings:
   - id: step-3-service
     text: 3. Start as Background Service
     level: 2
+  - id: step-4-doctor-stdio-docker
+    text: 4. Diagnostics, Client Sync, --stdio & Docker (Optional)
+    level: 2
 keywords:
   - install
   - setup
   - service
+  - doctor
+  - clients sync
+  - stdio
+  - docker
+  - ghcr
   - systemd
   - launchd
   - haspraw
@@ -61,4 +69,22 @@ haspra service install
 sudo haspra service install
 ```
 
-Open `http://127.0.0.1:5101` locally (or via SSH port forward `ssh -N -L 5101:127.0.0.1:5101 user@vps`), switch **Alerts: OFF** to **Alerts: ON**, and connect your AI client.
+Open `http://127.0.0.1:5101` locally (or via SSH port forward `ssh -N -L 5101:127.0.0.1:5101 user@vps`), inspect **Token Savings (30d)** telemetry, switch **Alerts: OFF** to **Alerts: ON**, and connect your AI client.
+
+## 4. Diagnostics, Client Sync, --stdio & Docker (Optional) {#step-4-doctor-stdio-docker}
+
+```bash
+# Diagnose config, secrets, SQLite WAL, ports, Built-In SDLC pack & workspaces
+haspra doctor
+haspra doctor --json
+
+# Opt-in sync built-in SDLC agents/rules/skills (7 IDE targets, SHA-256 managed)
+haspra clients sync --targets detected --dry-run
+
+# Local --stdio MCP mode (zero open TCP ports, logs strictly to stderr)
+haspra --stdio
+
+# Or run the official GHCR OCI --stdio image directly (no local install needed)
+docker pull ghcr.io/kevinap29/haspra:1.1.3
+docker run -i --rm ghcr.io/kevinap29/haspra:1.1.3
+```

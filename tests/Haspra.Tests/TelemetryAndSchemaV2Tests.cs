@@ -267,6 +267,18 @@ public sealed class TelemetryAndSchemaV2Tests : IDisposable
         var dockerText = File.ReadAllText(dockerfilePath);
         Assert.Contains("--stdio", dockerText, StringComparison.Ordinal);
         Assert.Contains("USER haspra", dockerText, StringComparison.Ordinal);
+        Assert.Contains("io.modelcontextprotocol.server.name=\"io.github.kevinap29/haspra\"", dockerText, StringComparison.Ordinal);
+
+        var serverJsonPath = Path.Combine(repoRoot, "server.json");
+        Assert.True(File.Exists(serverJsonPath));
+        using (var serverDoc = JsonDocument.Parse(File.ReadAllText(serverJsonPath)))
+        {
+            Assert.Equal("io.github.kevinap29/haspra", serverDoc.RootElement.GetProperty("name").GetString());
+            Assert.Equal(HaspraVersion.FallbackVersion, serverDoc.RootElement.GetProperty("version").GetString());
+            var pkg = serverDoc.RootElement.GetProperty("packages")[0];
+            Assert.Equal("oci", pkg.GetProperty("registryType").GetString());
+            Assert.Equal($"ghcr.io/kevinap29/haspra:{HaspraVersion.FallbackVersion}", pkg.GetProperty("identifier").GetString());
+        }
 
         var codeqlPath = Path.Combine(repoRoot, ".github", "workflows", "codeql.yml");
         Assert.True(File.Exists(codeqlPath));

@@ -13,10 +13,18 @@ headings:
   - id: step-3-service
     text: 3. Jalankan sebagai Layanan Latar Belakang
     level: 2
+  - id: step-4-doctor-stdio-docker
+    text: 4. Diagnostik, Sinkronisasi Klien, --stdio & Docker (Opsional)
+    level: 2
 keywords:
   - instal
   - setup
   - service
+  - doctor
+  - clients sync
+  - stdio
+  - docker
+  - ghcr
   - systemd
   - launchd
   - haspraw
@@ -61,4 +69,22 @@ haspra service install
 sudo haspra service install
 ```
 
-Buka `http://127.0.0.1:5101` di browser lokal (atau via SSH tunnel `ssh -N -L 5101:127.0.0.1:5101 user@vps`), aktifkan **Alerts: ON**, lalu sambungkan klien AI Anda.
+Buka `http://127.0.0.1:5101` di browser lokal (atau via SSH tunnel `ssh -N -L 5101:127.0.0.1:5101 user@vps`), pantau telemetri **Token Savings (30d)**, aktifkan **Alerts: ON**, lalu sambungkan klien AI Anda.
+
+## 4. Diagnostik, Sinkronisasi Klien, --stdio & Docker (Opsional) {#step-4-doctor-stdio-docker}
+
+```bash
+# Cek kesehatan config, secrets, SQLite WAL, port, Built-In SDLC pack & workspace
+haspra doctor
+haspra doctor --json
+
+# Sinkronisasi opt-in agen/rule/skill SDLC bawaan ke 7 target IDE (terkelola SHA-256)
+haspra clients sync --targets detected --dry-run
+
+# Mode MCP --stdio lokal (nol port TCP terbuka, seluruh log ketat ke stderr)
+haspra --stdio
+
+# Atau jalankan langsung image OCI GHCR resmi (tanpa perlu instal lokal)
+docker pull ghcr.io/kevinap29/haspra:1.1.3
+docker run -i --rm ghcr.io/kevinap29/haspra:1.1.3
+```

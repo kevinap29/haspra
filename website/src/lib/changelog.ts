@@ -48,11 +48,84 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.1.3',
+		version: 'v1.1.3',
+		date: '2026-12-27',
+		tests: '697/697',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.3`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.2...v1.1.3`,
+		compareLabel: 'v1.1.2...v1.1.3',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.1.3/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'TDQS JSON Schema 2020-12 & Typed outputSchema, Official MCP Registry + GHCR OCI, Vaultra Companion Redaction & Two-Way Ecosystem Sync',
+			id: 'TDQS JSON Schema 2020-12 & Typed outputSchema, Official MCP Registry + GHCR OCI, Redaksi Token Vaultra & Sinkronisasi Ekosistem Dua Arah'
+		},
+		groups: [
+			{
+				category: 'added',
+				items: [
+					{
+						lead: {
+							en: 'TDQS JSON Schema 2020-12 & Typed `outputSchema` (`HaspraMcpSchemaOptions`, `HaspraMcpTools`):',
+							id: 'TDQS JSON Schema 2020-12 & Typed `outputSchema` (`HaspraMcpSchemaOptions`, `HaspraMcpTools`):'
+						},
+						text: {
+							en: 'Added `HaspraMcpSchemaOptions` and shared `AddHaspraMcpTools()` registration across both Streamable HTTP `/mcp` and `--stdio` transports, translating `.NET DataAnnotations` (`[Range]`, `[MinLength]`, `[MaxLength]`, `[AllowedValues]`) into formal JSON Schema 2020-12 keywords and advertising typed `outputSchema` + dual `TextContentBlock` & `StructuredContent` across all 8 MCP tools with zero breaking changes.',
+							id: 'Menambahkan `HaspraMcpSchemaOptions` dan registrasi DRY `AddHaspraMcpTools()` di transport Streamable HTTP `/mcp` maupun `--stdio`, menerjemahkan `.NET DataAnnotations` (`[Range]`, `[MinLength]`, `[MaxLength]`, `[AllowedValues]`) ke keyword JSON Schema 2020-12 formal serta memancarkan `outputSchema` bertipe + dual `TextContentBlock` & `StructuredContent` di seluruh 8 tool MCP tanpa breaking change.'
+						}
+					},
+					{
+						lead: {
+							en: 'Official MCP Registry (`server.json`) & GHCR OCI Release Job:',
+							id: 'Official MCP Registry (`server.json`) & Job Rilis GHCR OCI:'
+						},
+						text: {
+							en: 'Added root `server.json` (`2025-12-11/server.schema.json`, `io.github.kevinap29/haspra`), OCI ownership label + `/p:EnableSourceControlManagerQueries=false` in `deploy/glama.Dockerfile`, and a SHA-256-compatible `publish-docker` job in `.github/workflows/release.yml` publishing `ghcr.io/kevinap29/haspra`.',
+							id: 'Menambahkan root `server.json` (`2025-12-11/server.schema.json`, `io.github.kevinap29/haspra`), label kepemilikan OCI + `/p:EnableSourceControlManagerQueries=false` pada `deploy/glama.Dockerfile`, serta job `publish-docker` kompatibel Git SHA-256 di `.github/workflows/release.yml` untuk menerbitkan `ghcr.io/kevinap29/haspra`.'
+						}
+					}
+				]
+			},
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: 'Companion Vaultra Token Redaction & Tightened OAuth Consent CSP:',
+							id: 'Redaksi Token Pendamping Vaultra & Penguatan CSP Consent OAuth:'
+						},
+						text: {
+							en: 'Extended `OutputRedactor` to scrub all 7 Vaultra MCP token prefixes (`vlt_live_*`, `vlt_at_*`, `vlt_rt_*`, `vlt_sec_*`, `vlt_code_*`, `vlt_sess_*`, `vlt_poll_*`) alongside `haspra_*`, and tightened `GET /oauth/authorize` CSP with `base-uri \'self\'; form-action \'self\'`.',
+							id: 'Memperluas `OutputRedactor` agar meredaksi seluruh 7 prefix token Vaultra MCP (`vlt_live_*`, `vlt_at_*`, `vlt_rt_*`, `vlt_sec_*`, `vlt_code_*`, `vlt_sess_*`, `vlt_poll_*`) bersama `haspra_*`, serta memperketat CSP `GET /oauth/authorize` dengan `base-uri \'self\'; form-action \'self\'`.'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Two-Way Vaultra Sync & Full Landing/Docs Alignment (Docker, --stdio, Built-In Pack & Telemetry):',
+							id: 'Sinkronisasi Vaultra Dua Arah & Penyelarasan Penuh Landing/Docs (Docker, --stdio, Built-In Pack & Telemetri):'
+						},
+						text: {
+							en: 'Updated embedded `team-lead` / `TEAM_LEAD_OPTIONAL_GATES` to accept `vaultra` or `vaultra_memory`, added Silent-Skip companion memory guidance to `docs/skills/haspra-workspace-lead.md`, upgraded the landing page Hero & QuickStart with 4 install/run tabs (`Windows`, `Linux / macOS`, `Docker GHCR`, `Local --stdio`), aligned all EN/ID docs (`quick-start`, `installation-update`, `mcp-tools`, `architecture-security`, `admin-dashboard`, `mcp-clients`), `README*.md`, and `AGENTS.md` with v1.1.3 source code, and cross-linked Vaultra MCP in the footer (`697/697` tests passing).',
+							id: 'Memperbarui `team-lead` / `TEAM_LEAD_OPTIONAL_GATES` agar menerima `vaultra` maupun `vaultra_memory`, menambahkan panduan Memory MCP (Silent Skip) ke `docs/skills/haspra-workspace-lead.md`, meningkatkan Hero & QuickStart landing page dengan 4 tab instalasi (`Windows`, `Linux / macOS`, `Docker GHCR`, `Local --stdio`), menyelaraskan seluruh docs EN/ID (`quick-start`, `installation-update`, `mcp-tools`, `architecture-security`, `admin-dashboard`, `mcp-clients`), `README*.md`, dan `AGENTS.md` terhadap source code v1.1.3, serta menautkan Vaultra MCP di footer (`697/697` tes lolos).'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.1.2',
 		version: 'v1.1.2',
 		date: '2026-12-27',
 		tests: '696/696',
-		badges: ['latest'],
+		badges: [],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.2`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.1...v1.1.2`,
 		compareLabel: 'v1.1.1...v1.1.2',

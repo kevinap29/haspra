@@ -3,10 +3,10 @@
 Load and apply only the matching section below when triggered by `team-lead`. Otherwise **Silent Skip** without reading schemas or calling optional MCP tools.
 
 ## 1. Memory MCP Lookup (Phase 0 — `vaultra` or `central_memory`)
-- **Trigger:** Mandatory ONLY if `vaultra` or `central_memory` is listed in `<mcp_servers>` (prefer `vaultra` if both are present). If neither is in `<mcp_servers>`, skip silently without reading schema files or calling MCP.
+- **Trigger:** Mandatory ONLY if `vaultra`, `vaultra_memory`, or `central_memory` is listed in `<mcp_servers>` (prefer `vaultra`, then `vaultra_memory`, then legacy `central_memory`). If none is in `<mcp_servers>`, skip silently without reading schema files or calling MCP.
 - **Procedure:**
-  1. Read `<appDataDir>/mcp/<server>/memory_search.json` (where `<server>` is `vaultra` or `central_memory`).
-  2. Call `call_mcp_tool` (`vaultra.memory_search` or `central_memory.memory_search`) for existing repo blueprints, architectural decisions, and patterns before scanning files.
+  1. Read `<appDataDir>/mcp/<server>/memory_search.json` (where `<server>` is `vaultra`, `vaultra_memory`, or `central_memory`).
+  2. Call `call_mcp_tool` (`<server>.memory_search`) for existing repo blueprints, architectural decisions, and patterns before scanning files.
   3. Record key findings (or `none`) in the active plan.
 
 ## 2. Graphify Missing-Offer & Setup Command Gate (Phase 0 — Lane 3 Only)
@@ -39,8 +39,8 @@ Load and apply only the matching section below when triggered by `team-lead`. Ot
   4. **In-Session Fallback:** For high-risk stacks (`webforms-legacy`, MAUI Blazor), recommend installing the add-on and opening a new chat session—OR, if the user prefers continuing immediately in the current session, delegate to `fullstack-engineer` and pass the exact Core `SKILL.md` path (`~/.gemini/config/plugins/haspra-sdlc/skills/dotnet-webforms-patterns/SKILL.md`, `frontend-mobile-patterns/SKILL.md`, `dotnet-cqrs-patterns/SKILL.md`, or `db-sql-patterns/SKILL.md`; fallback `plugins/antigravity-sdlc/skills/...`).
 
 ## 5. Memory MCP Sync & Prune (Phase 5 — `vaultra` or `central_memory`)
-- **Trigger:** Mandatory ONLY if `vaultra` or `central_memory` is listed in `<mcp_servers>` (prefer `vaultra` if both are present). If neither is in `<mcp_servers>`, skip silently without reading schema files or calling MCP.
+- **Trigger:** Mandatory ONLY if `vaultra`, `vaultra_memory`, or `central_memory` is listed in `<mcp_servers>` (prefer `vaultra`, then `vaultra_memory`, then legacy `central_memory`). If none is in `<mcp_servers>`, skip silently without reading schema files or calling MCP.
 - **Procedure:**
-  1. Read `<appDataDir>/mcp/<server>/memory_store.json` (where `<server>` is `vaultra` or `central_memory`).
-  2. Call `call_mcp_tool` (`vaultra.memory_store` or `central_memory.memory_store`) to persist new architectural decisions, reusable patterns, or updated blueprints (`category: decision | pattern | blueprint`, `repo_name`, `subdir`, `topic_key`, `tags`; omit unsupported fields if using legacy `central_memory`).
-  3. If an older stored entry is superseded by an architectural change and deletion is enabled, prune it via `<server>.memory_forget` (on `vaultra`, follow the two-step safety gate: `confirm=false` preview first, then `confirm=true`) before writing the final response.
+  1. Read `<appDataDir>/mcp/<server>/memory_store.json` (where `<server>` is `vaultra`, `vaultra_memory`, or `central_memory`).
+  2. Call `call_mcp_tool` (`<server>.memory_store`) to persist new architectural decisions, reusable patterns, or updated blueprints (`category: decision | pattern | blueprint`, `repo_name`, `subdir`, `topic_key`, `tags`; omit unsupported fields if using legacy `central_memory`).
+  3. If an older stored entry is superseded by an architectural change and deletion is enabled, prune it via `<server>.memory_forget` (on `vaultra` / `vaultra_memory`, follow the two-step safety gate: `confirm=false` preview first, then `confirm=true`) before writing the final response.
