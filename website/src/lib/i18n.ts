@@ -57,6 +57,7 @@ export interface UiStrings {
 	supKicker: string;
 	supTitle: string;
 	supDesc: string;
+	supGithubSponsors: string;
 	supKofi: string;
 	supTrakteer: string;
 	docsMenuBtn: string;
@@ -167,6 +168,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		supTitle: 'Support Independent Security Tooling',
 		supDesc:
 			'Haspra is free forever under the Apache 2.0 License. Community donations directly fund official Windows Code Signing certificates, Apple Developer Notarization, and ongoing cross-OS maintenance.',
+		supGithubSponsors: 'GitHub Sponsors (Monthly / One-Time)',
 		supKofi: 'Ko-fi (Global — PayPal / Cards)',
 		supTrakteer: 'Trakteer (Indonesia — QRIS / GoPay / OVO / DANA)',
 		docsMenuBtn: 'Documentation Menu',
@@ -192,7 +194,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Semantic Versioning releases, security hardening patches, and cross-platform packaging updates for the local workspace MCP daemon.',
 		changelogGithubReleases: 'GitHub Releases',
-		changelogTestsPassing: '694/694 Tests Passing',
+		changelogTestsPassing: '696/696 Tests Passing',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'All',
 		changelogCatSecurity: 'Security',
@@ -281,6 +283,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		supTitle: 'Dukung Pengembangan Tooling Keamanan Lokal',
 		supDesc:
 			'Haspra gratis selamanya dengan lisensi Apache 2.0. Donasi komunitas langsung membantu biaya sertifikat Windows Code Signing, Apple Developer Notarization, dan pemeliharaan lintas OS.',
+		supGithubSponsors: 'GitHub Sponsors (Bulanan / Sekali)',
 		supKofi: 'Ko-fi (Global — PayPal / Kartu)',
 		supTrakteer: 'Trakteer (Indonesia — QRIS / GoPay / OVO / DANA)',
 		docsMenuBtn: 'Menu Dokumentasi',
@@ -306,7 +309,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Rilis Semantic Versioning, patch penguatan keamanan, serta pembaruan paket lintas platform untuk daemon MCP workspace lokal.',
 		changelogGithubReleases: 'Rilis GitHub',
-		changelogTestsPassing: '694/694 Tes Lolos',
+		changelogTestsPassing: '696/696 Tes Lolos',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'Semua',
 		changelogCatSecurity: 'Keamanan',

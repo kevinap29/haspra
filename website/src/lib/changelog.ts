@@ -48,11 +48,79 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.1.2',
+		version: 'v1.1.2',
+		date: '2026-12-27',
+		tests: '696/696',
+		badges: ['latest'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.2`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.1...v1.1.2`,
+		compareLabel: 'v1.1.1...v1.1.2',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.1.2/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Clean CLI `doctor --json` Stdout, Built-In SDLC Pack Vaultra/haspra-sdlc Parity, Canonical Apache-2.0 License, OSS Community Health 100% & Svelte 5 Dialog Cleanup',
+			id: 'Stdout CLI `doctor --json` Bersih, Paritas Vaultra/haspra-sdlc di SDLC Pack, Lisensi Canonical Apache-2.0, Community Health 100% & Cleanup Dialog Svelte 5'
+		},
+		groups: [
+			{
+				category: 'fixed',
+				items: [
+					{
+						lead: {
+							en: 'Pure `haspra doctor --json` Stdout & EF Core Log Filtering (`HaspraHostEntryPoint`):',
+							id: 'Stdout Murni `haspra doctor --json` & Filter Log EF Core (`HaspraHostEntryPoint`):'
+						},
+						text: {
+							en: 'Cleared default console logging providers for CLI invocations (`doctor`, `setup`, `init`, `check-config`, `token`), raised `DbLoggerCategory.Database.Command` to `LogLevel.Warning` in daemon mode, switched host disposal to `await using var app`, and added an end-to-end `HaspraHostEntryPoint.RunAsync(["doctor", "--json"])` regression test so JSON parsers (`ConvertFrom-Json`, `jq`) never receive EF Core `info:` output on stdout.',
+							id: 'Membersihkan console logger bawaan untuk pemanggilan CLI (`doctor`, `setup`, `init`, `check-config`, `token`), menaikkan `DbLoggerCategory.Database.Command` ke `LogLevel.Warning` pada mode daemon, mengubah disposal host menjadi `await using var app`, serta menambahkan regression test E2E `HaspraHostEntryPoint.RunAsync(["doctor", "--json"])` agar parser JSON (`ConvertFrom-Json`, `jq`) tidak pernah tercemar log `info:` EF Core di stdout.'
+						}
+					},
+					{
+						lead: {
+							en: 'Canonical `Apache-2.0` License Detection & Svelte 5 `{@attach}` Dialog Cleanup:',
+							id: 'Deteksi Lisensi Canonical `Apache-2.0` & Cleanup Dialog `{@attach}` Svelte 5:'
+						},
+						text: {
+							en: 'Replaced `LICENSE` with verbatim canonical Apache-2.0 text (moving attribution to `NOTICE`) to resolve GitHub `NOASSERTION` license detection, and migrated `SupportModal.svelte` and `SearchModal.svelte` to Svelte 5 `{@attach}` attachments with deterministic unmount cleanup.',
+							id: 'Mengganti `LICENSE` dengan teks canonical verbatim Apache-2.0 (memindahkan atribusi ke `NOTICE`) untuk memperbaiki deteksi lisensi `NOASSERTION` GitHub, serta memigrasikan `SupportModal.svelte` dan `SearchModal.svelte` ke Svelte 5 `{@attach}` dengan cleanup unmount deterministik.'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Built-In SDLC Pack Ready for Full `vaultra` + `haspra-sdlc` Migration:',
+							id: 'Built-In SDLC Pack Siap Migrasi Penuh `vaultra` + `haspra-sdlc`:'
+						},
+						text: {
+							en: 'Updated embedded SDLC agents/rules (`team-lead`, `TEAM_LEAD_OPTIONAL_GATES`, `qa-auditor`, `frontend-mobile`, `devops-release`, `fullstack-engineer`, `RATIO_PROFILES`, `frontend-mobile-patterns`) to auto-detect either `vaultra` or `central_memory` MCP (preferring `vaultra` with two-step `memory_forget`), point to `~/.gemini/config/plugins/haspra-sdlc/` with legacy fallback, and support native stack build/test verification without requiring external `verify-gate.mjs`.',
+							id: 'Memperbarui agen/aturan SDLC bawaan (`team-lead`, `TEAM_LEAD_OPTIONAL_GATES`, `qa-auditor`, `frontend-mobile`, `devops-release`, `fullstack-engineer`, `RATIO_PROFILES`, `frontend-mobile-patterns`) agar otomatis mendeteksi MCP `vaultra` atau `central_memory` (prioritas `vaultra` dengan `memory_forget` 2-tahap), mengarah ke `~/.gemini/config/plugins/haspra-sdlc/` dengan fallback lama, dan mendukung verifikasi build/test native tanpa wajib `verify-gate.mjs` eksternal.'
+						}
+					},
+					{
+						lead: {
+							en: 'OSS Community Health 100%, Glama.ai Parity & GitHub Sponsors:',
+							id: 'OSS Community Health 100%, Paritas Glama.ai & GitHub Sponsors:'
+						},
+						text: {
+							en: 'Added `.dockerignore`, `NOTICE`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `SECURITY.md`, GitHub Issue/PR templates, `.github/dependabot.yml`, static `favicon.svg` and `logo-400.png`, Glama.ai score badge & backlink in `README.md`/`README.id.md`, and wired GitHub Sponsors across `.github/FUNDING.yml`, READMEs, and the docs website (`696/696` tests passing).',
+							id: 'Menambahkan `.dockerignore`, `NOTICE`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `SECURITY.md`, template Issue/PR GitHub, `.github/dependabot.yml`, aset statis `favicon.svg` dan `logo-400.png`, badge skor & backlink Glama.ai di `README.md`/`README.id.md`, serta mengintegrasikan GitHub Sponsors di `.github/FUNDING.yml`, README, dan situs dokumentasi (`696/696` tes lolos).'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.1.1',
 		version: 'v1.1.1',
 		date: '2026-12-27',
 		tests: '694/694',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.1`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.0...v1.1.1`,
 		compareLabel: 'v1.1.0...v1.1.1',

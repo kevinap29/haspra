@@ -481,4 +481,111 @@ public sealed class DoctorClientsSyncAndStdioTests : IDisposable
             CancellationToken ct = default) =>
             Task.FromResult(Result<GitReadOnlyResult>.Success(new GitReadOnlyResult(branch, isProtected, string.Empty)));
     }
+
+    [Fact]
+    public void EmbeddedSdlcPack_SupportsVaultraMcpAndHasproSdlcPluginPaths()
+    {
+        var pack = new EmbeddedSdlcPackProvider();
+        Assert.True(pack.TryGetArtifact("agent", "team-lead", out _, out var teamLead));
+        Assert.True(pack.TryGetArtifact("rule", "TEAM_LEAD_OPTIONAL_GATES", out _, out var optionalGates));
+        Assert.True(pack.TryGetArtifact("agent", "qa-auditor", out _, out var qaAuditor));
+
+        Assert.Contains("vaultra", teamLead, StringComparison.Ordinal);
+        Assert.Contains("haspra-sdlc", teamLead, StringComparison.Ordinal);
+        Assert.Contains("vaultra", optionalGates, StringComparison.Ordinal);
+        Assert.Contains("topic_key", optionalGates, StringComparison.Ordinal);
+        Assert.Contains("haspra-sdlc", qaAuditor, StringComparison.Ordinal);
+    }
+}
+
+[Collection("HostEnvTests")]
+public sealed class HostEntryPointCliStdoutTests : IDisposable
+{
+    private readonly string _tempRoot;
+
+    public HostEntryPointCliStdoutTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), $"haspra-cli-stdout-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_tempRoot);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_tempRoot))
+            {
+                Directory.Delete(_tempRoot, recursive: true);
+            }
+        }
+        catch
+        {
+            // Ignore temp file handle locks on Windows
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_DoctorJson_WithSeededDatabase_WritesPureJsonWithoutEfCoreLogsToStdout()
+    {
+        var dataDir = Path.Combine(_tempRoot, "data");
+        var wsDir = Path.Combine(_tempRoot, "ws");
+        Directory.CreateDirectory(dataDir);
+        Directory.CreateDirectory(wsDir);
+
+        var paths = new HaspraPathProvider(dataDir);
+        var pathGuard = new WorkspacePathGuard(paths);
+        var optsValue = new HaspraOptions
+        {
+            SdlcBundlePath = null,
+            UseBuiltInSdlcPack = true,
+            Workspaces = [new WorkspaceSeedOptions { Alias = "demo", RootPath = wsDir }]
+        };
+        var opts = Options.Create(optsValue);
+
+        await CliCommandHandler.EnsureDefaultConfigFileAsync(paths);
+        var protector = OperatingSystem.IsWindows()
+            ? (ISecretProtector)new WindowsDpapiSecretProtector()
+            : new UnixFileModeSecretProtector();
+        var authSvc = new BearerTokenAuthService(paths, protector, opts, NullLogger<BearerTokenAuthService>.Instance);
+        await authSvc.EnsureInitializedAsync();
+
+        var dbOptions = new DbContextOptionsBuilder<HaspraDbContext>()
+            .UseSqlite($"Data Source={paths.DatabaseFilePath};Mode=ReadWriteCreate;Pooling=False")
+            .Options;
+        var dbFactory = new TestDbFactory(dbOptions);
+        var initializer = new DbFirstSchemaInitializer(dbFactory, paths, pathGuard, opts, NullLogger<DbFirstSchemaInitializer>.Instance);
+        await initializer.InitializeAsync();
+
+        var prevDataDir = Environment.GetEnvironmentVariable("HASPRA_DATA_DIR");
+        var prevOut = Console.Out;
+        using var capturedOut = new StringWriter();
+        int exitCode;
+        try
+        {
+            Environment.SetEnvironmentVariable("HASPRA_DATA_DIR", dataDir);
+            Console.SetOut(capturedOut);
+            exitCode = await HaspraHostEntryPoint.RunAsync(["doctor", "--json"]);
+        }
+        finally
+        {
+            Console.SetOut(prevOut);
+            Environment.SetEnvironmentVariable("HASPRA_DATA_DIR", prevDataDir);
+        }
+
+        Assert.True(exitCode is 0 or 2, $"Expected exit code 0 (OK) or 2 (WARN), got {exitCode}. Output: {capturedOut}");
+
+        var rawStdout = capturedOut.ToString().Trim();
+        Assert.StartsWith("{", rawStdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Microsoft.EntityFrameworkCore", rawStdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("info:", rawStdout, StringComparison.Ordinal);
+
+        using var doc = JsonDocument.Parse(rawStdout);
+        var checks = doc.RootElement.GetProperty("checks").EnumerateArray().ToList();
+        Assert.Contains(checks, c => c.GetProperty("id").GetString() == "workspace.demo");
+    }
+
+    private sealed class TestDbFactory(DbContextOptions<HaspraDbContext> options) : IDbContextFactory<HaspraDbContext>
+    {
+        public HaspraDbContext CreateDbContext() => new(options);
+    }
 }

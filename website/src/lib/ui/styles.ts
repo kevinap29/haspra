@@ -33,6 +33,7 @@ export const BTN_SM_PRIMARY =
 export const BTN_ICON =
 	'inline-flex h-[34px] w-[34px] shrink-0 cursor-pointer items-center justify-center rounded-md border border-slate-300 bg-white p-0 text-slate-900 transition-[background-color,border-color,color] duration-150 hover:enabled:border-slate-400 hover:enabled:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-55 dark:border-zinc-700 dark:bg-obsidian-surface dark:text-zinc-100 dark:hover:enabled:border-zinc-500 dark:hover:enabled:bg-obsidian-hover';
 
+export const BTN_SPONSORS = `${BTN_BASE} border-pink-600 bg-pink-600 text-white hover:enabled:border-pink-500 hover:enabled:bg-pink-500`;
 export const BTN_KOFI = `${BTN_BASE} border-[#ff5e5b] bg-[#ff5e5b] text-white hover:enabled:border-[#e94b48] hover:enabled:bg-[#e94b48]`;
 export const BTN_TRAKTEER = `${BTN_BASE} border-[#be1e2d] bg-[#be1e2d] text-white hover:enabled:border-[#a51825] hover:enabled:bg-[#a51825]`;
 

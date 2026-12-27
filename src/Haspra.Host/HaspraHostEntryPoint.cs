@@ -40,8 +40,20 @@ public static class HaspraHostEntryPoint
         }
 
         // Prevent CommandLineConfigurationProvider from throwing on Haspra CLI switches (e.g. --non-interactive)
-        var builderArgs = CliCommandHandler.IsCliInvocation(args) ? Array.Empty<string>() : args;
+        var isCliInvocation = CliCommandHandler.IsCliInvocation(args);
+        var builderArgs = isCliInvocation ? Array.Empty<string>() : args;
         var builder = WebApplication.CreateBuilder(builderArgs);
+
+        if (isCliInvocation)
+        {
+            // Keep CLI stdout 100% pure for structured commands like `haspra doctor --json` (no EF Core info logs on stdout)
+            builder.Logging.ClearProviders();
+        }
+        else
+        {
+            // Cut repetitive EF Core SQL info noise in daemon logs while preserving warnings and errors
+            builder.Logging.AddFilter(DbLoggerCategory.Database.Command.Name, LogLevel.Warning);
+        }
 
         var customDataDir = Environment.GetEnvironmentVariable("HASPRA_DATA_DIR");
         var defaultPaths = new HaspraPathProvider(customDataDir);
@@ -119,7 +131,7 @@ public static class HaspraHostEntryPoint
                 policy.RequireAuthenticatedUser();
             });
 
-        var app = builder.Build();
+        await using var app = builder.Build();
 
         var pathProvider = app.Services.GetRequiredService<IHaspraPathProvider>();
         var authService = app.Services.GetRequiredService<IBearerTokenAuthService>();

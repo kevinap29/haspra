@@ -1,17 +1,38 @@
-# Haspra
+<p align="center">
+  <img src="website/static/favicon.svg" alt="Haspra — Hasp Lock Logo" width="72" height="72" />
+</p>
 
-**English** · [Bahasa Indonesia](README.id.md)
+<h1 align="center">Haspra</h1>
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
-[![Website & Docs](https://img.shields.io/badge/Docs-EN%20%7C%20ID-14b8a6)](https://kevinap29.github.io/haspra/)
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Interactive-0d9488)](https://kevinap29.github.io/haspra/demo/)
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/kevinap29)
-[![Trakteer](https://img.shields.io/badge/Trakteer-Support%20Indonesia-BE1E2D)](https://trakteer.id/kevinap29)
+<p align="center">
+  <strong>Self-Contained <code>.NET 10</code> Local Workspace MCP Daemon.</strong><br/>
+  5 Non-Overridable Security Gates · Local Diff Approval · Built-In SDLC Pack · Dual <code>--stdio</code> &amp; OAuth 2.1 Streamable HTTP
+</p>
 
-**Haspra** (*hasp* + *-ra*) is a self-contained `.NET 10` cross-OS local workspace MCP daemon (`haspra.exe` CLI + `haspraw.exe` background host on Windows, `haspra` single-file binary on Linux/macOS) that connects Cloud AI clients (such as **Gemini Web** via Remote MCP + OAuth 2.1, or CLI/Cursor/Antigravity via Static Bearer PAT) to explicitly allowlisted local repositories under strict local approval and 5-gate security guardrails.
+<p align="center">
+  <strong>English</strong> · <a href="README.id.md">Bahasa Indonesia</a> · <a href="https://kevinap29.github.io/haspra/">Docs Website</a> · <a href="https://kevinap29.github.io/haspra/changelog/">Changelog</a> · <a href="https://kevinap29.github.io/haspra/demo/">Live Demo</a>
+</p>
 
-> **Documentation & Live Demo:** Browse the [Online Docs (EN / ID)](https://kevinap29.github.io/haspra/) or try the [Interactive Dashboard Demo](https://kevinap29.github.io/haspra/demo/) directly in your browser. In-repo step-by-step guides: **[English](docs/en/installation-and-usage.md)** · **[Bahasa Indonesia](docs/id/installation-and-usage.md)**.
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" /></a>
+  <img alt=".NET 10" src="https://img.shields.io/badge/.NET-10-512BD4.svg" />
+  <a href="https://kevinap29.github.io/haspra/"><img alt="Website & Docs" src="https://img.shields.io/badge/Docs-EN%20%7C%20ID-14b8a6" /></a>
+  <a href="https://kevinap29.github.io/haspra/demo/"><img alt="Live Demo" src="https://img.shields.io/badge/Live%20Demo-Interactive-0d9488" /></a>
+  <a href="https://glama.ai/mcp/servers/kevinap29/haspra"><img alt="Glama MCP Server" src="https://glama.ai/mcp/servers/kevinap29/haspra/badges/score.svg" /></a>
+  <a href="https://github.com/sponsors/kevinap29"><img alt="GitHub Sponsors" src="https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white" /></a>
+  <a href="https://ko-fi.com/kevinap29"><img alt="Ko-fi" src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?logo=ko-fi&logoColor=white" /></a>
+  <a href="https://trakteer.id/kevinap29"><img alt="Trakteer" src="https://img.shields.io/badge/Trakteer-Support%20Indonesia-BE1E2D" /></a>
+</p>
+
+<p align="center">
+  <a href="https://kevinap29.github.io/haspra/demo/">
+    <img src="website/static/og-image.png" alt="Haspra — Local Workspace MCP Daemon & Admin Console" width="760" />
+  </a>
+</p>
+
+**Haspra** (*hasp* + *-ra*) is a self-contained `.NET 10` cross-OS local workspace MCP daemon (`haspra.exe` CLI + `haspraw.exe` background host on Windows, `haspra` single-file binary on Linux/macOS) that connects Cloud AI clients (such as **Gemini Web** via Remote MCP + OAuth 2.1, or CLI/Cursor/Antigravity via Static Bearer PAT or local `--stdio`) to explicitly allowlisted local repositories under strict local approval and 5-gate security guardrails.
+
+> **Documentation, Glama Directory & Live Demo:** Browse the [Online Docs (EN / ID)](https://kevinap29.github.io/haspra/), inspect the [Glama.ai MCP Server Listing](https://glama.ai/mcp/servers/kevinap29/haspra), or try the [Interactive Dashboard Demo](https://kevinap29.github.io/haspra/demo/) directly in your browser. In-repo step-by-step guides: **[English](docs/en/installation-and-usage.md)** · **[Bahasa Indonesia](docs/id/installation-and-usage.md)**.
 
 ---
 
@@ -215,6 +236,7 @@ dotnet publish src/Haspra.Host    -c Release -r osx-x64   -o dist/osx-x64
 
 Haspra is free and open-source under the Apache License 2.0. If Haspra saves you time or helps keep your local AI workflows secure, consider supporting ongoing development — donations help fund **Windows Code Signing**, **Apple Developer Notarization**, and continued maintenance across my open-source projects:
 
+- **GitHub Sponsors (Monthly / One-Time):** [Sponsor @kevinap29 on GitHub](https://github.com/sponsors/kevinap29)
 - **Global (PayPal / Cards):** [Support on Ko-fi](https://ko-fi.com/kevinap29)
 - **Indonesia (QRIS / GoPay / OVO / DANA):** [Traktir Kopi di Trakteer](https://trakteer.id/kevinap29)
 

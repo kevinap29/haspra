@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/kevinap29/haspra/security/advisories/new
+    about: Report security vulnerabilities privately via GitHub Security Advisories instead of opening a public issue.
+  - name: Documentation & Setup Guides
+    url: https://kevinap29.github.io/haspra/en/docs/quick-start/
+    about: Read quick-start guides, security gate architecture, CLI reference, and troubleshooting docs.
+  - name: Questions & Community Discussions
+    url: https://github.com/kevinap29/haspra/discussions
+    about: Ask usage questions, share MCP client setups, or discuss ideas with the community.

@@ -1,13 +1,13 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import type { Attachment } from 'svelte/attachments';
 	import { searchDocs, type SearchMatch } from '#lib/docs.ts';
 	import { docHref } from '#lib/paths.ts';
 	import { appState } from '#lib/state.svelte.ts';
 	import { BTN_SM, KBD_BADGE, MODAL_DIALOG } from '#lib/ui/styles.ts';
 
-	let dialogEl: HTMLDialogElement | undefined = $state();
-	let inputEl: HTMLInputElement | undefined = $state();
-	let resultsEl: HTMLDivElement | undefined = $state();
+	let inputEl: HTMLInputElement | undefined = undefined;
+	let resultsEl: HTMLDivElement | undefined = undefined;
 	let query = $state('');
 	let rawSelectedIndex = $state(0);
 
@@ -28,20 +28,42 @@
 		}
 	}
 
-	$effect(() => {
-		if (!dialogEl) return;
+	const searchDialog: Attachment<HTMLDialogElement> = (el) => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		if (appState.searchOpen) {
-			if (!dialogEl.open) {
-				dialogEl.showModal();
+			if (!el.open) {
+				el.showModal();
 			}
-			const timer = setTimeout(() => {
+			timer = setTimeout(() => {
 				inputEl?.focus();
 			}, 20);
-			return () => clearTimeout(timer);
-		} else if (dialogEl.open) {
-			dialogEl.close();
+		} else if (el.open) {
+			el.close();
 		}
-	});
+
+		return () => {
+			if (timer !== undefined) {
+				clearTimeout(timer);
+			}
+			if (el.open) {
+				el.close();
+			}
+		};
+	};
+
+	const captureInput: Attachment<HTMLInputElement> = (el) => {
+		inputEl = el;
+		return () => {
+			if (inputEl === el) inputEl = undefined;
+		};
+	};
+
+	const captureResults: Attachment<HTMLDivElement> = (el) => {
+		resultsEl = el;
+		return () => {
+			if (resultsEl === el) resultsEl = undefined;
+		};
+	};
 
 	function scrollSelectedIntoView(idx: number) {
 		const target = resultsEl?.querySelector<HTMLElement>(`[data-search-idx="${idx}"]`);
@@ -82,7 +104,7 @@
 	}
 
 	function handleBackdropClick(e: MouseEvent) {
-		if (e.target === dialogEl) {
+		if (e.target === e.currentTarget) {
 			handleClose();
 		}
 	}
@@ -100,7 +122,7 @@
 <svelte:window onkeydown={onGlobalKeyDown} />
 
 <dialog
-	bind:this={dialogEl}
+	{@attach searchDialog}
 	class={MODAL_DIALOG}
 	aria-label={appState.t.searchBtn}
 	onclose={handleClose}
@@ -125,7 +147,7 @@
 			<path d="m20 20-3.5-3.5" />
 		</svg>
 		<input
-			bind:this={inputEl}
+			{@attach captureInput}
 			bind:value={query}
 			type="text"
 			class="min-w-0 flex-1 border-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
@@ -146,7 +168,7 @@
 	</div>
 
 	<div
-		bind:this={resultsEl}
+		{@attach captureResults}
 		class="flex max-h-[55vh] flex-col gap-1 overflow-y-auto p-2.5"
 		role="listbox"
 		aria-label="Search Results"
