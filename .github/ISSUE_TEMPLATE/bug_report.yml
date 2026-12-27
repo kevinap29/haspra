@@ -1,0 +1,73 @@
+name: Bug Report
+description: Report a reproducible bug or unexpected behavior in Haspra.
+title: "[Bug]: "
+labels:
+  - bug
+  - triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **Security & Privacy Warning:**
+        > - **NEVER** post secrets, `secrets.dat` contents, OAuth client secrets (`haspra_secret_*`), access/refresh tokens (`haspra_at_*`, `haspra_rt_*`), or Static Bearer PATs (`haspra_live_*`) in public issues.
+        > - Found a **security vulnerability**? Do **NOT** open a public issue — report it privately via [GitHub Private Vulnerability Reporting](https://github.com/kevinap29/haspra/security/advisories/new).
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of Haspra is affected?
+      options:
+        - CLI / Daemon (haspra / haspraw)
+        - MCP Transport (Streamable HTTP :5100 / --stdio)
+        - OAuth 2.1 / PAT Auth (Gate 1)
+        - Path Guard / Secret Denylist / SDLC Guardrails (Gate 2)
+        - Auto-Approve / Session Rules / Loop Breaker (Gate 3)
+        - Embedded Admin Console (:5101 / Gate 4)
+        - Atomic Edits / Process Runner / Native Verify Gate (Gate 5)
+        - Client Sync (`haspra clients sync`) / Doctor (`haspra doctor`)
+        - Installers / Self-Update / Background Service
+        - Docs Website (website/)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Haspra Version
+      description: Run `haspra --version` or provide the release tag / commit SHA.
+      placeholder: e.g. v1.1.2
+    validations:
+      required: true
+  - type: input
+    id: os_arch
+    attributes:
+      label: OS & Architecture
+      description: Operating system and CPU architecture where the issue occurred.
+      placeholder: e.g. Windows 11 x64, Ubuntu 24.04 x64, macOS arm64
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Clear, minimal steps to reproduce the issue.
+      placeholder: |
+        1. Run `haspra ...`
+        2. Trigger MCP tool call or Admin Console action ...
+        3. Observe error
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior / Sanitized Logs
+      description: Paste sanitized `haspra doctor` or daemon logs (redact all tokens, private domains, and sensitive repo paths).
+      render: text
+    validations:
+      required: true

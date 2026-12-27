@@ -1,0 +1,50 @@
+name: Feature Request
+description: Propose a new feature, CLI enhancement, client sync target, or security improvement for Haspra.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which area of Haspra does this proposal target?
+      options:
+        - MCP Tools & Navigation
+        - Security Gates (Gate 1-5)
+        - Built-In SDLC Pack & Native Verify Gate
+        - CLI / Doctor / Client Sync
+        - Embedded Admin Console (:5101)
+        - Packaging / Service Manager / Self-Update
+        - Docs & Website
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: Describe the workflow gap or limitation you are trying to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, CLI flag, UI control, or configuration shape you envision.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative designs you explored.
+    validations:
+      required: false
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Willingness to Contribute
+      options:
+        - label: I am willing to submit a pull request for this feature (following CONTRIBUTING.md)
+        - label: I can help test or review an implementation

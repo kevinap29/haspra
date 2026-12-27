@@ -5,6 +5,17 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.2] - 2026-12-27
+
+### Fixed
+- **Pure `haspra doctor --json` Stdout & EF Core Log Filtering (`HaspraHostEntryPoint.cs`):** Cleared default console logging providers for CLI invocations (`doctor`, `setup`, `init`, `check-config`, `token`), raised `DbLoggerCategory.Database.Command` to `LogLevel.Warning` in daemon mode, switched host lifetime to `await using var app`, and added an end-to-end `HaspraHostEntryPoint.RunAsync(["doctor", "--json"])` regression test so `ConvertFrom-Json` / `jq` receive 100% clean JSON on stdout.
+- **Canonical `Apache-2.0` License Detection (`LICENSE`, `NOTICE`):** Replaced `LICENSE` with verbatim canonical Apache License 2.0 text and moved attribution into `NOTICE` so GitHub and directory scanners detect `Apache-2.0` instead of `NOASSERTION`.
+- **Svelte 5 Dialog Unmount Cleanup (`website/`):** Migrated `SupportModal.svelte` and `SearchModal.svelte` from `bind:this` + `$effect` to Svelte 5 `{@attach}` attachments with deterministic unmount cleanup.
+
+### Changed
+- **Built-In SDLC Pack Ready for Full `vaultra` + `haspra-sdlc` Migration (`assets/sdlc-pack/`):** Updated `team-lead.md`, `TEAM_LEAD_OPTIONAL_GATES.md`, `qa-auditor.md`, `frontend-mobile.md`, `devops-release.md`, `fullstack-engineer.md`, `RATIO_PROFILES.md`, and `frontend-mobile-patterns/SKILL.md` to auto-detect `vaultra` or `central_memory` MCP (preferring `vaultra` with two-step `memory_forget`), point plugin paths to `~/.gemini/config/plugins/haspra-sdlc/` (with `antigravity-sdlc` fallback), and support native stack build/test verification without requiring external `verify-gate.mjs`.
+- **OSS Community Health 100%, Glama.ai Parity & GitHub Sponsors:** Added `.dockerignore`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `SECURITY.md`, `.github/ISSUE_TEMPLATE/*`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/dependabot.yml`, static `website/static/{favicon.svg,logo-400.png}`, Glama.ai score badge & backlink in `README.md` / `README.id.md`, and GitHub Sponsors across `.github/FUNDING.yml`, READMEs, and the docs website (**696/696** automated tests passing).
+
 ## [1.1.1] - 2026-12-27
 
 ### Security
@@ -176,6 +187,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.1.2]: https://github.com/kevinap29/haspra/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/kevinap29/haspra/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/kevinap29/haspra/compare/v1.0.9...v1.1.0
 [1.0.9]: https://github.com/kevinap29/haspra/compare/v1.0.8...v1.0.9
