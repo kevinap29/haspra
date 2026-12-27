@@ -275,6 +275,9 @@ public sealed class TelemetryAndSchemaV2Tests : IDisposable
         {
             Assert.Equal("io.github.kevinap29/haspra", serverDoc.RootElement.GetProperty("name").GetString());
             Assert.Equal(HaspraVersion.FallbackVersion, serverDoc.RootElement.GetProperty("version").GetString());
+            var description = serverDoc.RootElement.GetProperty("description").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(description));
+            Assert.InRange(description!.Length, 1, 100);
             var pkg = serverDoc.RootElement.GetProperty("packages")[0];
             Assert.Equal("oci", pkg.GetProperty("registryType").GetString());
             Assert.Equal($"ghcr.io/kevinap29/haspra:{HaspraVersion.FallbackVersion}", pkg.GetProperty("identifier").GetString());
