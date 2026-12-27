@@ -13,6 +13,9 @@ headings:
   - id: static-pat
     text: CLI, Cursor & Antigravity (Static Bearer PAT)
     level: 2
+  - id: pairing-with-vaultra
+    text: Memasangkan Haspra dengan Vaultra MCP (Memori Lintas Sesi)
+    level: 2
   - id: rotate-pat
     text: Rotasi Static PAT Secara Aman
     level: 2
@@ -41,7 +44,7 @@ keywords:
 
 Haspra memisahkan **Hard Guardrail** dan **Soft Orchestration** sehingga Anda tidak terkunci pada satu framework SDLC tertentu:
 
-- **Hard Guardrail (Otomatis di Gate 2):** Saat `SdlcBundlePath` tertaut, `sdlc-guardrails.mjs`, kunci protected branch, dan `run_checks(preset: "verify_gate")` berjalan otomatis di daemon lokal Anda.
+- **Hard Guardrail (Otomatis di Gate 2):** Pada mode Built-In SDLC Pack (`haspra guardrail-check` + `verify_gate` C# native) atau saat `SdlcBundlePath` kustom tertaut, aturan DB-First, kunci protected branch, dan `run_checks(preset: "verify_gate")` berjalan otomatis di daemon lokal Anda.
 - **Soft Orchestration (Skill Bundle-Agnostic):** Haspra mengirim `ServerInstructions` yang bundle-agnostic saat MCP `initialize` serta menyertakan template skill offline (`haspra-workspace-lead.md`) agar setiap chat baru otomatis menjalankan discovery workspace secara aman:
   1. Buka `http://127.0.0.1:5101` → **Workspaces & Security** → **Gemini Web OAuth 2.1 Connector**.
   2. Klik **Copy Skill** (atau **Preview**) lalu tempel Markdown-nya ke **Gemini Web → Skills**.
@@ -54,11 +57,13 @@ Haspra memisahkan **Hard Guardrail** dan **Soft Orchestration** sehingga Anda ti
 
 ## CLI, Cursor & Antigravity (Static Bearer PAT) {#static-pat}
 
+Untuk klien HTTP Cursor / Claude gunakan `"url"`; untuk Antigravity IDE (`~/.gemini/antigravity/mcp_config.json`) gunakan `"serverUrl"` (ditulis otomatis oleh `haspra clients sync --targets antigravity --with-mcp-config`):
+
 ```json
 {
   "mcpServers": {
     "haspra": {
-      "url": "https://haspra.example.com/mcp",
+      "serverUrl": "https://haspra.example.com/mcp",
       "headers": {
         "Authorization": "Bearer haspra_live_your_token_here"
       }
@@ -66,6 +71,31 @@ Haspra memisahkan **Hard Guardrail** dan **Soft Orchestration** sehingga Anda ti
   }
 }
 ```
+
+## Memasangkan Haspra dengan Vaultra MCP (Memori Lintas Sesi) {#pairing-with-vaultra}
+
+Pasangkan **Haspra** (eksekusi workspace lokal & 5-Gate security) dengan **[Vaultra MCP](https://kevinap29.github.io/vaultra/)** (memori persisten lintas sesi untuk blueprint, keputusan arsitektur, dan pattern) dalam satu konfigurasi klien. Pertahankan nama key `"vaultra"` agar Built-In SDLC Pack Haspra (`team-lead` & `TEAM_LEAD_OPTIONAL_GATES`) otomatis mendeteksinya di Phase 0 (`memory_search`) dan Phase 5 (`memory_store`):
+
+```json
+{
+  "mcpServers": {
+    "haspra": {
+      "serverUrl": "http://127.0.0.1:5100/mcp",
+      "headers": {
+        "Authorization": "Bearer <PAT_HASPRA_ANDA>"
+      }
+    },
+    "vaultra": {
+      "serverUrl": "https://vaultra.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <PAT_VAULTRA_ANDA>"
+      }
+    }
+  }
+}
+```
+
+`haspra clients sync --with-mcp-config` hanya melakukan merge pada blok `mcpServers.haspra` tanpa menyentuh konfigurasi `vaultra` Anda. Kedua server juga saling meredaksi prefix token masing-masing (`haspra_*` dan `vlt_*`) secara otomatis.
 
 ## Rotasi Static PAT Secara Aman {#rotate-pat}
 

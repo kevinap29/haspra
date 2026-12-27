@@ -16,9 +16,13 @@ COPY src/ src/
 COPY assets/ assets/
 COPY docs/skills/ docs/skills/
 COPY --from=ui-build /src/src/Haspra.Host/wwwroot src/Haspra.Host/wwwroot
-RUN dotnet publish src/Haspra.Host/Haspra.Host.csproj -c Release -o /app/publish /p:UseAppHost=false
+RUN dotnet publish src/Haspra.Host/Haspra.Host.csproj -c Release -o /app/publish /p:UseAppHost=false /p:EnableSourceControlManagerQueries=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+LABEL org.opencontainers.image.source="https://github.com/kevinap29/haspra" \
+      org.opencontainers.image.description="Haspra — Local-First .NET 10 Workspace MCP Daemon with 5-Gate Security, Diff Approval, Built-In SDLC Pack & --stdio/HTTP Transport" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      io.modelcontextprotocol.server.name="io.github.kevinap29/haspra"
 RUN useradd --create-home --shell /usr/sbin/nologin haspra \
     && mkdir -p /home/haspra/.config/haspra /home/haspra/.cache/haspra \
     && chown -R haspra:haspra /home/haspra

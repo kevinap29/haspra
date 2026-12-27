@@ -1,5 +1,9 @@
 <script lang="ts">
-	import { DEFAULT_DOC_SLUG, INSTALL_CMDS } from '#lib/constants.ts';
+	import {
+		DEFAULT_DOC_SLUG,
+		INSTALL_SNIPPETS,
+		type InstallTabId
+	} from '#lib/constants.ts';
 	import { demoHref, docHref } from '#lib/paths.ts';
 	import { appState } from '#lib/state.svelte.ts';
 	import {
@@ -16,13 +20,14 @@
 		PILL_TEAL
 	} from '#lib/ui/styles.ts';
 
-	type OsTab = 'win' | 'unix';
 	type PreviewStatus = 'pending' | 'allowed' | 'rejected';
 
-	let osTab = $state<OsTab>('win');
+	let installTab = $state<InstallTabId>('win');
 	let previewStatus = $state<PreviewStatus>('pending');
 
-	let activeCmd = $derived(INSTALL_CMDS[osTab]);
+	let activeSnippet = $derived(
+		INSTALL_SNIPPETS.find((item) => item.id === installTab) ?? INSTALL_SNIPPETS[0]
+	);
 
 	let statusPillClass = $derived(
 		previewStatus === 'allowed'
@@ -67,7 +72,7 @@
 				{appState.t.heroSub}
 			</p>
 
-			<!-- OS Install Switcher -->
+			<!-- Install & Run Mode Switcher -->
 			<div
 				class="mb-[22px] min-w-0 overflow-hidden rounded-xl border border-slate-300 bg-white {CARD_SHADOW} dark:border-zinc-700 dark:bg-obsidian-surface"
 			>
@@ -77,28 +82,23 @@
 					<div
 						class="inline-flex flex-wrap items-center gap-1"
 						role="tablist"
-						aria-label="Operating System Install Command"
+						aria-label="Install and Run Modes"
 					>
-						<button
-							type="button"
-							class="{INSTALL_TAB_BASE} {osTab === 'win' ? INSTALL_TAB_ACTIVE : INSTALL_TAB_IDLE}"
-							role="tab"
-							aria-selected={osTab === 'win'}
-							onclick={() => (osTab = 'win')}
-						>
-							Windows (PowerShell)
-						</button>
-						<button
-							type="button"
-							class="{INSTALL_TAB_BASE} {osTab === 'unix' ? INSTALL_TAB_ACTIVE : INSTALL_TAB_IDLE}"
-							role="tab"
-							aria-selected={osTab === 'unix'}
-							onclick={() => (osTab = 'unix')}
-						>
-							Linux / macOS
-						</button>
+						{#each INSTALL_SNIPPETS as tab (tab.id)}
+							<button
+								type="button"
+								class="{INSTALL_TAB_BASE} {installTab === tab.id
+									? INSTALL_TAB_ACTIVE
+									: INSTALL_TAB_IDLE}"
+								role="tab"
+								aria-selected={installTab === tab.id}
+								onclick={() => (installTab = tab.id)}
+							>
+								{tab.label}
+							</button>
+						{/each}
 					</div>
-					<span class={PILL_EMERALD}>{appState.t.shaPill}</span>
+					<span class={PILL_EMERALD}>{activeSnippet.badge}</span>
 				</div>
 				<div
 					class="flex items-center justify-between gap-2.5 bg-slate-100 px-3.5 py-3 dark:bg-obsidian-code"
@@ -106,13 +106,13 @@
 					<code
 						class="min-w-0 flex-1 overflow-x-auto font-mono text-[12.5px] whitespace-nowrap text-teal-600 dark:text-teal-400"
 					>
-						{activeCmd}
+						{activeSnippet.cmd}
 					</code>
 					<button
 						type="button"
 						class="{BTN_SM} shrink-0"
 						aria-label="Copy install command"
-						onclick={() => appState.copyText(activeCmd)}
+						onclick={() => appState.copyText(activeSnippet.cmd)}
 					>
 						{appState.t.copyLabel}
 					</button>

@@ -81,6 +81,10 @@ haspra clients sync --targets detected --dry-run
 
 # Opsional: jalankan sebagai server MCP stdio lokal (tanpa port terbuka, log ketat ke stderr)
 haspra --stdio
+
+# Opsional: jalankan container OCI --stdio resmi dari GHCR (Official MCP Registry: io.github.kevinap29/haspra)
+docker pull ghcr.io/kevinap29/haspra:1.1.3
+docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.3
 ```
 
 Lalu buka **`http://127.0.0.1:5101`** secara lokal (atau lewat `ssh -N -L 5101:127.0.0.1:5101 user@vps`), pantau telemetri **Token Savings (30d)** secara live, klik **`Alerts: OFF` → `Alerts: ON`** untuk mengaktifkan notifikasi desktop approval, hubungkan klien MCP Anda, dan opsional klik **`Copy Skill`** di kartu **Gemini Web OAuth 2.1 Connector** untuk memasang skill bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) di Gemini Web.
@@ -115,10 +119,10 @@ haspra update --restart
   - **`:5101` (Admin Dashboard & API Localhost-Only):** Allowlist `Host` loopback ketat (`127.0.0.1:5101`, `localhost:5101`, `[::1]:5101`), nol CORS, cek `Sec-Fetch-Site`, nonce `X-Haspra-Csrf` 256-bit per-boot, strict CSP dengan `<script nonce>` per-boot, Desktop Notification + badge tab `(N)`, modal konfigurasi live `SDLC Guardrail Bundle` (tersimpan atomik ke `config.json` + SSE `host_updated`), salin/pratinjau 1-klik template Gemini Web Skill offline (`GET /admin/api/settings/gemini-skill`), dan nol dependensi CDN eksternal.
 - **5 Gerbang Keamanan (*5 Security Gates*):**
   1. **Gate 1:** Dual-Auth Bearer (`FixedTimeEquals`) + saklar darurat global `Pause All Calls`.
-  2. **Gate 2 (Mutlak / Non-Overridable):** Allowlist workspace logis, batas path kanonik + guard symlink/Windows-ADS/8.3, kunci `.git/**`, Hard Secret Denylist, nested `.gitignore`, kunci tulis protected branch, dan bridge fail-closed `sdlc-guardrails.mjs`.
+  2. **Gate 2 (Mutlak / Non-Overridable):** Allowlist workspace logis, batas path kanonik + guard symlink/Windows-ADS/8.3, kunci `.git/**`, Hard Secret Denylist, nested `.gitignore`, kunci tulis protected branch, dan `BuiltInSdlcGuardrailEvaluator` C# native (`haspra guardrail-check`) atau bridge `sdlc-guardrails.mjs` kustom.
   3. **Gate 3:** Policy per workspace (`AskApprove` / `ReadOnly`), `AutoApproveOverride` (kunci mutlak `AlwaysAsk` atas Session Rules / `Safe` / `FollowGlobal`), Session Rules di memori ber-TTL (`60m`, paritas allowlist Safe), auto-OFF TTL mode Global `Full` (`30m`), dan Loop Breaker (`>10` mutasi/60s atau `3` gagal beruntun yang otomatis membersihkan Session Rules aktif).
   4. **Gate 4:** Antrean Approval Lokal (`:5101`) dengan preview unified diff, pra-cek SHA-256 atomik, peringatan delete, countdown fail-closed 75s (`120s` untuk OAuth consent), dan heartbeat progress MCP tiap `10s`.
-  5. **Gate 5:** Penulisan atomik bercek TOCTOU + rollback, eksekusi subproses direct-`ArgumentList` (`WindowsJobObject` / POSIX process-tree `Force-Stop`), redaksi output, spill cache 8.8 KB, dan audit trail SQLite WAL dengan ekspor NDJSON.
+  5. **Gate 5:** Penulisan atomik bercek TOCTOU + rollback, eksekusi subproses direct-`ArgumentList` (`WindowsJobObject` / POSIX process-tree `Force-Stop`), `OutputRedactor` (`haspra_*`, token pendamping Vaultra `vlt_*`, Bearer & PEM key), JSON Schema 2020-12 + `outputSchema`/`StructuredContent` bertipe, spill cache 8.8 KB, serta audit trail SQLite WAL v2 + telemetri penghematan token.
 
 > **Supervisi MCP Google Gemini Web & Penggunaan Bertanggung Jawab:** Haspra memakai protokol resmi **Remote MCP + OAuth 2.1 (`Connected Apps`)** tanpa ekstraksi cookie, tanpa binary patching IDE, dan tanpa *account pooling*. Gunakan Haspra khusus untuk sesi interaktif pengguna tunggal di bawah pengawasan manusia, serta tempatkan repositori pihak ketiga pada mode `OFF`/`Safe` dengan isolasi workspace `AlwaysAsk` atau `ReadOnly`.
 
@@ -233,6 +237,8 @@ dotnet publish src/Haspra.Host    -c Release -r osx-x64   -o dist/osx-x64
 ---
 
 ## Dukungan / Support
+
+**MCP Server Pendamping:** Pasangkan Haspra dengan [**Vaultra MCP**](https://github.com/kevinap29/vaultra) ([Dokumentasi](https://kevinap29.github.io/vaultra/)) untuk memori arsitektur persisten lintas sesi (SQLite Hybrid FTS5+Vector, Qdrant, atau Obsidian) yang otomatis terdeteksi oleh Built-In SDLC Pack Haspra.
 
 Haspra 100% gratis dan open-source di bawah Lisensi Apache 2.0. Jika Haspra membantu workflow pengembangan Anda, dukungan Anda akan membantu biaya **Windows Code Signing**, **Apple Developer Notarization**, dan pemeliharaan proyek-proyek open-source saya:
 

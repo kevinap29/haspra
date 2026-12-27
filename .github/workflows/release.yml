@@ -308,3 +308,68 @@ jobs:
         with:
           files: artifacts/*
           generate_release_notes: true
+
+  publish-docker:
+    name: Publish Container Image to GHCR
+    needs: [build-admin-ui, test]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout (SHA-256 compatible)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          REF_NAME: ${{ github.ref_name }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::${AUTH_HEADER}"
+          git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            clone --depth 1 --branch "$REF_NAME" --single-branch "$REPO_URL" .
+          ACTUAL_SHA=$(git rev-parse HEAD | tr -d '\r')
+          echo "Checked out ${REF_NAME} (${ACTUAL_SHA}, object-format=$(git rev-parse --show-object-format | tr -d '\r'))"
+          if [ -n "$EXPECTED_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out SHA ($ACTUAL_SHA) does not match github.sha ($EXPECTED_SHA)"
+            exit 1
+          fi
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push GHCR image
+        env:
+          REPO_RAW: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          IMAGE="ghcr.io/${REPO_RAW,,}"
+          SHA_TAG="sha-${SHORT_SHA:0:7}"
+          VERSION_TAG="${REF_NAME#v}"
+
+          TAGS=(-t "${IMAGE}:${SHA_TAG}")
+          if [[ "${REF_NAME}" == v* ]]; then
+            TAGS+=(-t "${IMAGE}:${VERSION_TAG}" -t "${IMAGE}:latest")
+          fi
+
+          docker buildx build \
+            -f deploy/glama.Dockerfile \
+            --provenance=false \
+            --sbom=false \
+            --label "org.opencontainers.image.source=https://github.com/${REPO_RAW}" \
+            --label "org.opencontainers.image.description=Haspra - Local-First .NET 10 Workspace MCP Daemon with 5-Gate Security & Built-In SDLC Pack" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            --label "org.opencontainers.image.revision=${SHORT_SHA}" \
+            --label "io.modelcontextprotocol.server.name=io.github.kevinap29/haspra" \
+            "${TAGS[@]}" \
+            --push \
+            .

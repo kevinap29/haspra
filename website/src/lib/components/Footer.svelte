@@ -82,6 +82,14 @@
 
 			<div class="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
 				<a
+					href={EXTERNAL_LINKS.vaultra}
+					target="_blank"
+					rel="noopener noreferrer"
+					class={FOOTER_LINK}
+				>
+					Vaultra MCP &#8599;
+				</a>
+				<a
 					href={EXTERNAL_LINKS.mainapidev}
 					target="_blank"
 					rel="noopener noreferrer"

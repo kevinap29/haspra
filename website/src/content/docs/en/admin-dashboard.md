@@ -46,18 +46,19 @@ Every mutating `apply_edits`, CLI `run_checks`, or OAuth 2.1 consent call pauses
 - **Desktop Alerts:** Click **Alerts: OFF** → **Alerts: ON** in the top bar to enable native browser notifications and `(N)` unread tab badges whenever a new approval arrives.
 - **Keyboard Shortcuts (top approval card):** Press `A` for **Approve Once**, `S` for **Approve for Session** (when eligible), or `R` to **Reject** with any optional correction guidance you typed.
 - **Active Processes & Force-Stop:** Running CLI checks stream live output tails and elapsed timers on the right panel with a one-click **Force-Stop** button (`WindowsJobObject` / POSIX process group kill).
+- **Token Savings (30d) Telemetry (`GET /admin/api/telemetry`):** Backed by SQLite schema v2 (`raw_bytes` vs `returned_bytes`), the live SSE **Token Savings** card tracks total calls, spill counts, bytes saved, and estimated tokens saved across bounded tools (`batch_search`, `quick_outline`, `read_slices`, `git_status_diff`, `load_sdlc_context`, `run_checks`).
 
 ## Auto-Approve Modes, High-Risk Manifests & Kill Switch {#auto-approve-controls}
 
-- **Global Auto-Approve (`OFF` / `Safe` / `Full`):** Keep `OFF` for full manual control, use `Safe` to auto-approve routine code edits and standard checks, or `Full` for Gate 2-validated automation (protected by the Loop Breaker: `> 10` mutations/60s or `3` consecutive failures automatically reset to `OFF`).
+- **Global Auto-Approve (`OFF` / `Safe` / `Full`):** Keep `OFF` for full manual control, use `Safe` to auto-approve routine code edits and standard checks, or `Full` for Gate 2-validated automation (with live **Auto-OFF TTL countdown**, default `30m`, and Loop Breaker protection: `> 10` mutations/60s or `3` consecutive failures automatically reset to `OFF` and clear active Session Rules).
 - **High-Risk Manifest Protection:** Even when `Safe` mode or Session Rules are active, edits targeting build/security manifests (`*.csproj`, `*.props`, `*.targets`, `package.json`, `nuget.config`, `global.json`, `dotnet-tools.json`, `.antigravity-sdlc.json`) and file deletions (`DELETE`) always stay manual at Gate 4.
 - **Global Kill Switch:** Click **Pause All Calls** in the header to immediately block all incoming MCP requests at Gate 1 (`HASPRA_PAUSED`) until resumed.
 
 ## Workspace Policies & Optional SDLC Guardrail Bundle {#workspace-controls}
 
 - Toggle workspace mode between `AskApprove` and `ReadOnly`, and manage per-workspace `ProtectedBranches` write locks.
-- Configure `AutoApproveOverride` (`FollowGlobal`, `AlwaysAsk`, `Safe`) and inspect or clear temporary in-memory **Session Rules** from the slide-over drawer.
-- Update `SdlcBundlePath` live via the **Configure** modal (supports **Test Path** validation, `~/.gemini` preset, or `SilentSkip`; broadcasts `host_updated` over SSE without restarting the daemon). See [Installation, Packaging & Self-Update](../installation-update/#optional-sdlc-setup) for full SDLC bundle layout details.
+- Configure `AutoApproveOverride` (`FollowGlobal`, `AlwaysAsk`, `Safe`) and inspect or clear temporary in-memory **Session Rules** (with live remaining TTL badges, default `60m`) from the slide-over drawer.
+- Switch SDLC mode live via the **Configure** modal between **Built-In Pack** (11 agents, 4 rules, 5 skills, zero Node.js), **Custom Path** (with **Test Path** validation), and **SilentSkip** (broadcasts `host_updated` over SSE without restarting the daemon; existing `v1.0.x` configs also get a 1-click Option 1A migration banner). See [Installation, Packaging & Self-Update](../installation-update/#optional-sdlc-setup) for full SDLC pack details.
 - Copy or preview the offline embedded bundle-agnostic Gemini Web skill (`haspra-workspace-lead.md` via `GET /admin/api/settings/gemini-skill`) directly from the **Gemini Web OAuth 2.1 Connector** card.
 
 <Callout tone="info" title="SDLC Guardrail Bundle Is 100% Optional">

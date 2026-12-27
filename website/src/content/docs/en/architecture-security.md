@@ -45,7 +45,7 @@ keywords:
 
 Kestrel binds two isolated listeners inside the same daemon process:
 
-- **`:5100` (Public MCP & OAuth 2.1):** Allows only `/mcp`, `/healthz`, `/.well-known/oauth-*`, and `/oauth/*`. Enforces `AllowedHosts`, `Origin` checks, 2 MiB body cap, and `429` rate-limiting. Returns `404` for `/admin/*`.
+- **`:5100` (Public MCP & OAuth 2.1):** Allows only `/mcp`, `/healthz`, `/.well-known/oauth-*`, and `/oauth/*`. Enforces `AllowedHosts`, `Origin` checks, tightened OAuth consent CSP (`base-uri 'self'; form-action 'self'; frame-ancestors 'none'`), 2 MiB body cap, and `429` rate-limiting. Returns `404` for `/admin/*`.
 - **`127.0.0.1:5101` (Admin Console):** Enforces strict loopback `Host` header allowlist, zero CORS, `Sec-Fetch-Site` validation, per-boot 256-bit `X-Haspra-Csrf` nonce, and strict CSP.
 
 ## The 5 Security Gates {#five-gates}
@@ -53,10 +53,10 @@ Kestrel binds two isolated listeners inside the same daemon process:
 | Gate | Enforcement | Key Controls |
 | :--- | :--- | :--- |
 | **Gate 1** | Authentication | `FixedTimeEquals` for `haspra_at_*` & `haspra_live_*`, Global Pause All Calls switch |
-| **Gate 2** | Non-Overridable Guards | Canonical path, symlink/ADS/8.3 block, `.git/**` lock, Hard Secret Denylist, `sdlc-guardrails.mjs` |
+| **Gate 2** | Non-Overridable Guards | Canonical path, symlink/ADS/8.3 block, `.git/**` lock, Hard Secret Denylist, native C# `BuiltInSdlcGuardrailEvaluator` (`haspra guardrail-check`) or custom `sdlc-guardrails.mjs` |
 | **Gate 3** | Policy & Loop Breaker | `AskApprove`/`ReadOnly`, `AlwaysAsk` hard lock, TTL-bounded Session Rules (`60m`), High-Risk manifest hold, `>10` mutations/60s breaker (auto-clears Session Rules), `Full` mode auto-OFF TTL (`30m`) |
 | **Gate 4** | Human Approval | Unified diff preview, SHA-256 pre-check, 75s timeout (120s OAuth), 10s MCP heartbeats |
-| **Gate 5** | Execution & Audit | Atomic TOCTOU write + rollback, `WindowsJobObject`/Force-Stop, Output Redactor, SQLite WAL |
+| **Gate 5** | Execution & Audit | Atomic TOCTOU write + rollback, `WindowsJobObject`/Force-Stop, `OutputRedactor` (`haspra_*`, companion Vaultra `vlt_*`, Bearer & PEM keys), SQLite WAL v2 |
 
 ## OS Secret Protection & Preset Hardening {#secret-storage-hardening}
 

@@ -13,6 +13,9 @@ headings:
   - id: static-pat
     text: CLI, Cursor & Antigravity (Static Bearer PAT)
     level: 2
+  - id: pairing-with-vaultra
+    text: Pairing Haspra with Vaultra MCP (Cross-Session Memory)
+    level: 2
   - id: rotate-pat
     text: Rotating Static PAT Safely
     level: 2
@@ -41,7 +44,7 @@ keywords:
 
 Haspra separates **Hard Guardrails** from **Soft Orchestration** so you are never locked into a single SDLC framework:
 
-- **Hard Guardrails (Automatic at Gate 2):** When `SdlcBundlePath` is linked, `sdlc-guardrails.mjs`, protected-branch locks, and `run_checks(preset: "verify_gate")` run automatically on your local daemon.
+- **Hard Guardrails (Automatic at Gate 2):** In Built-In SDLC Pack mode (`haspra guardrail-check` + native C# `verify_gate`) or when a custom `SdlcBundlePath` is linked, DB-First locks, protected-branch checks, and `run_checks(preset: "verify_gate")` run automatically on your local daemon.
 - **Soft Orchestration (Bundle-Agnostic Skill):** Haspra sends bundle-agnostic `ServerInstructions` during MCP `initialize`, and ships an offline embedded Gemini Web skill template (`haspra-workspace-lead.md`) so every new chat automatically follows safe workspace discovery:
   1. Open `http://127.0.0.1:5101` → **Workspaces & Security** → **Gemini Web OAuth 2.1 Connector**.
   2. Click **Copy Skill** (or **Preview**) and paste the Markdown into **Gemini Web → Skills**.
@@ -54,11 +57,13 @@ Haspra separates **Hard Guardrails** from **Soft Orchestration** so you are neve
 
 ## CLI, Cursor & Antigravity (Static Bearer PAT) {#static-pat}
 
+For Cursor / Claude HTTP clients use `"url"`; for Antigravity IDE (`~/.gemini/antigravity/mcp_config.json`) use `"serverUrl"` (which `haspra clients sync --targets antigravity --with-mcp-config` writes automatically):
+
 ```json
 {
   "mcpServers": {
     "haspra": {
-      "url": "https://haspra.example.com/mcp",
+      "serverUrl": "https://haspra.example.com/mcp",
       "headers": {
         "Authorization": "Bearer haspra_live_your_token_here"
       }
@@ -66,6 +71,31 @@ Haspra separates **Hard Guardrails** from **Soft Orchestration** so you are neve
   }
 }
 ```
+
+## Pairing Haspra with Vaultra MCP (Cross-Session Memory) {#pairing-with-vaultra}
+
+Pair **Haspra** (local workspace execution & 5-Gate security) with **[Vaultra MCP](https://kevinap29.github.io/vaultra/)** (persistent cross-session blueprints, architectural decisions & patterns) in the same client config. Keep the server key named `"vaultra"` so Haspra's Built-In SDLC Pack (`team-lead` & `TEAM_LEAD_OPTIONAL_GATES`) auto-detects it in Phase 0 (`memory_search`) and Phase 5 (`memory_store`):
+
+```json
+{
+  "mcpServers": {
+    "haspra": {
+      "serverUrl": "http://127.0.0.1:5100/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_HASPRA_PAT>"
+      }
+    },
+    "vaultra": {
+      "serverUrl": "https://vaultra.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_VAULTRA_PAT>"
+      }
+    }
+  }
+}
+```
+
+`haspra clients sync --with-mcp-config` merges only `mcpServers.haspra` and leaves your `vaultra` entry untouched. Both servers also redact each other's token prefixes (`haspra_*` and `vlt_*`) automatically.
 
 ## Rotating Static PAT Safely {#rotate-pat}
 

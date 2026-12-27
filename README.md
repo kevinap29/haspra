@@ -81,6 +81,10 @@ haspra clients sync --targets detected --dry-run
 
 # Optional: run as a local stdio MCP server (zero open ports, logs strictly to stderr)
 haspra --stdio
+
+# Optional: run the official GHCR OCI --stdio container (Official MCP Registry: io.github.kevinap29/haspra)
+docker pull ghcr.io/kevinap29/haspra:1.1.3
+docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.3
 ```
 
 Then open **`http://127.0.0.1:5101`** locally (or via `ssh -N -L 5101:127.0.0.1:5101 user@vps`), inspect live **Token Savings (30d)** telemetry, click **`Alerts: OFF` → `Alerts: ON`** to enable native Desktop Approval Notifications, connect Gemini Web, and optionally click **`Copy Skill`** on the **Gemini Web OAuth 2.1 Connector** card to install the bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) skill in Gemini Web.
@@ -115,10 +119,10 @@ haspra update --restart
   - **`:5101` (Localhost-Only Admin Dashboard & API):** Strict loopback `Host` allowlist (`127.0.0.1:5101`, `localhost:5101`, `[::1]:5101`), zero CORS, `Sec-Fetch-Site` check, per-boot 256-bit `X-Haspra-Csrf` nonce, strict CSP with per-boot `<script nonce>`, Desktop Notification + `(N)` Tab Badge, live `SDLC Guardrail Bundle` configuration modal (persisted atomically to `config.json` with `host_updated` SSE), 1-click offline Gemini Web Skill copy/preview (`GET /admin/api/settings/gemini-skill`), and zero external CDN dependencies.
 - **5 Security Gates:**
   1. **Gate 1:** Dual-Auth Bearer (`FixedTimeEquals`) + Global `Pause All Calls` kill switch.
-  2. **Gate 2 (Non-Overridable):** Logical workspace allowlist, canonical path boundary & symlink/Windows-ADS/8.3 guard, `.git/**` lock, Hard Secret Denylist, nested `.gitignore`, protected branch write lock, and fail-closed `sdlc-guardrails.mjs` bridge.
+  2. **Gate 2 (Non-Overridable):** Logical workspace allowlist, canonical path boundary & symlink/Windows-ADS/8.3 guard, `.git/**` lock, Hard Secret Denylist, nested `.gitignore`, protected branch write lock, and native C# `BuiltInSdlcGuardrailEvaluator` (`haspra guardrail-check`) or custom `sdlc-guardrails.mjs` bridge.
   3. **Gate 3:** Per-workspace policy (`AskApprove` / `ReadOnly`), `AutoApproveOverride` (`AlwaysAsk` hard lock over Session Rules / `Safe` / `FollowGlobal`), TTL-bounded in-memory Session Rules (`60m`, Safe-command parity), Global `Full` mode auto-OFF TTL (`30m`), and Loop Breaker (`>10` mutations/60s or `3` consecutive failures, auto-clearing active Session Rules).
   4. **Gate 4:** Local Approval Queue (`:5101`) with unified diff preview, SHA-256 atomic pre-check, delete warnings, 75s fail-closed countdown (`120s` for OAuth consent), and `10s` MCP progress heartbeats.
-  5. **Gate 5:** Atomic TOCTOU-checked writes with rollback, controlled direct-`ArgumentList` subprocess execution (`WindowsJobObject` / POSIX process-tree `Force-Stop`), output redaction, 8.8 KB spill cache, and SQLite WAL audit trail with NDJSON export.
+  5. **Gate 5:** Atomic TOCTOU-checked writes with rollback, controlled direct-`ArgumentList` subprocess execution (`WindowsJobObject` / POSIX process-tree `Force-Stop`), `OutputRedactor` (`haspra_*`, companion Vaultra `vlt_*`, Bearer & PEM keys), JSON Schema 2020-12 + typed `outputSchema`/`StructuredContent`, 8.8 KB spill cache, and SQLite WAL v2 audit + token-savings telemetry.
 
 > **Google Gemini Web MCP Supervision & Responsible Use:** Haspra uses official **Remote MCP + OAuth 2.1 (`Connected Apps`)** with zero cookie extraction, zero IDE binary patching, and zero account pooling. Use Haspra strictly for single-user interactive sessions under human supervision, and keep untrusted third-party repositories on `OFF`/`Safe` mode with `AlwaysAsk` or `ReadOnly` workspace isolation.
 
@@ -233,6 +237,8 @@ dotnet publish src/Haspra.Host    -c Release -r osx-x64   -o dist/osx-x64
 ---
 
 ## Support
+
+**Companion MCP Server:** Pair Haspra with [**Vaultra MCP**](https://github.com/kevinap29/vaultra) ([Docs](https://kevinap29.github.io/vaultra/)) for persistent cross-session architectural memory (SQLite Hybrid FTS5+Vector, Qdrant, or Obsidian) auto-detected by Haspra's Built-In SDLC Pack.
 
 Haspra is free and open-source under the Apache License 2.0. If Haspra saves you time or helps keep your local AI workflows secure, consider supporting ongoing development — donations help fund **Windows Code Signing**, **Apple Developer Notarization**, and continued maintenance across my open-source projects:
 

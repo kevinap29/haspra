@@ -55,7 +55,7 @@ public static class OAuthEndpoints
             }
 
             context.Response.Headers["Content-Security-Policy"] =
-                $"default-src 'self'; script-src 'nonce-{cspNonce}'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'";
+                $"default-src 'self'; script-src 'nonce-{cspNonce}'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
             context.Response.Cookies.Append(
                 OAuth21Service.PollCookieName,

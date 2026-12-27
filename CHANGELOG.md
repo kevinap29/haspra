@@ -5,6 +5,19 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.3] - 2026-12-27
+
+### Added
+- **TDQS JSON Schema 2020-12 & Typed `outputSchema` (`HaspraMcpSchemaOptions`, `HaspraMcpTools`):** Ported `HaspraMcpSchemaOptions` and shared `AddHaspraMcpTools()` registration across both HTTP `/mcp` and `--stdio` transports, translating `.NET DataAnnotations` (`[Range]`, `[MinLength]`, `[MaxLength]`, `[AllowedValues]`) into JSON Schema 2020-12 keywords and advertising typed `outputSchema` + dual `TextContentBlock` & `StructuredContent` across all 8 MCP tools with zero breaking changes.
+- **Official MCP Registry (`server.json`) & GHCR OCI Publish (`release.yml`, `deploy/glama.Dockerfile`):** Added root `server.json` (`2025-12-11/server.schema.json`, `io.github.kevinap29/haspra`, `ghcr.io/kevinap29/haspra:1.1.3`), added `io.modelcontextprotocol.server.name="io.github.kevinap29/haspra"` OCI label + `/p:EnableSourceControlManagerQueries=false` in `deploy/glama.Dockerfile`, and added a SHA-256-compatible `publish-docker` job in `.github/workflows/release.yml`.
+
+### Security
+- **Vaultra Companion Token Redaction (`OutputRedactor.cs`):** Extended `OutputRedactor` to redact all 7 Vaultra MCP token prefixes (`vlt_live_*`, `vlt_at_*`, `vlt_rt_*`, `vlt_sec_*`, `vlt_code_*`, `vlt_sess_*`, `vlt_poll_*`) alongside `haspra_*` tokens.
+- **Tightened OAuth Consent CSP (`OAuthEndpoints.cs`):** Added `base-uri 'self'; form-action 'self'` to `GET /oauth/authorize` Content-Security-Policy header.
+
+### Changed
+- **Two-Way Vaultra MCP Ecosystem Sync & Full Docs/Landing Website Alignment:** Accepted `vaultra` and `vaultra_memory` aliases in embedded SDLC pack (`team-lead.md`, `TEAM_LEAD_OPTIONAL_GATES.md`), added bundle-agnostic optional Memory MCP (Silent Skip) guidance to `docs/skills/haspra-workspace-lead.md`, upgraded the landing page Hero & QuickStart (`HeroSection.svelte`, `constants.ts`, `i18n.ts`) with 4 install/run tabs (`Windows`, `Linux / macOS`, `Docker GHCR`, `Local --stdio`), synchronized all EN/ID docs (`quick-start.md`, `installation-update.md`, `mcp-tools.md`, `architecture-security.md`, `admin-dashboard.md`, `mcp-clients.md`), `README*.md`, and `AGENTS.md` with v1.1.3 runtime capabilities (Docker/OCI, Built-In SDLC Pack, `doctor`/`clients sync`, Token-Savings telemetry, JSON Schema 2020-12/`outputSchema`, and Vaultra pairing), and cross-linked Vaultra MCP in the docs website footer (**697/697** automated tests passing).
+
 ## [1.1.2] - 2026-12-27
 
 ### Fixed
@@ -187,6 +200,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.1.3]: https://github.com/kevinap29/haspra/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/kevinap29/haspra/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/kevinap29/haspra/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/kevinap29/haspra/compare/v1.0.9...v1.1.0

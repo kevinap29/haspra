@@ -1,0 +1,41 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.kevinap29/haspra",
+  "title": "Haspra MCP",
+  "description": "Local-first .NET 10 workspace MCP bridge with 5-gate security, diff approval, built-in SDLC pack, and 8 bounded code tools.",
+  "version": "1.1.3",
+  "websiteUrl": "https://kevinap29.github.io/haspra/",
+  "repository": {
+    "url": "https://github.com/kevinap29/haspra",
+    "source": "github"
+  },
+  "icons": [
+    {
+      "src": "https://kevinap29.github.io/haspra/logo-400.png",
+      "mimeType": "image/png",
+      "sizes": ["400x400"]
+    },
+    {
+      "src": "https://kevinap29.github.io/haspra/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/kevinap29/haspra:1.1.3",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "HASPRA_DATA_DIR",
+          "description": "Optional writable directory for Haspra SQLite WAL database, config.json, and secrets.dat.",
+          "default": "/home/haspra/.config/haspra",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

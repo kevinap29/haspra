@@ -124,7 +124,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		heroTitlePre: 'Connect Cloud AI to Local Repos — ',
 		heroTitleAccent: 'Under Your Lock & Key.',
 		heroSub:
-			'Haspra is a self-contained .NET 10 local workspace MCP daemon linking Gemini Web (OAuth 2.1), CLI, Cursor, and Antigravity to allowlisted repositories with 5 non-overridable security gates and local diff approval.',
+			'Haspra is a self-contained .NET 10 local workspace MCP daemon linking Gemini Web (OAuth 2.1), CLI, Cursor, Claude, and Antigravity via Streamable HTTP or --stdio — with 5 security gates, local diff approval, Built-In SDLC Pack, and Token Savings telemetry.',
 		shaPill: 'SHA-256 Verified',
 		copyLabel: 'Copy',
 		copiedToast: 'Copied to clipboard!',
@@ -155,7 +155,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		toolsKicker: 'Model Context Protocol',
 		toolsTitle: '8 Purpose-Built Workspace Tools',
 		toolsDesc:
-			'Fast read-only inspection, atomic diff patching, and sandboxed build/test checks — with zero arbitrary shell escape.',
+			'Fast read-only inspection, atomic diff patching, and sandboxed build/test checks — with JSON Schema 2020-12 constraints, typed outputSchema & StructuredContent, and zero arbitrary shell escape.',
 		filterAll: 'All (8)',
 		filterRead: 'Read-Only (6)',
 		filterWrite: 'Write (1)',
@@ -194,7 +194,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Semantic Versioning releases, security hardening patches, and cross-platform packaging updates for the local workspace MCP daemon.',
 		changelogGithubReleases: 'GitHub Releases',
-		changelogTestsPassing: '696/696 Tests Passing',
+		changelogTestsPassing: '697/697 Tests Passing',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'All',
 		changelogCatSecurity: 'Security',
@@ -239,7 +239,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		heroTitlePre: 'Hubungkan Cloud AI ke Repo Lokal — ',
 		heroTitleAccent: 'Sepenuhnya di Bawah Kendalimu.',
 		heroSub:
-			'Haspra adalah daemon MCP workspace lokal .NET 10 self-contained yang menghubungkan Gemini Web (OAuth 2.1), CLI, Cursor, dan Antigravity ke repositori terdaftar dengan 5 gerbang keamanan ketat dan approval diff lokal.',
+			'Haspra adalah daemon MCP workspace lokal .NET 10 self-contained yang menghubungkan Gemini Web (OAuth 2.1), CLI, Cursor, Claude, dan Antigravity lewat Streamable HTTP atau --stdio — lengkap dengan 5 gerbang keamanan, approval diff lokal, Built-In SDLC Pack, dan telemetri Token Savings.',
 		shaPill: 'Terverifikasi SHA-256',
 		copyLabel: 'Salin',
 		copiedToast: 'Berhasil disalin!',
@@ -270,7 +270,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		toolsKicker: 'Model Context Protocol',
 		toolsTitle: '8 Tool Workspace Terstruktur',
 		toolsDesc:
-			'Inspeksi read-only cepat, patch diff atomik, serta build/test terisolasi — tanpa akses shell bebas.',
+			'Inspeksi read-only cepat, patch diff atomik, serta build/test terisolasi — dengan constraint JSON Schema 2020-12, outputSchema bertipe & StructuredContent, tanpa akses shell bebas.',
 		filterAll: 'Semua (8)',
 		filterRead: 'Read-Only (6)',
 		filterWrite: 'Write (1)',
@@ -309,7 +309,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Rilis Semantic Versioning, patch penguatan keamanan, serta pembaruan paket lintas platform untuk daemon MCP workspace lokal.',
 		changelogGithubReleases: 'Rilis GitHub',
-		changelogTestsPassing: '696/696 Tes Lolos',
+		changelogTestsPassing: '697/697 Tes Lolos',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'Semua',
 		changelogCatSecurity: 'Keamanan',
@@ -521,11 +521,19 @@ export const QUICKSTART_STEPS: QuickStartStep[] = [
 			{
 				label: { en: 'Linux / macOS (Bash)', id: 'Linux / macOS (Bash)' },
 				cmd: INSTALL_CMDS.unix
+			},
+			{
+				label: { en: 'Docker (GHCR --stdio)', id: 'Docker (GHCR --stdio)' },
+				cmd: INSTALL_CMDS.docker
+			},
+			{
+				label: { en: 'Local CLI --stdio', id: 'CLI Lokal --stdio' },
+				cmd: INSTALL_CMDS.stdio
 			}
 		],
 		note: {
-			en: 'Zero .NET runtime required. Both installers verify SHA256SUMS.txt automatically, add Haspra to PATH, and run xattr + ad-hoc codesign on macOS.',
-			id: 'Tanpa perlu .NET Runtime. Kedua skrip otomatis memverifikasi SHA256SUMS.txt, menambahkan Haspra ke PATH, serta menjalankan xattr + ad-hoc codesign di macOS.'
+			en: 'Zero .NET runtime required. Native installers verify SHA256SUMS.txt automatically, add Haspra to PATH, and run xattr + ad-hoc codesign on macOS — or run the official GHCR OCI image directly.',
+			id: 'Tanpa perlu .NET Runtime. Installer native otomatis memverifikasi SHA256SUMS.txt, menambahkan Haspra ke PATH, serta menjalankan xattr + ad-hoc codesign di macOS — atau jalankan langsung image OCI GHCR resmi.'
 		}
 	},
 	{
@@ -549,13 +557,13 @@ export const QUICKSTART_STEPS: QuickStartStep[] = [
 		title: { en: 'Install Background Service', id: 'Pasang Layanan Latar Belakang' },
 		commands: [
 			{
-				label: { en: 'All Platforms', id: 'Semua Platform' },
-				cmd: 'haspra service install'
+				label: { en: 'Install Service & Verify', id: 'Pasang Layanan & Verifikasi' },
+				cmd: 'haspra service install && haspra doctor'
 			}
 		],
 		note: {
-			en: 'Windows uses native WinExe haspraw.exe (zero console); Linux uses systemd; macOS uses launchd.',
-			id: 'Windows memakai WinExe native haspraw.exe (tanpa jendela konsol); Linux memakai systemd; macOS memakai launchd.'
+			en: 'Windows uses native WinExe haspraw.exe; Linux uses systemd; macOS uses launchd. Optionally sync built-in SDLC agents to local IDEs via haspra clients sync --targets detected --dry-run.',
+			id: 'Windows memakai WinExe native haspraw.exe; Linux memakai systemd; macOS memakai launchd. Opsional sinkronkan agen SDLC bawaan ke IDE lokal lewat haspra clients sync --targets detected --dry-run.'
 		}
 	}
 ];
