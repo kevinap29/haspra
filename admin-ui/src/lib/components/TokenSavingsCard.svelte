@@ -11,7 +11,13 @@
 	let totalRawBytes = $derived(telemetry?.totalRawBytes ?? 0);
 	let totalReturnedBytes = $derived(telemetry?.totalReturnedBytes ?? 0);
 	let spillCount = $derived(telemetry?.spillCount ?? 0);
+	let grossSavedBytes = $derived(telemetry?.grossSavedBytes ?? savedBytes);
+	let spillReadBytes = $derived(telemetry?.spillReadBytes ?? 0);
+	let spillReadCalls = $derived(telemetry?.spillReadCalls ?? 0);
 	let topTool = $derived(telemetry?.byTool?.[0] ?? null);
+	let savingsTooltip = $derived(
+		`Net savings (~4 bytes/token). Gross withheld: ${formatBytesCompact(grossSavedBytes)} · Spill reads: ${formatBytesCompact(spillReadBytes)} (${spillReadCalls})`
+	);
 
 	function formatBytesCompact(bytes: number): string {
 		if (!bytes || bytes <= 0) return '0 B';
@@ -38,11 +44,19 @@
 			{#if !store.state}
 				<span class="{BADGE_NEUTRAL} tabular-nums">...</span>
 			{:else if estTokensSaved > 0}
-				<span id="telemetry-tokens-saved" class="{BADGE_EMERALD} font-mono tabular-nums">
+				<span
+					id="telemetry-tokens-saved"
+					title={savingsTooltip}
+					class="{BADGE_EMERALD} font-mono tabular-nums"
+				>
 					~{formatTokensCompact(estTokensSaved)} tokens ({savingsPercent.toFixed(1)}%)
 				</span>
 			{:else}
-				<span id="telemetry-tokens-saved" class="{BADGE_TEAL} font-mono tabular-nums">
+				<span
+					id="telemetry-tokens-saved"
+					title={savingsTooltip}
+					class="{BADGE_TEAL} font-mono tabular-nums"
+				>
 					0 saved
 				</span>
 			{/if}
@@ -63,8 +77,11 @@
 		<span>Raw: {formatBytesCompact(totalRawBytes)}</span>
 		<span>&rarr;</span>
 		<span>Inline: {formatBytesCompact(totalReturnedBytes)}</span>
-		<span>&middot; Saved: {formatBytesCompact(savedBytes)}</span>
+		<span>&middot; Net Saved: {formatBytesCompact(savedBytes)}</span>
 		<span>&middot; Spills: {spillCount}</span>
+		{#if spillReadCalls > 0}
+			<span>&middot; Spill reads: {formatBytesCompact(spillReadBytes)} ({spillReadCalls})</span>
+		{/if}
 		{#if topTool && topTool.savedBytes > 0}
 			<span>&middot; Top: {topTool.tool} (~{formatTokensCompact(topTool.estimatedTokensSaved)})</span>
 		{/if}

@@ -204,6 +204,123 @@ public sealed class TelemetryAndSchemaV2Tests : IDisposable
         Assert.Equal(2, summary.ByTool.Count);
         Assert.Equal("batch_search", summary.ByTool[0].Tool);
         Assert.Equal(32_000L, summary.ByTool[0].SavedBytes);
+        Assert.Equal(40_000L, summary.GrossSavedBytes);
+        Assert.Equal(0L, summary.SpillReadBytes);
+        Assert.Equal(0, summary.SpillReadCalls);
+    }
+
+    [Fact]
+    public async Task GetTokenSavingsTelemetryHandler_DeductsSpillPagination_WithoutInflatingSpillsOrRawBytes()
+    {
+        var dataDir = Path.Combine(_tempRoot, "telemetry-net-data");
+        var cacheDir = Path.Combine(_tempRoot, "telemetry-net-cache");
+        var paths = new HaspraPathProvider(dataDir, cacheDir);
+        var dbOptions = new DbContextOptionsBuilder<HaspraDbContext>()
+            .UseSqlite($"Data Source={paths.DatabaseFilePath};Mode=ReadWriteCreate;Pooling=False")
+            .Options;
+        IDbContextFactory<HaspraDbContext> dbFactory = new SimpleDbContextFactory(dbOptions);
+        var pathGuard = new WorkspacePathGuard(paths);
+        var opts = Options.Create(new HaspraOptions());
+        var initializer = new DbFirstSchemaInitializer(dbFactory, paths, pathGuard, opts, NullLogger<DbFirstSchemaInitializer>.Instance);
+        await initializer.InitializeAsync();
+
+        var nowIso = DateTime.UtcNow.ToString("O");
+        var handler = new GetTokenSavingsTelemetryHandler(dbFactory);
+
+        // 1. Original spill creation without read-back -> 100% net saved (32_000 / 40_000 = 80%)
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            db.AuditEntries.Add(new AuditEntryEntity
+            {
+                Id = "n1",
+                TimestampUtc = nowIso,
+                RequestId = "rn1",
+                Tool = "run_checks",
+                Workspace = "demo",
+                Decision = "ALLOWED",
+                Gate = 5,
+                DurationMs = 100,
+                Summary = "run_checks completed",
+                DetailsJson = "{\"decisionReason\":\"ok\",\"spillId\":\"sp_20261228_11223344\"}",
+                RawBytes = 40_000,
+                ReturnedBytes = 8_000
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var initial = (await handler.HandleAsync(new GetTokenSavingsTelemetryQuery(30))).Value!;
+        Assert.Equal(1, initial.SpillCount);
+        Assert.Equal(40_000L, initial.TotalRawBytes);
+        Assert.Equal(8_000L, initial.TotalReturnedBytes);
+        Assert.Equal(32_000L, initial.GrossSavedBytes);
+        Assert.Equal(0L, initial.SpillReadBytes);
+        Assert.Equal(0, initial.SpillReadCalls);
+        Assert.Equal(32_000L, initial.SavedBytes);
+        Assert.Equal(80.0, initial.SavingsPercent);
+
+        // 2. Partial spill pagination (read back 12_000 bytes) -> net reduced to 20_000, SpillCount & TotalRawBytes unchanged
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            db.AuditEntries.Add(new AuditEntryEntity
+            {
+                Id = "n2",
+                TimestampUtc = nowIso,
+                RequestId = "rn2",
+                Tool = "read_slices",
+                Workspace = "global",
+                Decision = "ALLOWED",
+                Gate = 5,
+                DurationMs = 10,
+                Summary = "read_slices completed",
+                DetailsJson = "{\"decisionReason\":\"ok\",\"touchedFiles\":[\"spill:sp_20261228_11223344\"],\"outputBytes\":12000,\"rawBytes\":0,\"isSpillRead\":true}",
+                RawBytes = 0,
+                ReturnedBytes = 12_000
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var partial = (await handler.HandleAsync(new GetTokenSavingsTelemetryQuery(30))).Value!;
+        Assert.Equal(1, partial.SpillCount);
+        Assert.Equal(40_000L, partial.TotalRawBytes);
+        Assert.Equal(20_000L, partial.TotalReturnedBytes);
+        Assert.Equal(32_000L, partial.GrossSavedBytes);
+        Assert.Equal(12_000L, partial.SpillReadBytes);
+        Assert.Equal(1, partial.SpillReadCalls);
+        Assert.Equal(20_000L, partial.SavedBytes);
+        Assert.Equal(50.0, partial.SavingsPercent);
+        Assert.Equal(5_000L, partial.EstimatedTokensSaved);
+
+        // 3. Full spill read-back (read back another 24_000 bytes) -> net clamps to 0, still SpillCount=1
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            db.AuditEntries.Add(new AuditEntryEntity
+            {
+                Id = "n3",
+                TimestampUtc = nowIso,
+                RequestId = "rn3",
+                Tool = "read_slices",
+                Workspace = "global",
+                Decision = "ALLOWED",
+                Gate = 5,
+                DurationMs = 12,
+                Summary = "read_slices completed",
+                DetailsJson = "{\"decisionReason\":\"ok\",\"touchedFiles\":[\"spill:sp_20261228_11223344\"],\"outputBytes\":24000,\"rawBytes\":0,\"isSpillRead\":true}",
+                RawBytes = 0,
+                ReturnedBytes = 24_000
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var fullRead = (await handler.HandleAsync(new GetTokenSavingsTelemetryQuery(30))).Value!;
+        Assert.Equal(1, fullRead.SpillCount);
+        Assert.Equal(40_000L, fullRead.TotalRawBytes);
+        Assert.Equal(44_000L, fullRead.TotalReturnedBytes);
+        Assert.Equal(32_000L, fullRead.GrossSavedBytes);
+        Assert.Equal(36_000L, fullRead.SpillReadBytes);
+        Assert.Equal(2, fullRead.SpillReadCalls);
+        Assert.Equal(0L, fullRead.SavedBytes);
+        Assert.Equal(0.0, fullRead.SavingsPercent);
+        Assert.Equal(0L, fullRead.EstimatedTokensSaved);
     }
 
     [Fact]
@@ -267,7 +384,17 @@ public sealed class TelemetryAndSchemaV2Tests : IDisposable
         var dockerText = File.ReadAllText(dockerfilePath);
         Assert.Contains("--stdio", dockerText, StringComparison.Ordinal);
         Assert.Contains("USER haspra", dockerText, StringComparison.Ordinal);
+        Assert.Contains("10001", dockerText, StringComparison.Ordinal);
+        Assert.Contains("safe.directory", dockerText, StringComparison.Ordinal);
         Assert.Contains("io.modelcontextprotocol.server.name=\"io.github.kevinap29/haspra\"", dockerText, StringComparison.Ordinal);
+
+        var dockerSmokeScriptPath = Path.Combine(repoRoot, "scripts", "docker-smoke.sh");
+        Assert.True(File.Exists(dockerSmokeScriptPath));
+        var dockerSmokeWorkflowPath = Path.Combine(repoRoot, ".github", "workflows", "docker-smoke.yml");
+        Assert.True(File.Exists(dockerSmokeWorkflowPath));
+        var dockerSmokeWorkflowText = File.ReadAllText(dockerSmokeWorkflowPath);
+        Assert.Contains("git init --object-format=sha256", dockerSmokeWorkflowText, StringComparison.Ordinal);
+        Assert.Contains("scripts/docker-smoke.sh", dockerSmokeWorkflowText, StringComparison.Ordinal);
 
         var serverJsonPath = Path.Combine(repoRoot, "server.json");
         Assert.True(File.Exists(serverJsonPath));
@@ -283,10 +410,17 @@ public sealed class TelemetryAndSchemaV2Tests : IDisposable
             Assert.Equal($"ghcr.io/kevinap29/haspra:{HaspraVersion.FallbackVersion}", pkg.GetProperty("identifier").GetString());
         }
 
+        foreach (var workflowName in new[] { "ci.yml", "codeql.yml", "pages.yml", "release.yml", "docker-smoke.yml" })
+        {
+            var wfPath = Path.Combine(repoRoot, ".github", "workflows", workflowName);
+            Assert.True(File.Exists(wfPath), $"Missing workflow: {workflowName}");
+            var wfText = File.ReadAllText(wfPath);
+            Assert.Contains("git init --object-format=sha256", wfText, StringComparison.Ordinal);
+            Assert.Contains("fetch --no-tags --depth 1 origin \"$EXPECTED_SHA\"", wfText, StringComparison.Ordinal);
+        }
+
         var codeqlPath = Path.Combine(repoRoot, ".github", "workflows", "codeql.yml");
-        Assert.True(File.Exists(codeqlPath));
         var codeqlText = File.ReadAllText(codeqlPath);
-        Assert.Contains("git init --object-format=sha256", codeqlText, StringComparison.Ordinal);
         Assert.Contains("github/codeql-action/init@", codeqlText, StringComparison.Ordinal);
     }
 

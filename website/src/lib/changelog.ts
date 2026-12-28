@@ -48,11 +48,94 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.1.4',
+		version: 'v1.1.4',
+		date: '2026-12-28',
+		tests: '700/700',
+		badges: ['latest'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.4`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.3...v1.1.4`,
+		compareLabel: 'v1.1.3...v1.1.4',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.1.4/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Net Token-Savings Accuracy, Head+Tail run_checks Truncation, Hardened Docker OCI (UID 10001 + Git + Smoke CI) & Exact-SHA Workflows',
+			id: 'Akurasi Net Token Savings, Truncation Head+Tail run_checks, Hardening Docker OCI (UID 10001 + Git + Smoke CI) & Workflow Exact-SHA'
+		},
+		groups: [
+			{
+				category: 'added',
+				items: [
+					{
+						lead: {
+							en: 'Head+Tail Inline Truncation for `run_checks` (`SpillCacheStore`, `ControlledProcessRunner`, `NativeVerifyGateRunner`):',
+							id: 'Truncation Inline Head+Tail untuk `run_checks` (`SpillCacheStore`, `ControlledProcessRunner`, `NativeVerifyGateRunner`):'
+						},
+						text: {
+							en: 'Added `Rune`-boundary-safe, newline-aligned `TruncateHeadTailUtf8Safe` (`tailRatio = 0.65`) for `stdout` inline budgeting so final test summaries (`Passed/Failed/Total`) remain visible inline while preserving `stderr` reservation and full `spillId` pagination.',
+							id: 'Menambahkan `TruncateHeadTailUtf8Safe` yang aman batas `Rune` & selaras baris baru (`tailRatio = 0.65`) untuk anggaran inline `stdout`, menjaga ringkasan hasil tes (`Passed/Failed/Total`) tetap terlihat tanpa memutus reservasi `stderr` maupun paginasi `spillId`.'
+						}
+					},
+					{
+						lead: {
+							en: 'Automated Docker OCI Smoke CI (`scripts/docker-smoke.sh`, `.github/workflows/docker-smoke.yml`, `release.yml`):',
+							id: 'CI Smoke Test Docker OCI Otomatis (`scripts/docker-smoke.sh`, `.github/workflows/docker-smoke.yml`, `release.yml`):'
+						},
+						text: {
+							en: 'Added automated container build & recreate persistence checks verifying non-root UID/GID `10001:10001`, minimal `git`, persistent named-volume `config.json` / `haspra.db` (`0600`), and live `--stdio` MCP `list_workspaces` + `git_status_diff`, gating `publish-docker` before pushing to GHCR.',
+							id: 'Menambahkan pengujian otomatis build & persistensi lintas recreate container untuk memverifikasi non-root UID/GID `10001:10001`, `git` minimal, persistensi named volume `config.json` / `haspra.db` (`0600`), serta MCP `--stdio` `list_workspaces` + `git_status_diff`, sekaligus menjadi gerbang `publish-docker` sebelum push ke GHCR.'
+						}
+					}
+				]
+			},
+			{
+				category: 'fixed',
+				items: [
+					{
+						lead: {
+							en: 'Net Token-Savings Telemetry & Anti-Double-Counting (`ReadSlicesSlice`, `AuditSlices`, Admin UI `:5101`):',
+							id: 'Telemetri Net Token Savings & Anti-Double-Counting (`ReadSlicesSlice`, `AuditSlices`, Admin UI `:5101`):'
+						},
+						text: {
+							en: 'Tagged `read_slices(spillId)` pagination audits with `isSpillRead: true` (zero SQLite schema changes) and updated backend aggregation + live SSE updates in `TokenSavingsCard.svelte` to deduct spill read-back bytes from gross withheld savings without inflating `SpillCount` or `TotalRawBytes`.',
+							id: 'Menandai audit paginasi `read_slices(spillId)` dengan `isSpillRead: true` (tanpa ubah skema SQLite) serta menyelaraskan agregator backend + pembaruan SSE live di `TokenSavingsCard.svelte` agar byte baca-ulang spill dikurangi dari penghematan gross tanpa menggembungkan `SpillCount` maupun `TotalRawBytes`.'
+						}
+					},
+					{
+						lead: {
+							en: 'Exact-SHA Checkout Across All SHA-256 GitHub Actions Workflows & `GitContextService` Resilience:',
+							id: 'Checkout Exact-SHA di Seluruh Workflow GitHub Actions SHA-256 & Ketahanan `GitContextService`:'
+						},
+						text: {
+							en: 'Updated `ci.yml`, `codeql.yml`, `pages.yml`, `release.yml`, and `docker-smoke.yml` to fetch `$EXPECTED_SHA` directly (preventing false SHA-mismatch failures on rapid merges to `main`), pinned `deploy/glama.Dockerfile` to UID/GID `10001:10001` with minimal `git` + `safe.directory`, and guarded `GitContextService` against missing host `git` binaries.',
+							id: 'Memperbarui `ci.yml`, `codeql.yml`, `pages.yml`, `release.yml`, dan `docker-smoke.yml` agar menarik `$EXPECTED_SHA` langsung (mencegah kegagalan SHA-mismatch palsu saat merge cepat ke `main`), mengunci `deploy/glama.Dockerfile` ke UID/GID `10001:10001` dengan `git` minimal + `safe.directory`, serta melindungi `GitContextService` saat binary `git` tidak ada di host.'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'SvelteKit 3 Navigation Guard, Docker Docs Parity & Dependency Updates:',
+							id: 'Guard Navigasi SvelteKit 3, Paritas Dokumen Docker & Pembaruan Dependensi:'
+						},
+						text: {
+							en: 'Updated `docs/skills/haspra-workspace-lead.md` and embedded `assets/sdlc-pack/` to confirm config filenames via glob before `quick_outline` and recognize SvelteKit 3 `vite.config.*`, synced named-volume Docker snippets + `chown 10001:10001` bind-mount notes across EN/ID docs, and bundled NuGet (`Microsoft.NET.Test.Sdk` `17.14.2` CVE-2026-105544, `FluentValidation` `11.12.0`) & GitHub Actions updates (`700/700` tests passing).',
+							id: 'Memperbarui `docs/skills/haspra-workspace-lead.md` dan `assets/sdlc-pack/` tertanam agar memastikan file konfigurasi via glob sebelum `quick_outline` serta mengenali `vite.config.*` SvelteKit 3, menyelaraskan perintah Docker named volume + catatan bind-mount `chown 10001:10001` di seluruh dokumen EN/ID, serta menyertakan pembaruan NuGet (`Microsoft.NET.Test.Sdk` `17.14.2` CVE-2026-105544, `FluentValidation` `11.12.0`) & GitHub Actions (`700/700` tes lolos).'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.1.3',
 		version: 'v1.1.3',
 		date: '2026-12-27',
 		tests: '697/697',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.3`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.2...v1.1.3`,
 		compareLabel: 'v1.1.2...v1.1.3',

@@ -206,6 +206,7 @@ export interface AuditEntryDetailsDto {
 	rejectReason?: string | null;
 	command?: string | null;
 	rawBytes?: number | null;
+	isSpillRead?: boolean | null;
 }
 
 export interface AuditEntryDto {
@@ -243,6 +244,9 @@ export interface TokenSavingsSummaryDto {
 	savingsPercent: number;
 	estimatedTokensSaved: number;
 	byTool: TokenSavingsToolBreakdownDto[];
+	grossSavedBytes?: number;
+	spillReadBytes?: number;
+	spillReadCalls?: number;
 }
 
 export interface BootstrapStateDto {

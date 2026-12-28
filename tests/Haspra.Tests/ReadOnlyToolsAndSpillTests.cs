@@ -804,6 +804,33 @@ public sealed class ReadOnlyToolsAndSpillTests : IDisposable
         Assert.Equal(8, Encoding.UTF8.GetByteCount(truncated));
     }
 
+    [Fact]
+    public void TruncateHeadTailUtf8Safe_PreservesHeadAndTailSummary_WithinUtf8Budget_AndRuneSafe()
+    {
+        var lines = new List<string> { "HEADER: dotnet test Haspra.slnx" };
+        for (var i = 1; i <= 300; i++)
+        {
+            lines.Add($"[test-{i:000}] 🚀 verbose output payload line {new string('x', 40)}");
+        }
+        lines.Add("Test summary: total: 702; failed: 0; succeeded: 702; skipped: 0");
+        var fullLog = string.Join('\n', lines);
+
+        const int budget = 1024;
+        var truncated = SpillCacheStore.TruncateHeadTailUtf8Safe(fullLog, budget);
+
+        Assert.True(Encoding.UTF8.GetByteCount(truncated) <= budget,
+            $"Expected <= {budget} bytes, got {Encoding.UTF8.GetByteCount(truncated)}");
+        Assert.Contains("HEADER: dotnet test Haspra.slnx", truncated, StringComparison.Ordinal);
+        Assert.Contains("Test summary: total: 702; failed: 0; succeeded: 702; skipped: 0", truncated, StringComparison.Ordinal);
+        Assert.Contains("paginate spillId for full log", truncated, StringComparison.Ordinal);
+
+        // Verify pure multi-byte emoji string never splits UTF-16 surrogate pairs or UTF-8 bytes
+        var emojiWall = string.Concat(Enumerable.Repeat("🚀", 500));
+        var emojiTrunc = SpillCacheStore.TruncateHeadTailUtf8Safe(emojiWall, 256);
+        Assert.True(Encoding.UTF8.GetByteCount(emojiTrunc) <= 256);
+        Assert.All(emojiTrunc.EnumerateRunes(), r => Assert.True(Rune.IsValid(r.Value)));
+    }
+
 
     [Fact]
     public void NormalizeRgRelativeLine_NormalizesPathSeparators_WithoutCorruptingCodeBackslashes()

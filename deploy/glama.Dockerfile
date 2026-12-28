@@ -23,9 +23,15 @@ LABEL org.opencontainers.image.source="https://github.com/kevinap29/haspra" \
       org.opencontainers.image.description="Haspra — Local-First .NET 10 Workspace MCP Daemon with 5-Gate Security, Diff Approval, Built-In SDLC Pack & --stdio/HTTP Transport" \
       org.opencontainers.image.licenses="Apache-2.0" \
       io.modelcontextprotocol.server.name="io.github.kevinap29/haspra"
-RUN useradd --create-home --shell /usr/sbin/nologin haspra \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --system safe.directory '*' \
+    && groupadd --gid 10001 haspra \
+    && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin haspra \
     && mkdir -p /home/haspra/.config/haspra /home/haspra/.cache/haspra \
-    && chown -R haspra:haspra /home/haspra
+    && chown -R 10001:10001 /home/haspra
 WORKDIR /app
 COPY --from=dotnet-build /app/publish ./
 USER haspra

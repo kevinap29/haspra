@@ -1,0 +1,81 @@
+name: Docker Smoke Test
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'deploy/glama.Dockerfile'
+      - 'scripts/docker-smoke.sh'
+      - 'Haspra.slnx'
+      - 'Directory.Build.props'
+      - 'src/**'
+      - 'admin-ui/**'
+      - 'assets/**'
+      - 'docs/skills/**'
+      - '.github/workflows/docker-smoke.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'deploy/glama.Dockerfile'
+      - 'scripts/docker-smoke.sh'
+      - 'Haspra.slnx'
+      - 'Directory.Build.props'
+      - 'src/**'
+      - 'admin-ui/**'
+      - 'assets/**'
+      - 'docs/skills/**'
+      - '.github/workflows/docker-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-smoke-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  docker-smoke:
+    name: Build & Smoke Test OCI Container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (SHA-256 compatible)
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+          TARGET_REF: ${{ github.ref }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::${AUTH_HEADER}"
+          git init --object-format=sha256
+          git remote add origin "$REPO_URL"
+          if [ -n "$EXPECTED_SHA" ] && git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --depth 1 origin "$EXPECTED_SHA"; then
+            git checkout --detach FETCH_HEAD
+          else
+            git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+              fetch --no-tags --depth 1 origin "$TARGET_REF"
+            git checkout --detach FETCH_HEAD
+          fi
+          ACTUAL_SHA=$(git rev-parse HEAD | tr -d '\r')
+          echo "Checked out ${TARGET_REF} (${ACTUAL_SHA}, object-format=$(git rev-parse --show-object-format | tr -d '\r'))"
+          if [ -n "$EXPECTED_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::Checked out SHA ($ACTUAL_SHA) does not match github.sha ($EXPECTED_SHA)"
+            exit 1
+          fi
+
+      - name: Build local OCI image
+        run: |
+          docker build -f deploy/glama.Dockerfile -t haspra:smoke .
+
+      - name: Run container persistence & Git MCP --stdio smoke test
+        shell: bash
+        run: |
+          bash scripts/docker-smoke.sh haspra:smoke

@@ -1727,6 +1727,54 @@ public sealed class GuardrailAndProcessRunnerTests : IDisposable
 
     public void Dispose() => _fixture.Dispose();
 
+    [Fact]
+    public async Task ControlledProcessRunner_LongStdout_PreservesHeadAndTailSummaryWithinBudget()
+    {
+        var opts = Options.Create(new HaspraOptions
+        {
+            SpillCache = new SpillCacheOptions { MaxInlineBytes = 1024 }
+        });
+        var paths = new HaspraPathProvider(_fixture.DataDir);
+        var redactor = new OutputRedactor();
+        var spillStore = new SpillCacheStore(paths, redactor, opts, NullLogger<SpillCacheStore>.Instance);
+        var registry = new ActiveProcessRegistry(
+            new InlineProcessBroadcaster((_, _) => { }),
+            NullLogger<ActiveProcessRegistry>.Instance);
+        var runner = new ControlledProcessRunner(
+            opts,
+            new PlatformProcessGuardFactory(),
+            registry,
+            redactor,
+            spillStore,
+            NullLogger<ControlledProcessRunner>.Instance);
+
+        var scriptPath = Path.Combine(_fixture.WorkspaceDir, "emit-long-test-log.mjs");
+        await File.WriteAllTextAsync(scriptPath, """
+            console.log("BEGIN_SUITE_HEADER");
+            for (let i = 0; i < 200; i++) {
+              console.log(`line-${i}: ${"a".repeat(60)}`);
+            }
+            console.log("FINAL_SUMMARY: Passed=702 Failed=0");
+            """);
+
+        var res = await runner.ExecuteAsync(new ControlledProcessRequest(
+            RequestId: "req-head-tail-1",
+            WorkspaceAlias: "demo",
+            WorkingDirectory: _fixture.WorkspaceDir,
+            Executable: "node",
+            Arguments: [scriptPath],
+            CommandSummary: "node emit-long-test-log.mjs",
+            TimeoutSeconds: 15));
+
+        Assert.True(res.IsSuccess, res.Error?.Message);
+        var proc = res.Value!;
+        Assert.True(proc.Truncated);
+        Assert.False(string.IsNullOrWhiteSpace(proc.SpillId));
+        Assert.True(Encoding.UTF8.GetByteCount(proc.Stdout) + Encoding.UTF8.GetByteCount(proc.Stderr) <= 1024);
+        Assert.Contains("BEGIN_SUITE_HEADER", proc.Stdout, StringComparison.Ordinal);
+        Assert.Contains("FINAL_SUMMARY: Passed=702 Failed=0", proc.Stdout, StringComparison.Ordinal);
+    }
+
     private sealed record TestAuditRequest(string WorkspaceAlias) : IRequest<Result<string>>, IMcpToolRequest
     {
         public string ToolName => "test_audit_tool";

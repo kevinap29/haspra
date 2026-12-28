@@ -44,17 +44,18 @@ keywords:
 Selain binary native host, setiap rilis menerbitkan image OCI `--stdio` non-root ke GitHub Container Registry (`ghcr.io/kevinap29/haspra`) dari `deploy/glama.Dockerfile` beserta manifest root `server.json` (`io.github.kevinap29/haspra`):
 
 ```bash
-# Tarik dan jalankan image OCI --stdio terpin secara langsung
-docker pull ghcr.io/kevinap29/haspra:1.1.3
+# Tarik dan jalankan image OCI --stdio terpin dengan named volume persisten
+docker pull ghcr.io/kevinap29/haspra:1.1.4
 docker run -i --rm \
   -v haspra-data:/home/haspra/.config/haspra \
-  ghcr.io/kevinap29/haspra:1.1.3
+  -v /path/to/repo:/workspace:ro \
+  ghcr.io/kevinap29/haspra:1.1.4
 
 # Atau build lokal dari Dockerfile repositori
 docker build -f deploy/glama.Dockerfile -t haspra:local .
 ```
 
-> **Catatan:** Untuk menjembatani repositori lokal penuh di host (workspace Git lokal, WinExe `haspraw.exe`, dan Konsol Admin `http://127.0.0.1:5101`), gunakan installer native host (`install.ps1` / `install.sh`). Gunakan container OCI untuk inspeksi `--stdio` terisolasi, smoke check CI, atau lingkungan Official MCP Registry / Glama.
+> **Catatan:** Image OCI berjalan sebagai user non-root `haspra` terpin (`UID/GID 10001:10001`) dengan `git` minimal untuk `git_status_diff` dan deteksi protected branch Gate 2. Selalu utamakan Docker **named volume** (`-v haspra-data:/home/haspra/.config/haspra`) agar config/DB persisten saat container `--rm` dibuat ulang; jika memakai host bind mount Linux untuk `HASPRA_DATA_DIR`, siapkan ownership terlebih dulu (`chown -R 10001:10001 /host/haspra-data`). Untuk bridging repositori lokal penuh (SDK host, WinExe `haspraw.exe`, dan Konsol Admin `http://127.0.0.1:5101`), gunakan installer native host (`install.ps1` / `install.sh`).
 
 ## Built-In SDLC Pack, Bundel Kustom & Sinkronisasi Klien {#optional-sdlc-setup}
 

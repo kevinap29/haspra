@@ -52,8 +52,9 @@ public sealed class AuditBehavior<TRequest, TResponse>(
 
         var touchedSource = requestContext.AuditTouchedFiles ?? mcpRequest.TargetRelativePaths;
         var redactedSummary = outputRedactor.Redact(rawSummary);
+        var isSpillRead = requestContext.AuditIsSpillRead;
         var returnedBytes = Math.Max(0L, requestContext.AuditOutputBytes ?? 0L);
-        var rawBytes = Math.Max(returnedBytes, requestContext.AuditRawBytes ?? returnedBytes);
+        var rawBytes = isSpillRead ? 0L : Math.Max(returnedBytes, requestContext.AuditRawBytes ?? returnedBytes);
 
         var detailsDto = new AuditEntryDetailsDto(
             DecisionReason: outputRedactor.Redact(
@@ -61,10 +62,11 @@ public sealed class AuditBehavior<TRequest, TResponse>(
             TouchedFiles: touchedSource.Select(outputRedactor.Redact).ToArray(),
             OutputBytes: requestContext.AuditOutputBytes,
             OutputCapBytes: requestContext.AuditOutputCapBytes,
-            SpillId: requestContext.AuditSpillId,
+            SpillId: isSpillRead ? null : requestContext.AuditSpillId,
             RejectReason: requestContext.AuditRejectReason is null ? null : outputRedactor.Redact(requestContext.AuditRejectReason),
             Command: requestContext.AuditCommand is null ? null : outputRedactor.Redact(requestContext.AuditCommand),
-            RawBytes: rawBytes > 0 ? rawBytes : requestContext.AuditRawBytes);
+            RawBytes: isSpillRead ? 0L : (rawBytes > 0 ? rawBytes : requestContext.AuditRawBytes),
+            IsSpillRead: isSpillRead ? true : null);
 
         var detailsJson = outputRedactor.Redact(JsonSerializer.Serialize(detailsDto, JsonOptions));
 

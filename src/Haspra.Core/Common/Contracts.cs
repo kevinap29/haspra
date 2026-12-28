@@ -11,6 +11,7 @@ public interface IHaspraRequestContext
     long? AuditOutputBytes { get; set; }
     long? AuditOutputCapBytes { get; set; }
     string? AuditSpillId { get; set; }
+    bool AuditIsSpillRead { get; set; }
     string? AuditRejectReason { get; set; }
     string? AuditCommand { get; set; }
 }
@@ -26,6 +27,7 @@ public sealed class HaspraRequestContext : IHaspraRequestContext
     public long? AuditOutputBytes { get; set; }
     public long? AuditOutputCapBytes { get; set; }
     public string? AuditSpillId { get; set; }
+    public bool AuditIsSpillRead { get; set; }
     public string? AuditRejectReason { get; set; }
     public string? AuditCommand { get; set; }
 }
@@ -38,7 +40,8 @@ public sealed record AuditEntryDetailsDto(
     string? SpillId = null,
     string? RejectReason = null,
     string? Command = null,
-    long? RawBytes = null);
+    long? RawBytes = null,
+    bool? IsSpillRead = null);
 
 public sealed record AuditEntryDto(
     string Id,
@@ -852,7 +855,10 @@ public sealed record TokenSavingsSummaryDto(
     long SavedBytes,
     double SavingsPercent,
     long EstimatedTokensSaved,
-    IReadOnlyList<TokenSavingsToolBreakdownDto> ByTool);
+    IReadOnlyList<TokenSavingsToolBreakdownDto> ByTool,
+    long GrossSavedBytes = 0,
+    long SpillReadBytes = 0,
+    int SpillReadCalls = 0);
 
 public sealed record BootstrapStateDto(
     HostInfoDto Host,

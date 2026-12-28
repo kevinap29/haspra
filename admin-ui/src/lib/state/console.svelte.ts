@@ -909,23 +909,58 @@ export class AdminConsoleStore {
 				let nextTelemetry = this.state.telemetry ?? null;
 				if (!isDuplicate && nextTelemetry) {
 					const ret = Math.max(0, entry.details?.outputBytes ?? 0);
-					const raw = Math.max(ret, entry.details?.rawBytes ?? ret);
-					const hasSpill = Boolean(entry.details?.spillId);
-					const totalRaw = nextTelemetry.totalRawBytes + raw;
-					const totalReturned = nextTelemetry.totalReturnedBytes + ret;
-					const saved = Math.max(0, totalRaw - totalReturned);
-					const pct = totalRaw > 0 ? Math.round((saved * 1000) / totalRaw) / 10 : 0;
-					nextTelemetry = {
-						...nextTelemetry,
-						totalCalls: nextTelemetry.totalCalls + 1,
-						budgetedCalls: nextTelemetry.budgetedCalls + (raw > 0 || ret > 0 ? 1 : 0),
-						spillCount: nextTelemetry.spillCount + (hasSpill ? 1 : 0),
-						totalRawBytes: totalRaw,
-						totalReturnedBytes: totalReturned,
-						savedBytes: saved,
-						savingsPercent: pct,
-						estimatedTokensSaved: Math.floor(saved / 4)
-					};
+					const isSpillRead = Boolean(entry.details?.isSpillRead);
+					const prevSpillReadBytes = nextTelemetry.spillReadBytes ?? 0;
+					const prevSpillReadCalls = nextTelemetry.spillReadCalls ?? 0;
+					const prevGross =
+						nextTelemetry.grossSavedBytes ??
+						Math.max(
+							0,
+							nextTelemetry.totalRawBytes -
+								Math.max(0, nextTelemetry.totalReturnedBytes - prevSpillReadBytes)
+						);
+
+					if (isSpillRead) {
+						const totalRaw = nextTelemetry.totalRawBytes;
+						const totalReturned = nextTelemetry.totalReturnedBytes + ret;
+						const nextSpillReadBytes = prevSpillReadBytes + ret;
+						const saved = Math.max(0, prevGross - nextSpillReadBytes);
+						const pct = totalRaw > 0 ? Math.round((saved * 1000) / totalRaw) / 10 : 0;
+						nextTelemetry = {
+							...nextTelemetry,
+							totalCalls: nextTelemetry.totalCalls + 1,
+							budgetedCalls: nextTelemetry.budgetedCalls + (ret > 0 ? 1 : 0),
+							totalReturnedBytes: totalReturned,
+							savedBytes: saved,
+							savingsPercent: pct,
+							estimatedTokensSaved: Math.floor(saved / 4),
+							grossSavedBytes: prevGross,
+							spillReadBytes: nextSpillReadBytes,
+							spillReadCalls: prevSpillReadCalls + 1
+						};
+					} else {
+						const raw = Math.max(ret, entry.details?.rawBytes ?? ret);
+						const hasSpill = Boolean(entry.details?.spillId);
+						const totalRaw = nextTelemetry.totalRawBytes + raw;
+						const totalReturned = nextTelemetry.totalReturnedBytes + ret;
+						const nextGross = prevGross + Math.max(0, raw - ret);
+						const saved = Math.max(0, nextGross - prevSpillReadBytes);
+						const pct = totalRaw > 0 ? Math.round((saved * 1000) / totalRaw) / 10 : 0;
+						nextTelemetry = {
+							...nextTelemetry,
+							totalCalls: nextTelemetry.totalCalls + 1,
+							budgetedCalls: nextTelemetry.budgetedCalls + (raw > 0 || ret > 0 ? 1 : 0),
+							spillCount: nextTelemetry.spillCount + (hasSpill ? 1 : 0),
+							totalRawBytes: totalRaw,
+							totalReturnedBytes: totalReturned,
+							savedBytes: saved,
+							savingsPercent: pct,
+							estimatedTokensSaved: Math.floor(saved / 4),
+							grossSavedBytes: nextGross,
+							spillReadBytes: prevSpillReadBytes,
+							spillReadCalls: prevSpillReadCalls
+						};
+					}
 				}
 				this.state = { ...this.state, auditLogs: nextLogs, telemetry: nextTelemetry };
 				break;

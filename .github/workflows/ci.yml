@@ -40,9 +40,14 @@ jobs:
           echo "::add-mask::${AUTH_HEADER}"
           git init --object-format=sha256
           git remote add origin "$REPO_URL"
-          git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
-            fetch --no-tags --depth 1 origin "$TARGET_REF"
-          git checkout --detach FETCH_HEAD
+          if [ -n "$EXPECTED_SHA" ] && git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --depth 1 origin "$EXPECTED_SHA"; then
+            git checkout --detach FETCH_HEAD
+          else
+            git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+              fetch --no-tags --depth 1 origin "$TARGET_REF"
+            git checkout --detach FETCH_HEAD
+          fi
           ACTUAL_SHA=$(git rev-parse HEAD | tr -d '\r')
           echo "Checked out ${TARGET_REF} (${ACTUAL_SHA}, object-format=$(git rev-parse --show-object-format | tr -d '\r'))"
           if [ -n "$EXPECTED_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
@@ -118,9 +123,14 @@ jobs:
           echo "::add-mask::${AUTH_HEADER}"
           git init --object-format=sha256
           git remote add origin "$REPO_URL"
-          git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
-            fetch --no-tags --depth 1 origin "$TARGET_REF"
-          git checkout --detach FETCH_HEAD
+          if [ -n "$EXPECTED_SHA" ] && git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --depth 1 origin "$EXPECTED_SHA"; then
+            git checkout --detach FETCH_HEAD
+          else
+            git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+              fetch --no-tags --depth 1 origin "$TARGET_REF"
+            git checkout --detach FETCH_HEAD
+          fi
           ACTUAL_SHA=$(git rev-parse HEAD | tr -d '\r')
           echo "Checked out ${TARGET_REF} (${ACTUAL_SHA}, object-format=$(git rev-parse --show-object-format | tr -d '\r'))"
           if [ -n "$EXPECTED_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
@@ -169,9 +179,14 @@ jobs:
           echo "::add-mask::${AUTH_HEADER}"
           git init --object-format=sha256
           git remote add origin "$REPO_URL"
-          git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
-            fetch --no-tags --depth 1 origin "$TARGET_REF"
-          git checkout --detach FETCH_HEAD
+          if [ -n "$EXPECTED_SHA" ] && git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --no-tags --depth 1 origin "$EXPECTED_SHA"; then
+            git checkout --detach FETCH_HEAD
+          else
+            git -c "http.${SERVER_URL}/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+              fetch --no-tags --depth 1 origin "$TARGET_REF"
+            git checkout --detach FETCH_HEAD
+          fi
           ACTUAL_SHA=$(git rev-parse HEAD | tr -d '\r')
           echo "Checked out ${TARGET_REF} (${ACTUAL_SHA}, object-format=$(git rev-parse --show-object-format | tr -d '\r'))"
           if [ -n "$EXPECTED_SHA" ] && [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then

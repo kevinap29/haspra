@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -92,6 +93,68 @@ public sealed partial class SpillCacheStore(
             return sb.ToString(0, lastNewlineLen).TrimEnd('\r', '\n');
 
         return sb.ToString();
+    }
+
+    public static string TruncateHeadTailUtf8Safe(string text, int maxBytes, double tailRatio = 0.65)
+    {
+        if (maxBytes <= 0 || string.IsNullOrEmpty(text)) return string.Empty;
+
+        var totalBytes = Encoding.UTF8.GetByteCount(text);
+        if (totalBytes <= maxBytes) return text;
+
+        var clampedRatio = Math.Clamp(tailRatio, 0.1, 0.9);
+        var probeMarker = $"\n... [truncated {totalBytes} bytes; paginate spillId for full log] ...\n";
+        var markerBudget = Encoding.UTF8.GetByteCount(probeMarker);
+        if (maxBytes <= markerBudget + 32)
+        {
+            return TruncateUtf8Safe(text, maxBytes);
+        }
+
+        var contentBudget = maxBytes - markerBudget;
+        var tailBudget = (int)Math.Round(contentBudget * clampedRatio);
+        var headBudget = Math.Max(0, contentBudget - tailBudget);
+
+        var headText = TruncateUtf8Safe(text, headBudget);
+
+        var span = text.AsSpan();
+        var tailStartIdx = span.Length;
+        var tailUsedBytes = 0;
+        var idx = span.Length;
+        while (idx > 0)
+        {
+            var status = Rune.DecodeLastFromUtf16(span[..idx], out var rune, out var charsConsumed);
+            if (charsConsumed <= 0) break;
+            var runeBytes = status == OperationStatus.Done ? rune.Utf8SequenceLength : 3;
+            if (tailUsedBytes + runeBytes > tailBudget) break;
+            tailUsedBytes += runeBytes;
+            idx -= charsConsumed;
+            tailStartIdx = idx;
+        }
+
+        var tailSpan = span[tailStartIdx..];
+        var firstNewline = tailSpan.IndexOf('\n');
+        if (firstNewline >= 0 && firstNewline <= tailSpan.Length / 2 && firstNewline + 1 < tailSpan.Length)
+        {
+            tailSpan = tailSpan[(firstNewline + 1)..];
+        }
+
+        var tailText = tailSpan.ToString().TrimStart('\r', '\n');
+        if (headText.Length + tailText.Length >= text.Length)
+        {
+            return TruncateUtf8Safe(text, maxBytes);
+        }
+
+        var keptBytes = Encoding.UTF8.GetByteCount(headText) + Encoding.UTF8.GetByteCount(tailText);
+        var omittedBytes = Math.Max(0, totalBytes - keptBytes);
+        var marker = $"\n... [truncated {omittedBytes} bytes; paginate spillId for full log] ...\n";
+
+        var combined = string.Concat(headText, marker, tailText);
+        if (Encoding.UTF8.GetByteCount(combined) > maxBytes)
+        {
+            return TruncateUtf8Safe(combined, maxBytes);
+        }
+
+        return combined;
     }
 
     private async Task<string> WriteSpillFileAsync(string content, CancellationToken ct)
