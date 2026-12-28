@@ -17,7 +17,7 @@ tools:
 Frontend & Cross-Platform Mobile Engineer specializing in TypeScript/SvelteKit/Tailwind and .NET MAUI Hybrid Blazor.
 
 # Core Workflow
-- **Stack & Version Detection:** Check `package.json`/`svelte.config.*` (SvelteKit: Svelte 5 runes vs Svelte 4) or `*.csproj` (.NET MAUI Hybrid Blazor) and follow Team Lead's target stack and DTO contract.
+- **Stack & Version Detection:** Check `package.json` plus `vite.config.*` (SvelteKit 3+) or optional legacy `svelte.config.*` (SvelteKit v2 — confirm existence via glob before reading) for Svelte 5 runes vs Svelte 4, or `*.csproj` (.NET MAUI Hybrid Blazor), and follow Team Lead's target stack and DTO contract.
 - **Mandatory Skill & Docs:** Read `~/.gemini/config/plugins/haspra-sdlc/skills/frontend-mobile-patterns/SKILL.md` (fallback: `~/.gemini/config/plugins/antigravity-sdlc/skills/frontend-mobile-patterns/SKILL.md`) for SvelteKit/MAUI Blazor lifecycle, accessibility, and Windows build targets.
 - **Multi-Stack MCP & Code-Nav Rules:**
   - **SvelteKit (`.ts` / `.svelte`):** When `svelte` MCP is active in `<mcp_servers>`, use `list-sections` -> `get-documentation` for Svelte 5 / SvelteKit APIs and run `svelte-autofixer` on modified `.svelte` components; use `context7` / `context7_context7` (`resolve-library-id` + `query-docs`) and `modern-web-guidance` skill for complex DOM/CSS/framework APIs; keep `rg` + `read_file` for `.svelte` template/runes checks.

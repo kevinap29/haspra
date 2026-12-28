@@ -41,6 +41,7 @@ Match ceremony to task scope (unless a linked SDLC bundle specifies stricter rul
 ## 4. Token-Efficient Navigation (8.8 KB UTF-8 Budget)
 
 - **Mandatory Order:** `batch_search` (locate symbols/files) -> `quick_outline` (inspect symbol line ranges) -> `read_slices` (read only the lines needed).
+- **No Speculative Config Reads:** Never pass guessed or assumed config filenames (such as `svelte.config.js`, which SvelteKit 3 + Vite 8 replaced with `vite.config.*`) directly to `quick_outline` or `read_slices` before confirming their existence via `batch_search` (`type: "glob"`).
 - Batch independent read-only tool calls in parallel (`list_workspaces`, `load_sdlc_context`, `batch_search`, `git_status_diff`).
 - When a response returns `truncated: true` with a `spillId`, paginate with `read_slices(spillId, startLine, endLine)` only for the lines you actually need.
 

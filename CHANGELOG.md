@@ -5,6 +5,21 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.4] - 2026-12-28
+
+### Added
+- **Head+Tail Inline Truncation for `run_checks` (`SpillCacheStore`, `ControlledProcessRunner`, `NativeVerifyGateRunner`):** Added UTF-8 & `Rune`-boundary-safe, newline-aligned `TruncateHeadTailUtf8Safe(text, maxBytes, tailRatio = 0.65)` and wired it into `stdout` inline budgeting across `ControlledProcessRunner` and `NativeVerifyGateRunner` so final test summaries (`Passed/Failed/Total`) stay visible inline while preserving `stderr` reservation and full `spillId` pagination.
+- **Automated Docker OCI Smoke CI (`scripts/docker-smoke.sh`, `.github/workflows/docker-smoke.yml`, `release.yml`):** Added a native Docker Engine smoke test verifying pinned non-root UID/GID `10001:10001`, minimal `git` availability, named-volume persistence across ephemeral container recreation (`config.json`, `haspra.db` `0600`), and live `--stdio` MCP `list_workspaces` (`isOnProtectedBranch: true`) + `git_status_diff` against a mounted Git repo; gated `publish-docker` in `release.yml` with the same single-build smoke check before pushing to GHCR.
+
+### Fixed
+- **Accurate Net Token-Savings Telemetry & Anti-Double-Counting (`ReadSlicesSlice`, `AuditBehavior`, `AuditSlices`, Admin UI `:5101`):** Tagged `read_slices(spillId)` pagination audits with `isSpillRead: true` (`rawBytes: 0`, `spillId: null`) without SQLite schema changes; updated `TokenSavingsAggregator.ComputeAsync` and live SSE updates in `admin-ui` (`console.svelte.ts`, `TokenSavingsCard.svelte`) to deduct spill read-back bytes from gross withheld savings (`NetSavedBytes = Max(0, GrossSavedBytes - SpillReadBytes)`) and prevent `SpillCount` / `TotalRawBytes` inflation, exposing optional `grossSavedBytes`, `spillReadBytes`, and `spillReadCalls` fields.
+- **SHA-256 GitHub Actions Exact-SHA Checkout (`ci.yml`, `codeql.yml`, `pages.yml`, `release.yml`, `docker-smoke.yml`):** Standardized all workflows to fetch exact `$EXPECTED_SHA` first (with `$TARGET_REF` fallback), eliminating false SHA-mismatch failures during rapid consecutive merges to `main`.
+- **Docker Container Git & `GitContextService` Resilience (`deploy/glama.Dockerfile`, `GitContextService.cs`):** Installed minimal `git` (`--no-install-recommends`), configured container-scoped `safe.directory '*'`, pinned non-root `haspra` to `10001:10001`, and caught `Win32Exception` when `git` is absent from host `PATH`.
+
+### Changed
+- **SvelteKit 3 & Anti-Speculative Navigation Guard (`docs/skills/haspra-workspace-lead.md`, `assets/sdlc-pack/`):** Added explicit rules to verify config filenames via `batch_search` glob before calling `quick_outline`/`read_slices` and updated embedded SDLC agents/skills to recognize SvelteKit 3 `vite.config.*` alongside optional legacy `svelte.config.*`.
+- **Docker Docs Parity & Bundled Dependency Updates:** Synced persistent named-volume (`-v haspra-data:/home/haspra/.config/haspra`) examples and Linux `chown 10001:10001` bind-mount notes across landing page, `README*.md`, and bilingual docs; includes `FluentValidation` `11.12.0`, `Microsoft.NET.Test.Sdk` `17.14.2` (CVE-2026-105544), `xunit.runner.visualstudio` `3.1.5`, `server.json` `<= 100` char schema guard test, and GitHub Actions updates (**700/700** automated tests passing).
+
 ## [1.1.3] - 2026-12-27
 
 ### Added
@@ -200,6 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.1.4]: https://github.com/kevinap29/haspra/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/kevinap29/haspra/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/kevinap29/haspra/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/kevinap29/haspra/compare/v1.1.0...v1.1.1

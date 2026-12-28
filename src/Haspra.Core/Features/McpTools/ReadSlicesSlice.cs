@@ -117,10 +117,12 @@ public sealed class ReadSlicesHandler(
 
             if (requestContext is not null)
             {
-                requestContext.AuditRawBytes = totalBytes;
+                requestContext.AuditIsSpillRead = true;
+                requestContext.AuditRawBytes = 0;
                 requestContext.AuditOutputBytes = Encoding.UTF8.GetByteCount(inlineContent);
                 requestContext.AuditOutputCapBytes = maxInlineBytes;
-                requestContext.AuditSpillId = slice.SpillId;
+                requestContext.AuditSpillId = null;
+                requestContext.AuditTouchedFiles = [$"spill:{slice.SpillId}"];
             }
 
             return Result<ReadSlicesOutput>.Success(new ReadSlicesOutput(

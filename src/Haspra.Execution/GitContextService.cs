@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 using Haspra.Core.Common;
@@ -218,8 +219,18 @@ public sealed class GitContextService(
         ProcessEnvironmentSanitizer.Sanitize(psi);
         foreach (var arg in BuildSafeGitArguments(arguments)) psi.ArgumentList.Add(arg);
 
-        using var proc = Process.Start(psi);
+        Process? proc;
+        try
+        {
+            proc = Process.Start(psi);
+        }
+        catch (Win32Exception)
+        {
+            return (-1, string.Empty, "git executable was not found on PATH.");
+        }
+
         if (proc is null) return (-1, string.Empty, "Failed to start git process.");
+        using var _ = proc;
 
         proc.StandardInput.Close();
 

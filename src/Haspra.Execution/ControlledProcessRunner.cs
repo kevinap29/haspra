@@ -413,7 +413,7 @@ public sealed class ControlledProcessRunner : IControlledProcessRunner
         var stdoutCap = Math.Max(0, maxInlineBytes - stderrCap);
 
         var trimmedStdout = stdoutBytes > stdoutCap
-            ? SpillCacheStore.TruncateUtf8Safe(stdout, stdoutCap)
+            ? SpillCacheStore.TruncateHeadTailUtf8Safe(stdout, stdoutCap)
             : stdout;
         var usedStdout = Encoding.UTF8.GetByteCount(trimmedStdout);
         var remainingForStderr = Math.Max(0, maxInlineBytes - usedStdout);

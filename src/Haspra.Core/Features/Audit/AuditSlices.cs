@@ -181,23 +181,48 @@ internal static class TokenSavingsAggregator
         var totalSpills = 0;
         long totalRaw = 0;
         long totalReturned = 0;
+        long grossSavedBytes = 0;
+        long spillReadBytes = 0;
+        var spillReadCalls = 0;
 
         var byTool = new Dictionary<string, (int Calls, long Raw, long Returned, int Spills)>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var r in rows)
         {
-            var raw = Math.Max(0L, r.RawBytes);
             var ret = Math.Max(0L, r.ReturnedBytes);
+            var detailsJson = r.DetailsJson ?? string.Empty;
+            var isSpillRead =
+                detailsJson.Contains("\"isSpillRead\":true", StringComparison.Ordinal) ||
+                (string.Equals(r.Tool, "read_slices", StringComparison.OrdinalIgnoreCase) &&
+                 detailsJson.Contains("\"spill:sp_", StringComparison.Ordinal));
+
+            if (isSpillRead)
+            {
+                spillReadCalls++;
+                if (ret > 0)
+                {
+                    budgetedCalls++;
+                    spillReadBytes += ret;
+                    totalReturned += ret;
+                }
+
+                byTool.TryGetValue(r.Tool, out var curSpillRead);
+                byTool[r.Tool] = (curSpillRead.Calls + 1, curSpillRead.Raw, curSpillRead.Returned + ret, curSpillRead.Spills);
+                continue;
+            }
+
+            var raw = Math.Max(0L, r.RawBytes);
             if (raw < ret) raw = ret;
 
-            var hasSpill = !string.IsNullOrEmpty(r.DetailsJson) &&
-                           r.DetailsJson.Contains("\"spillId\":\"sp_", StringComparison.Ordinal);
+            var hasSpill = !string.IsNullOrEmpty(detailsJson) &&
+                           detailsJson.Contains("\"spillId\":\"sp_", StringComparison.Ordinal);
 
             if (raw > 0 || ret > 0)
             {
                 budgetedCalls++;
                 totalRaw += raw;
                 totalReturned += ret;
+                grossSavedBytes += raw - ret;
             }
 
             if (hasSpill)
@@ -212,7 +237,7 @@ internal static class TokenSavingsAggregator
             }
         }
 
-        var savedBytes = Math.Max(0L, totalRaw - totalReturned);
+        var savedBytes = Math.Max(0L, grossSavedBytes - spillReadBytes);
         var savingsPercent = totalRaw > 0 ? Math.Round(savedBytes * 100.0 / totalRaw, 1) : 0.0;
         var estTokensSaved = savedBytes / 4L;
 
@@ -244,7 +269,10 @@ internal static class TokenSavingsAggregator
             SavedBytes: savedBytes,
             SavingsPercent: savingsPercent,
             EstimatedTokensSaved: estTokensSaved,
-            ByTool: breakdown);
+            ByTool: breakdown,
+            GrossSavedBytes: grossSavedBytes,
+            SpillReadBytes: spillReadBytes,
+            SpillReadCalls: spillReadCalls);
     }
 }
 

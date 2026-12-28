@@ -44,17 +44,18 @@ keywords:
 Alongside native host binaries, every release publishes a non-root `--stdio` OCI image to GitHub Container Registry (`ghcr.io/kevinap29/haspra`) backed by `deploy/glama.Dockerfile` and the root `server.json` manifest (`io.github.kevinap29/haspra`):
 
 ```bash
-# Pull and run the pinned OCI --stdio image directly
-docker pull ghcr.io/kevinap29/haspra:1.1.3
+# Pull and run the pinned OCI --stdio image directly with persistent named volume
+docker pull ghcr.io/kevinap29/haspra:1.1.4
 docker run -i --rm \
   -v haspra-data:/home/haspra/.config/haspra \
-  ghcr.io/kevinap29/haspra:1.1.3
+  -v /path/to/repo:/workspace:ro \
+  ghcr.io/kevinap29/haspra:1.1.4
 
 # Or build locally from the repository Dockerfile
 docker build -f deploy/glama.Dockerfile -t haspra:local .
 ```
 
-> **Note:** For full local repository bridging (host Git workspaces, native WinExe `haspraw.exe`, and `http://127.0.0.1:5101` Admin Console), prefer the native host installers (`install.ps1` / `install.sh`). Use the OCI container for sandboxed `--stdio` inspection, CI smoke checks, or Official MCP Registry / Glama environments.
+> **Note:** The OCI image runs as pinned non-root user `haspra` (`UID/GID 10001:10001`) with minimal `git` installed for `git_status_diff` and Gate 2 protected-branch detection. Always prefer a Docker **named volume** (`-v haspra-data:/home/haspra/.config/haspra`) so config/DB persist across `--rm` restarts; if you use a Linux host bind mount for `HASPRA_DATA_DIR`, pre-assign ownership (`chown -R 10001:10001 /host/haspra-data`). For full local repository bridging (host SDKs, native WinExe `haspraw.exe`, and `http://127.0.0.1:5101` Admin Console), prefer the native host installers (`install.ps1` / `install.sh`).
 
 ## Built-In SDLC Pack, Custom Bundle & Client Sync {#optional-sdlc-setup}
 

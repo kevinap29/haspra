@@ -83,8 +83,8 @@ haspra clients sync --targets detected --dry-run
 haspra --stdio
 
 # Opsional: jalankan container OCI --stdio resmi dari GHCR (Official MCP Registry: io.github.kevinap29/haspra)
-docker pull ghcr.io/kevinap29/haspra:1.1.3
-docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.3
+docker pull ghcr.io/kevinap29/haspra:1.1.4
+docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.4
 ```
 
 Lalu buka **`http://127.0.0.1:5101`** secara lokal (atau lewat `ssh -N -L 5101:127.0.0.1:5101 user@vps`), pantau telemetri **Token Savings (30d)** secara live, klik **`Alerts: OFF` → `Alerts: ON`** untuk mengaktifkan notifikasi desktop approval, hubungkan klien MCP Anda, dan opsional klik **`Copy Skill`** di kartu **Gemini Web OAuth 2.1 Connector** untuk memasang skill bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) di Gemini Web.

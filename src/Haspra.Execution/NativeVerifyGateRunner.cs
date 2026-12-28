@@ -447,7 +447,7 @@ public sealed partial class NativeVerifyGateRunner(
 
             var stderrCap = redactedStderr.Length == 0 ? 0 : Math.Min(Encoding.UTF8.GetByteCount(redactedStderr), Math.Max(1024, maxInlineBytes / 3));
             var stdoutCap = Math.Max(0, maxInlineBytes - stderrCap);
-            redactedStdout = SpillCacheStore.TruncateUtf8Safe(redactedStdout, stdoutCap);
+            redactedStdout = SpillCacheStore.TruncateHeadTailUtf8Safe(redactedStdout, stdoutCap);
             redactedStderr = SpillCacheStore.TruncateUtf8Safe(redactedStderr, Math.Max(0, maxInlineBytes - Encoding.UTF8.GetByteCount(redactedStdout)));
         }
 
