@@ -82,7 +82,10 @@ haspra token rotate --mode grace_10m|revoke_now
   "allowedAdminHosts": ["127.0.0.1:5101", "localhost:5101", "[::1]:5101"],
   "trustCloudflareHeaders": true,
   "sdlcBundlePath": null,
+  "useBuiltInSdlcPack": true,
   "approvalTimeoutSeconds": 75,
+  "sessionRuleTtlMinutes": 60,
+  "autoApproveFullTtlMinutes": 30,
   "oauth": {
     "accessTokenTtlHours": 24,
     "refreshTokenTtlDays": 30,

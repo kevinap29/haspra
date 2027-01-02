@@ -194,7 +194,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Semantic Versioning releases, security hardening patches, and cross-platform packaging updates for the local workspace MCP daemon.',
 		changelogGithubReleases: 'GitHub Releases',
-		changelogTestsPassing: '705/705 Tests Passing',
+		changelogTestsPassing: '706/706 Tests Passing',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'All',
 		changelogCatSecurity: 'Security',
@@ -309,7 +309,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Rilis Semantic Versioning, patch penguatan keamanan, serta pembaruan paket lintas platform untuk daemon MCP workspace lokal.',
 		changelogGithubReleases: 'Rilis GitHub',
-		changelogTestsPassing: '705/705 Tes Lolos',
+		changelogTestsPassing: '706/706 Tes Lolos',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'Semua',
 		changelogCatSecurity: 'Keamanan',
@@ -365,8 +365,8 @@ export const GATES_DATA: GateItem[] = [
 		tone: 'pill-rose',
 		title: { en: 'Path, Symlink & Secret Guard', id: 'Penjaga Path, Symlink & Rahasia' },
 		text: {
-			en: 'Canonical boundary validation blocking symlinks, Windows ADS & 8.3 short paths, absolute .git/** lock, Hard Secret Denylist, nested .gitignore, and fail-closed sdlc-guardrails.mjs.',
-			id: 'Validasi batas path kanonikal yang memblokir symlink, Windows ADS & 8.3, kunci absolut .git/**, Hard Secret Denylist, .gitignore bertingkat, dan sdlc-guardrails.mjs fail-closed.'
+			en: 'Canonical boundary validation blocking symlinks, Windows ADS & 8.3 short paths, absolute .git/** lock, Hard Secret Denylist, nested .gitignore, and native C# BuiltInSdlcGuardrailEvaluator (zero Node.js) or optional custom sdlc-guardrails.mjs.',
+			id: 'Validasi batas path kanonikal yang memblokir symlink, Windows ADS & 8.3, kunci absolut .git/**, Hard Secret Denylist, .gitignore bertingkat, serta BuiltInSdlcGuardrailEvaluator C# native (tanpa Node.js) atau sdlc-guardrails.mjs kustom opsional.'
 		}
 	},
 	{

@@ -56,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/insta
 ```bash
 haspra setup
 ```
-Mengatur domain HTTPS publik (`PublicMcpUrl`, `AllowedHosts`), mode proxy/tunnel (mendeteksi `~/.cloudflared/<uuid>.json` otomatis & membuat `~/.cloudflared/config.yml`), workspace awal opsional, **SDLC Guardrail Bundle** lokal opsional (mendukung repo pendamping [antigravity-custom-agents](https://github.com/kevinap29/antigravity-custom-agents) lewat deteksi otomatis `"~/.gemini"`, folder/clone custom lewat `--sdlc-bundle`, atau mode `SilentSkip`), serta mencetak sekali tampil `OAuth Client ID`, `OAuth Client Secret`, dan `Static Bearer PAT`.
+Mengatur domain HTTPS publik (`PublicMcpUrl`, `AllowedHosts`), mode proxy/tunnel (mendeteksi `~/.cloudflared/<uuid>.json` otomatis & membuat `~/.cloudflared/config.yml`), workspace awal opsional, mode **SDLC Pack** (instalasi baru default ke **Built-In Embedded SDLC Pack** — tanpa Node.js; override lewat `--sdlc-bundle builtin|none|<path>` untuk bundel kustom / `~/.gemini` atau `SilentSkip`), serta mencetak sekali tampil `OAuth Client ID`, `OAuth Client Secret`, dan `Static Bearer PAT`.
 
 ### 3. Jalankan Sebagai Layanan Latar Belakang
 
@@ -83,8 +83,8 @@ haspra clients sync --targets detected --dry-run
 haspra --stdio
 
 # Opsional: jalankan container OCI --stdio resmi dari GHCR (Official MCP Registry: io.github.kevinap29/haspra)
-docker pull ghcr.io/kevinap29/haspra:1.1.5
-docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.5
+docker pull ghcr.io/kevinap29/haspra:1.1.6
+docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.6
 ```
 
 Lalu buka **`http://127.0.0.1:5101`** secara lokal (atau lewat `ssh -N -L 5101:127.0.0.1:5101 user@vps`), pantau telemetri **Token Savings (30d)** secara live, klik **`Alerts: OFF` → `Alerts: ON`** untuk mengaktifkan notifikasi desktop approval, hubungkan klien MCP Anda, dan opsional klik **`Copy Skill`** di kartu **Gemini Web OAuth 2.1 Connector** untuk memasang skill bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) di Gemini Web.

@@ -5,6 +5,23 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.6] - 2027-01-02
+
+### Added
+- **Memory MCP Lookup & Phase 5 Release/Changelog Gates (`assets/sdlc-pack/`, `docs/skills/haspra-workspace-lead.md`, `AGENTS.md`):**
+  - Added canonical `repo_name` resolution precedence (`Vaultra Memory (repo_name)` in `AGENTS.md` -> `@Haspra` workspace alias / Git remote slug; dogfooded in Haspra's own `AGENTS.md`).
+  - Added semantic-only Qdrant anti-miss query guidance (`min_score: 0.60` / `memory_list(repo_name, limit: 10)`) in Phase 0 and proactive Phase 5 `CHANGELOG.md` + version-manifest parity checking (including `pack.manifest.json` `packVersion`).
+- **v1.1.6 SDLC Pack Dual-Mode & Parity Regression Test (`EmbeddedSdlcPackAndGuardrailTests.cs`):** Added automated assertions verifying P1–P7 fixes and dual-mode `haspra-sdlc` + `load_sdlc_context` references (**706/706** Release tests passing).
+
+### Changed
+- **Dual-Mode Built-In SDLC Pack & Contradiction Cleanup (`assets/sdlc-pack/`):**
+  - Reconciled `qa-auditor.md` so `agy-fast` mutations/`run_checks` remain forbidden while Haspra MCP `run_checks(preset: "verify_gate")` is explicitly permitted when running via Haspra MCP.
+  - Aligned all 9 plugin-path SDLC files to **dual-mode** (`~/.gemini/config/plugins/haspra-sdlc/...` locally via `haspra clients sync` or `load_sdlc_context(category, name)` over Haspra MCP, keeping `agy-fast`/`rtk` optional/Silent Skip and legacy `antigravity-sdlc` fallback).
+  - Updated `ui-prototyper.md` (removed unallowlisted `npx -y modern-web-guidance@latest` from Gate 2 MCP flow), `team-lead.md` (`### Memory MCP Sync`), `TEAM_LEAD_OPTIONAL_GATES.md` (Built-In Pack 11 agents/5 skills wording, IDE-optional `call_mcp_tool`/schema-file hints), `ENGINEERING_RULES.md` (added `production` protected branch), and `frontend-mobile-patterns/SKILL.md` (Microsoft Learn Docs MCP parity for MAUI/Blazor).
+- **Admin UI (`:5101`), Bilingual Website, README & Internal Docs Sync:**
+  - Updated `ApprovalQueue.svelte` (conditional `Guardrail (Native C#):` vs `sdlc-guardrails.mjs:` label using `host.sdlcGuardrailStatus` with zero backend DTO change), `App.svelte` (explicit `SilentSkip` status bar branch), and `SdlcBundleModal.svelte` (generalized custom local bundle copy/placeholder).
+  - Updated `website/` Gate 2 EN/ID cards, `cli-troubleshooting.md` example `config.json` (`useBuiltInSdlcPack`, `sessionRuleTtlMinutes`, `autoApproveFullTtlMinutes`), `admin-dashboard.md` keywords (removed stale `antigravity-custom-agents`), removed unused `EXTERNAL_LINKS.companionAgents`, synced `demo.html` mock state to `BuiltIn` / `v1.1.6`, added archival banner to `docs/Haspra Prototype Documentation.md`, and synced `README*.md`, `docs/Haspra Specification.md`, and `docs/{en,id}/installation-and-usage.md` with Built-In Pack defaults and `v1.1.6` Docker tags.
+
 ## [1.1.5] - 2027-01-01
 
 ### Added
@@ -231,6 +248,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.1.6]: https://github.com/kevinap29/haspra/compare/v1.1.5...v1.1.6
 [1.1.5]: https://github.com/kevinap29/haspra/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/kevinap29/haspra/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/kevinap29/haspra/compare/v1.1.2...v1.1.3

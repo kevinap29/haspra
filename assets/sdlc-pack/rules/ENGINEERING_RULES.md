@@ -1,7 +1,7 @@
 # SDLC Engineering Rules
 
 - **DB-First Mandatory:** No Migration-First/Code-First (`dotnet ef migrations`, `dotnet ef database update`), no direct DB CLI execution (`sqlcmd`, `Invoke-Sqlcmd`, `sqlite3`, `psql`, `mysql`, `sqlpackage`), and use LINQ/EF when already present (no raw SQL template strings). *(Third-party repo opt-out via `.antigravity-sdlc.json` `"preset": "db-first-strict" | "code-first" | "third-party-relaxed"` or explicit keys `allowEfMigrations`, `allowDirectDbCli`, or `<!-- antigravity-sdlc: ... -->` in `AGENTS.md`; strict defaults when absent.)*
-- **Git Branching & Safety (Non-Overridable):** Never push directly to `main`, `master`, or `develop`, and never run `git commit`, `git push --force`, `git reset --hard`, or `git clean -fd` autonomously; always work on feature branches and open a PR.
+- **Git Branching & Safety (Non-Overridable):** Never push directly to `main`, `master`, `production`, or `develop`, and never run `git commit`, `git push --force`, `git reset --hard`, or `git clean -fd` autonomously; always work on feature branches and open a PR.
 - **Token Efficiency:** Read only task-relevant files; avoid full-repo scans unless necessary.
 - **DRY & Reuse:** Check existing helpers, validators, or queries before adding new ones.
 - **Zero Regression:** Preserve existing contracts and run relevant test suites before finishing.

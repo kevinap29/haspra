@@ -32,7 +32,6 @@ keywords:
   - sdlc
   - ssh
   - ndjson
-  - antigravity-custom-agents
 ---
 
 <script>

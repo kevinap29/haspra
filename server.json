@@ -3,7 +3,7 @@
   "name": "io.github.kevinap29/haspra",
   "title": "Haspra MCP",
   "description": "Local-first .NET 10 workspace MCP bridge with 5-gate security, diff approval, and 8 code tools.",
-  "version": "1.1.5",
+  "version": "1.1.6",
   "websiteUrl": "https://kevinap29.github.io/haspra/",
   "repository": {
     "url": "https://github.com/kevinap29/haspra",
@@ -24,7 +24,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/kevinap29/haspra:1.1.5",
+      "identifier": "ghcr.io/kevinap29/haspra:1.1.6",
       "transport": {
         "type": "stdio"
       },

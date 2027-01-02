@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.1.5';
+export const APP_VERSION = 'v1.1.6';
 
 export const SITE_ORIGIN = 'https://kevinap29.github.io';
 export const SITE_BASE_URL = 'https://kevinap29.github.io/haspra';
@@ -12,7 +12,6 @@ export const EXTERNAL_LINKS = {
 	glama: 'https://glama.ai/mcp/servers/kevinap29/haspra',
 	vaultra: 'https://kevinap29.github.io/vaultra',
 	muara: 'https://github.com/kevinap29/muara',
-	companionAgents: 'https://github.com/kevinap29/antigravity-custom-agents',
 	kofi: 'https://ko-fi.com/kevinap29',
 	trakteer: 'https://trakteer.id/kevinap29',
 	mainapidev: 'https://mainapidev.web.id',
@@ -22,7 +21,7 @@ export const EXTERNAL_LINKS = {
 export const INSTALL_CMDS = {
 	win: 'irm https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.ps1 | iex',
 	unix: 'curl -fsSL https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.sh | bash',
-	docker: 'docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.5',
+	docker: 'docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.6',
 	stdio: 'haspra --stdio'
 } as const;
 
