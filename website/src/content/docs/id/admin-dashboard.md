@@ -46,12 +46,13 @@ Setiap panggilan mutasi `apply_edits`, cek CLI `run_checks`, atau persetujuan OA
 - **Desktop Alerts:** Klik **Alerts: OFF** → **Alerts: ON** di bilah atas untuk mengaktifkan notifikasi desktop native dan badge tab `(N)` setiap kali ada permintaan approval baru.
 - **Pintasan Keyboard (kartu approval teratas):** Tekan `A` untuk **Approve Once**, `S` untuk **Approve for Session** (bila tersedia), atau `R` untuk **Reject** beserta catatan koreksi opsional.
 - **Proses Aktif & Force-Stop:** Cek CLI yang sedang berjalan menampilkan tail log secara langsung di panel kanan lengkap dengan tombol **Force-Stop** satu klik (`WindowsJobObject` / terminasi grup proses POSIX).
+- **Badge Anti-Slop Pra-Disk:** Sebelum penulisan ke disk, `AtomicEditEngine.PrepareAsync` memindai baris tambahan di memori (dengan snippet ter-redaksi) dan menampilkan temuan `ERROR` (`chat-leftover`, `truncation-placeholder`, `broken-empty-link`, `local-file-uri`) maupun `WARNING` langsung di kartu approval tanpa `{@html}`.
 - **Telemetri Token Savings (30d) (`GET /admin/api/telemetry`):** Didukung SQLite skema v2 (`raw_bytes` vs `returned_bytes`), kartu SSE live **Token Savings** melacak jumlah panggilan, jumlah spill, byte yang dihemat, dan estimasi penghematan token pada seluruh tool ber-budget 8,8 KB.
 
 ## Mode Auto-Approve, Manifest Berisiko Tinggi & Kill Switch {#auto-approve-controls}
 
 - **Auto-Approve Global (`OFF` / `Safe` / `Full`):** Biarkan `OFF` untuk kontrol manual penuh, pakai `Safe` untuk menyetujui otomatis edit kode rutin & cek standar, atau `Full` untuk otomasi penuh yang tetap diawasi Gate 2 (dengan **hitung mundur Auto-OFF TTL** live default `30m`, serta Loop Breaker: `> 10` mutasi/60d atau `3` kegagalan beruntun otomatis mereset ke `OFF` dan menghapus Session Rules aktif).
-- **Proteksi Manifest Berisiko Tinggi:** Meskipun mode `Safe` atau Session Rules aktif, perubahan pada file manifest build/keamanan (`*.csproj`, `*.props`, `*.targets`, `package.json`, `nuget.config`, `global.json`, `dotnet-tools.json`, `.antigravity-sdlc.json`) serta penghapusan file (`DELETE`) selalu tertahan di Gate 4 manual.
+- **Proteksi Manifest Berisiko Tinggi & Anti-Slop:** Meskipun mode `Safe` atau Session Rules aktif, perubahan pada file manifest build/keamanan (`*.csproj`, `*.props`, `*.targets`, `package.json`, `nuget.config`, `global.json`, `dotnet-tools.json`, `.antigravity-sdlc.json`), penghapusan file (`DELETE`), serta diff yang memicu cacat objektif Anti-Slop `ERROR` selalu tertahan di Gate 4 manual.
 - **Saklar Darurat Global:** Klik **Pause All Calls** di header untuk langsung memblokir seluruh permintaan MCP masuk di Gate 1 (`HASPRA_PAUSED`) hingga dilanjutkan kembali.
 
 ## Kebijakan Workspace & SDLC Guardrail Bundle Opsional {#workspace-controls}

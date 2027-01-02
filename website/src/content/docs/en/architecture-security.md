@@ -54,15 +54,15 @@ Kestrel binds two isolated listeners inside the same daemon process:
 | :--- | :--- | :--- |
 | **Gate 1** | Authentication | `FixedTimeEquals` for `haspra_at_*` & `haspra_live_*`, Global Pause All Calls switch |
 | **Gate 2** | Non-Overridable Guards | Canonical path, symlink/ADS/8.3 block, `.git/**` lock, Hard Secret Denylist, native C# `BuiltInSdlcGuardrailEvaluator` (`haspra guardrail-check`) or custom `sdlc-guardrails.mjs` |
-| **Gate 3** | Policy & Loop Breaker | `AskApprove`/`ReadOnly`, `AlwaysAsk` hard lock, TTL-bounded Session Rules (`60m`), High-Risk manifest hold, `>10` mutations/60s breaker (auto-clears Session Rules), `Full` mode auto-OFF TTL (`30m`) |
-| **Gate 4** | Human Approval | Unified diff preview, SHA-256 pre-check, 75s timeout (120s OAuth), 10s MCP heartbeats |
-| **Gate 5** | Execution & Audit | Atomic TOCTOU write + rollback, `WindowsJobObject`/Force-Stop, `OutputRedactor` (`haspra_*`, companion Vaultra `vlt_*`, Bearer & PEM keys), SQLite WAL v2 |
+| **Gate 3** | Policy & Loop Breaker | `AskApprove`/`ReadOnly`, `AlwaysAsk` hard lock, TTL-bounded Session Rules (`60m`), High-Risk manifest & pre-disk Anti-Slop `ERROR` hold, `>10` mutations/60s breaker (auto-clears Session Rules), `Full` mode auto-OFF TTL (`30m`) |
+| **Gate 4** | Human Approval | Unified diff preview, SHA-256 pre-check, pre-disk Anti-Slop finding badges, 75s timeout (120s OAuth), 10s MCP heartbeats |
+| **Gate 5** | Execution & Audit | Atomic TOCTOU write + rollback, `WindowsJobObject`/Force-Stop, `OutputRedactor` (`haspra_*`, Vaultra `vlt_*`, Muara `mur_*`, Bearer & PEM keys), SQLite WAL v2 |
 
 ## OS Secret Protection & Preset Hardening {#secret-storage-hardening}
 
 - **Encrypted / Restricted Secret Storage (`secrets.dat`):** On Windows, OAuth client secrets and Static PATs are encrypted at rest via **Windows DPAPI** (`CurrentUser`). On Linux and macOS, `UnixFileModeSecretProtector` creates directories with `0700` and writes `secrets.dat` atomically using `UnixCreateMode = 0600` with fail-closed permission verification (eliminating umask race windows).
 - **Hardened `verify_gate` Execution:** When `run_checks(preset: "verify_gate")` runs a linked `scripts/verify-gate.mjs` or the built-in native C# runner, Haspra automatically enforces `--no-custom-commands` so untrusted repository `.antigravity-sdlc.json` files cannot inject arbitrary verification commands during remote MCP sessions.
-- **High-Risk Manifest Classification:** Gate 3 excludes `.antigravity-sdlc.json` alongside build/package manifests (`*.csproj`, `package.json`, `nuget.config`, etc.) from `Auto-Approve (Safe)` and Session Rule fast-paths, always requiring explicit manual approval.
+- **High-Risk Manifest & Pre-Disk Anti-Slop Protection:** Gate 3 excludes `.antigravity-sdlc.json` alongside build/package manifests (`*.csproj`, `package.json`, `nuget.config`, etc.) and any `apply_edits` diff containing objective Anti-Slop `ERROR` defects (`chat-leftover`, `truncation-placeholder`, `broken-empty-link`, `local-file-uri`) from `Auto-Approve (Safe)` and Session Rule fast-paths, always requiring explicit manual approval at Gate 4.
 
 ## Google Gemini Web MCP Supervision & Responsible Use {#mcp-supervision}
 

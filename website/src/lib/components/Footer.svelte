@@ -90,6 +90,14 @@
 					Vaultra MCP &#8599;
 				</a>
 				<a
+					href={EXTERNAL_LINKS.muara}
+					target="_blank"
+					rel="noopener noreferrer"
+					class={FOOTER_LINK}
+				>
+					Muara &#8599;
+				</a>
+				<a
 					href={EXTERNAL_LINKS.mainapidev}
 					target="_blank"
 					rel="noopener noreferrer"

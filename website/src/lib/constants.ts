@@ -11,6 +11,7 @@ export const EXTERNAL_LINKS = {
 	githubSponsors: 'https://github.com/sponsors/kevinap29',
 	glama: 'https://glama.ai/mcp/servers/kevinap29/haspra',
 	vaultra: 'https://kevinap29.github.io/vaultra',
+	muara: 'https://github.com/kevinap29/muara',
 	companionAgents: 'https://github.com/kevinap29/antigravity-custom-agents',
 	kofi: 'https://ko-fi.com/kevinap29',
 	trakteer: 'https://trakteer.id/kevinap29',

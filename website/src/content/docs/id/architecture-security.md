@@ -54,15 +54,15 @@ Kestrel menjalankan dua listener terpisah di dalam satu proses daemon:
 | :--- | :--- | :--- |
 | **Gate 1** | Autentikasi | `FixedTimeEquals` untuk `haspra_at_*` & `haspra_live_*`, saklar global Pause All Calls |
 | **Gate 2** | Penjaga Mutlak | Path kanonikal, blokir symlink/ADS/8.3, kunci `.git/**`, Hard Secret Denylist, `BuiltInSdlcGuardrailEvaluator` C# native (`haspra guardrail-check`) atau `sdlc-guardrails.mjs` kustom |
-| **Gate 3** | Kebijakan & Loop Breaker | `AskApprove`/`ReadOnly`, kunci mutlak `AlwaysAsk`, Session Rules ber-TTL (`60m`), tahan manifest berisiko tinggi, pemutus `>10` mutasi/60d (auto-clear Session Rules), auto-OFF TTL mode `Full` (`30m`) |
-| **Gate 4** | Persetujuan Lokal | Pratinjau unified diff, pra-cek SHA-256, batas waktu 75d (120d OAuth), heartbeat 10d |
-| **Gate 5** | Eksekusi & Audit | Penulisan atomik anti-TOCTOU + rollback, `WindowsJobObject`/Force-Stop, `OutputRedactor` (`haspra_*`, token pendamping Vaultra `vlt_*`, Bearer & PEM key), SQLite WAL v2 |
+| **Gate 3** | Kebijakan & Loop Breaker | `AskApprove`/`ReadOnly`, kunci mutlak `AlwaysAsk`, Session Rules ber-TTL (`60m`), tahan manifest berisiko tinggi & cacat Anti-Slop `ERROR` pra-disk, pemutus `>10` mutasi/60d (auto-clear Session Rules), auto-OFF TTL mode `Full` (`30m`) |
+| **Gate 4** | Persetujuan Lokal | Pratinjau unified diff, pra-cek SHA-256, badge temuan Anti-Slop pra-disk, batas waktu 75d (120d OAuth), heartbeat 10d |
+| **Gate 5** | Eksekusi & Audit | Penulisan atomik anti-TOCTOU + rollback, `WindowsJobObject`/Force-Stop, `OutputRedactor` (`haspra_*`, Vaultra `vlt_*`, Muara `mur_*`, Bearer & PEM key), SQLite WAL v2 |
 
 ## Proteksi Rahasia OS & Penguatan Preset {#secret-storage-hardening}
 
 - **Penyimpanan Rahasia Terproteksi per OS (`secrets.dat`):** Di Windows, OAuth client secret dan Static PAT dienkripsi memakai **Windows DPAPI** (`CurrentUser`). Di Linux dan macOS, `UnixFileModeSecretProtector` membuat direktori dengan mode `0700` dan menulis `secrets.dat` secara atomik dengan `UnixCreateMode = 0600` beserta verifikasi izin fail-closed (menutup celah *umask race*).
 - **Penguatan Preset `verify_gate`:** Saat `run_checks(preset: "verify_gate")` menjalankan `scripts/verify-gate.mjs` atau runner C# native bawaan, Haspra otomatis menegakkan `--no-custom-commands` agar file `.antigravity-sdlc.json` di repositori target tidak dapat menyuntikkan perintah verifikasi arbitrer pada sesi MCP jarak jauh.
-- **Klasifikasi Manifest Berisiko Tinggi:** Gate 3 mengecualikan `.antigravity-sdlc.json` bersama manifest build/paket (`*.csproj`, `package.json`, `nuget.config`, dll.) dari jalur cepat `Auto-Approve (Safe)` dan Session Rules sehingga selalu mewajibkan persetujuan manual di Gate 4.
+- **Proteksi Manifest Berisiko Tinggi & Anti-Slop Pra-Disk:** Gate 3 mengecualikan `.antigravity-sdlc.json` bersama manifest build/paket (`*.csproj`, `package.json`, `nuget.config`, dll.) serta diff `apply_edits` yang mengandung cacat objektif Anti-Slop `ERROR` (`chat-leftover`, `truncation-placeholder`, `broken-empty-link`, `local-file-uri`) dari jalur cepat `Auto-Approve (Safe)` dan Session Rules sehingga selalu mewajibkan persetujuan manual di Gate 4.
 
 ## Supervisi MCP Google Gemini Web & Penggunaan Bertanggung Jawab {#mcp-supervision}
 
