@@ -471,9 +471,12 @@ public sealed class EmbeddedSdlcPackAndGuardrailTests : IDisposable
             Assert.True(entry.Attr.Idempotent, $"Tool '{toolName}' should be Idempotent=true.");
             Assert.False(entry.Attr.OpenWorld, $"Tool '{toolName}' should be OpenWorld=false.");
 
+            Assert.True(entry.Attr.UseStructuredContent, $"Tool '{toolName}' should enable UseStructuredContent=true.");
+            Assert.NotNull(entry.Attr.OutputSchemaType);
+
             var desc = entry.Method.GetCustomAttribute<DescriptionAttribute>()?.Description;
             Assert.False(string.IsNullOrWhiteSpace(desc));
-            Assert.Contains("Returns JSON", desc, StringComparison.Ordinal);
+            Assert.True(desc!.Length >= 80, $"Tool '{toolName}' description is too short for Glama TDQS ({desc.Length} chars).");
         }
 
         string[] mutatingTools = ["apply_edits", "run_checks"];
@@ -485,10 +488,12 @@ public sealed class EmbeddedSdlcPackAndGuardrailTests : IDisposable
             Assert.True(entry.Attr.Destructive, $"Tool '{toolName}' should be Destructive=true.");
             Assert.False(entry.Attr.Idempotent, $"Tool '{toolName}' should be Idempotent=false.");
             Assert.False(entry.Attr.OpenWorld, $"Tool '{toolName}' should be OpenWorld=false.");
+            Assert.True(entry.Attr.UseStructuredContent, $"Tool '{toolName}' should enable UseStructuredContent=true.");
+            Assert.NotNull(entry.Attr.OutputSchemaType);
 
             var desc = entry.Method.GetCustomAttribute<DescriptionAttribute>()?.Description;
             Assert.False(string.IsNullOrWhiteSpace(desc));
-            Assert.Contains("Returns JSON", desc, StringComparison.Ordinal);
+            Assert.True(desc!.Length >= 80, $"Tool '{toolName}' description is too short for Glama TDQS ({desc.Length} chars).");
         }
     }
 }

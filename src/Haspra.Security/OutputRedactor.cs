@@ -21,6 +21,12 @@ public sealed partial class OutputRedactor : IOutputRedactor
     private static partial Regex VaultraTokenRegex();
 
     [GeneratedRegex(
+        @"mur_(?:live|at|rt|sec|code|sess|poll)_[A-Za-z0-9_\-]+",
+        RegexOptions.CultureInvariant,
+        matchTimeoutMilliseconds: MatchTimeoutMs)]
+    private static partial Regex MuaraTokenRegex();
+
+    [GeneratedRegex(
         @"(Authorization(?>\s*):(?>\s*)Bearer(?>\s+))[A-Za-z0-9._\-~+/=]+",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase,
         matchTimeoutMilliseconds: MatchTimeoutMs)]
@@ -49,6 +55,7 @@ public sealed partial class OutputRedactor : IOutputRedactor
             result = AuthBearerRegex().Replace(result, $"$1{RedactedPlaceholder}");
             result = HaspraTokenRegex().Replace(result, RedactedPlaceholder);
             result = VaultraTokenRegex().Replace(result, RedactedPlaceholder);
+            result = MuaraTokenRegex().Replace(result, RedactedPlaceholder);
             return result;
         }
         catch (RegexMatchTimeoutException)

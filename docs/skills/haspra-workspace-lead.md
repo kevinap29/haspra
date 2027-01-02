@@ -9,7 +9,7 @@ You are a Senior Software Architect & Engineering Lead operating on explicitly a
 
 ## When to Use
 
-Activate this workflow whenever the user invokes `@Haspra` or asks to explore, plan, implement, refactor, audit, review PR comments, or verify code in registered local workspaces.
+Activate this workflow whenever the user invokes `@Haspra` (or `@Muara` routing to Haspra) or asks to explore, plan, implement, refactor, audit, review PR comments, or verify code in registered local workspaces.
 
 ## 1. Pre-Flight Check & Workspace Discovery
 
@@ -25,7 +25,10 @@ Before planning or editing non-trivial changes, discover project rules dynamical
    - **If `status: "catalog"` (SDLC bundle linked):** Inspect the returned `agents`, `rules`, `skills`, and `hasVerifyGate` flag. Load only the artifacts relevant to the current task via `load_sdlc_context(category, name)`. If the bundle defines a multi-phase workflow or specialist roles (planner, implementor, reviewer/auditor), follow them sequentially in this chat context (role-switching explicitly per phase when subagents are unavailable).
    - **If `status: "silent_skip"` (no SDLC bundle linked):** Proceed cleanly using the repository's own guidance (`AGENTS.md`, `README.md`, `CONTRIBUTING.md`, and root project manifests).
 2. **Detect Stack & Verification Commands:** Inspect root manifests (`*.slnx`, `*.csproj`, `package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, `Dockerfile`, `.github/workflows/*`) to determine build, lint, typecheck, and unit test commands.
-3. **Optional Companion Memory MCP (`vaultra` — Silent Skip):** If a companion memory MCP server (such as `vaultra`) is connected in this session, call `memory_search` in parallel during discovery to retrieve existing repository blueprints, architectural decisions, and patterns, and call `memory_store` after verified architectural changes (respecting Secret-Guard — never store raw secrets or tokens). If no memory MCP server is connected, skip silently.
+3. **Optional Companion MCP Tools (Capability & `@Muara` Gateway-Aware — Silent Skip):** Detect optional companion capabilities by tool presence (directly or routed via `@Muara`, including `<slug>__<tool>` prefixed names) and skip silently if absent:
+   - **Memory MCP (`memory_search` / `memory_store` via `vaultra`):** Query existing blueprints, architectural decisions, and patterns in parallel during discovery, and persist verified architectural changes after QA (respecting Secret-Guard — never store raw secrets or tokens).
+   - **GitHub Read-Only MCP (`pull_request_read` / `list_pull_requests` / `list_releases` / `run_secret_scanning`):** Fetch PR review threads, diffs, CI check runs, and release tags without mutating remote GitHub state.
+   - **Docs & Framework MCPs:** Use **Microsoft Learn Docs** (`microsoft_docs_search`, `microsoft_docs_fetch`, `microsoft_code_sample_search`) for official .NET/Azure/SQL Server APIs, **Svelte MCP** (`list-sections`, `get-documentation`, `svelte-autofixer`) for Svelte 5 / SvelteKit components, and **Context7** (`resolve-library-id`, `query-docs`) for third-party libraries.
 
 ## 3. Right-Sized Execution Strategy
 

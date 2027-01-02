@@ -30,10 +30,16 @@ public static partial class DiffAntiSlopScanner
 {
     private const int MaxFindings = 100;
     private const int MaxSnippetChars = 120;
+    private const int MaxRegexLineChars = 4096;
 
     private static readonly HashSet<string> JsTsExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".svelte", ".vue"
+    };
+
+    private static readonly HashSet<string> TsExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".ts", ".mts", ".cts", ".tsx", ".svelte", ".vue"
     };
 
     private static readonly HashSet<string> CSharpExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -41,28 +47,45 @@ public static partial class DiffAntiSlopScanner
         ".cs", ".razor"
     };
 
+    private static readonly HashSet<string> MarkupAndDocExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".md", ".mdx", ".html", ".htm", ".svelte", ".razor", ".jsx", ".tsx", ".vue"
+    };
+
     private static readonly HashSet<string> SkippedFileNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"
     };
 
-    [GeneratedRegex(@"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", RegexOptions.Compiled, matchTimeoutMilliseconds: 250)]
+    [GeneratedRegex(@"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex HunkHeaderRegex();
 
-    [GeneratedRegex(@"\bconsole\.(?:log|debug|trace)\s*\(|\bdebugger\s*;?", RegexOptions.Compiled, matchTimeoutMilliseconds: 250)]
+    [GeneratedRegex(@"\bconsole\.(?:log|debug|trace)\s*\(|\bdebugger\s*;?", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex JsDebugRegex();
 
-    [GeneratedRegex(@"\bDebugger\.(?:Break|Launch)\s*\(", RegexOptions.Compiled, matchTimeoutMilliseconds: 250)]
+    [GeneratedRegex(@"\bDebugger\.(?:Break|Launch)\s*\(", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex CSharpDebugRegex();
 
-    [GeneratedRegex(@"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}", RegexOptions.Compiled, matchTimeoutMilliseconds: 250)]
+    [GeneratedRegex(@"\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex EmptyCatchRegex();
 
-    [GeneratedRegex(@"file:///", RegexOptions.Compiled | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
+    [GeneratedRegex(@"file:///", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
     private static partial Regex FileUriRegex();
 
-    [GeneratedRegex(@"(?:[A-Za-z]:\\Users\\[^\\\s""'`]+\\|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/)", RegexOptions.Compiled, matchTimeoutMilliseconds: 250)]
+    [GeneratedRegex(@"(?:[A-Za-z]:\\Users\\[^\\\s""'`]+\\|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/)", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
     private static partial Regex LocalHomePathRegex();
+
+    [GeneratedRegex(@"(?:^(?:Sure|Certainly|Of course),\s+here(?:\s+is|'s)\b|\[oaicite:[^\]]+\]|\bAs an AI language model\b)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
+    private static partial Regex ChatLeftoverRegex();
+
+    [GeneratedRegex(@"(?://|/\*|#|<!--)\s*(?:\.\.\.|…)\s*(?:existing|remaining|rest\s+of|unchanged|previous|other|omitted|more)\s+(?:code|file|implementation|logic|methods?|lines?|content|imports?|props?|styles?)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
+    private static partial Regex TruncationPlaceholderRegex();
+
+    [GeneratedRegex(@"(?:\[[^\]\r\n]{1,120}\]\(\s*\)|\bhref\s*=\s*[""'](?:#|javascript:void\(0\))[""'])", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 250)]
+    private static partial Regex BrokenEmptyLinkRegex();
+
+    [GeneratedRegex(@"\bas\s+(?:unknown|any)\s+as\b", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 250)]
+    private static partial Regex UnsafeTsCastRegex();
 
     public static async Task<AntiSlopScanReport> ScanWorkspaceDiffAsync(
         string workspaceRootPath,
@@ -200,7 +223,7 @@ public static partial class DiffAntiSlopScanner
         List<AntiSlopFinding> findings)
     {
         var trimmed = line.Trim();
-        if (trimmed.Length == 0)
+        if (trimmed.Length == 0 || line.Length > MaxRegexLineChars)
         {
             return;
         }
@@ -210,14 +233,32 @@ public static partial class DiffAntiSlopScanner
                             trimmed.StartsWith("/*", StringComparison.Ordinal) ||
                             trimmed.StartsWith('*');
 
-        // 1. Local file:/// URI (ERROR — breaks portability across machines & PRs)
-        if (FileUriRegex().IsMatch(line) && !IsDocumentationExampleOfFileUri(trimmed))
+        // 1. Objective Defect (ERROR): Local file:/// URI
+        if (IsMatchSafe(FileUriRegex(), line) && !IsDocumentationExampleOfFileUri(trimmed))
         {
             AddFinding(findings, "ERROR", "local-file-uri", filePath, lineNumber, trimmed);
         }
 
-        // 2. Hardcoded local user-home directory path (WARNING — fails under --strict)
-        if (LocalHomePathRegex().IsMatch(line) && !isCommentLine)
+        // 2. Objective Defect (ERROR): LLM chat leftovers (e.g., "Sure, here is...", "[oaicite:...]")
+        if (IsMatchSafe(ChatLeftoverRegex(), trimmed))
+        {
+            AddFinding(findings, "ERROR", "chat-leftover", filePath, lineNumber, trimmed);
+        }
+
+        // 3. Objective Defect (ERROR): Truncation placeholder comments (MUST run BEFORE isCommentLine early return)
+        if (IsMatchSafe(TruncationPlaceholderRegex(), trimmed))
+        {
+            AddFinding(findings, "ERROR", "truncation-placeholder", filePath, lineNumber, trimmed);
+        }
+
+        // 4. Objective Defect (ERROR): Broken empty Markdown links or placeholder href="#" / javascript:void(0)
+        if (MarkupAndDocExtensions.Contains(ext) && IsMatchSafe(BrokenEmptyLinkRegex(), line))
+        {
+            AddFinding(findings, "ERROR", "broken-empty-link", filePath, lineNumber, trimmed);
+        }
+
+        // 5. Advisory (WARNING): Hardcoded local user-home directory path (fails under --strict)
+        if (IsMatchSafe(LocalHomePathRegex(), line) && !isCommentLine)
         {
             AddFinding(findings, "WARNING", "local-home-path", filePath, lineNumber, trimmed);
         }
@@ -227,20 +268,38 @@ public static partial class DiffAntiSlopScanner
             return;
         }
 
-        // 3. Stray debug statements in JS/TS/Svelte or C#
-        if (JsTsExtensions.Contains(ext) && JsDebugRegex().IsMatch(line))
+        // 6. Advisory (WARNING): Stray debug statements in JS/TS/Svelte or C#
+        if (JsTsExtensions.Contains(ext) && IsMatchSafe(JsDebugRegex(), line))
         {
             AddFinding(findings, "WARNING", "debug-statement", filePath, lineNumber, trimmed);
         }
-        else if (CSharpExtensions.Contains(ext) && CSharpDebugRegex().IsMatch(line))
+        else if (CSharpExtensions.Contains(ext) && IsMatchSafe(CSharpDebugRegex(), line))
         {
             AddFinding(findings, "WARNING", "debug-statement", filePath, lineNumber, trimmed);
         }
 
-        // 4. Empty catch block with no body/comment in C#/JS/TS/Svelte
-        if ((CSharpExtensions.Contains(ext) || JsTsExtensions.Contains(ext)) && EmptyCatchRegex().IsMatch(line))
+        // 7. Advisory (WARNING): Empty catch block with no body/comment in C#/JS/TS/Svelte
+        if ((CSharpExtensions.Contains(ext) || JsTsExtensions.Contains(ext)) && IsMatchSafe(EmptyCatchRegex(), line))
         {
             AddFinding(findings, "WARNING", "empty-catch", filePath, lineNumber, trimmed);
+        }
+
+        // 8. Advisory (WARNING): Chained unsafe TypeScript cast (as unknown as / as any as)
+        if (TsExtensions.Contains(ext) && IsMatchSafe(UnsafeTsCastRegex(), line))
+        {
+            AddFinding(findings, "WARNING", "unsafe-ts-cast", filePath, lineNumber, trimmed);
+        }
+    }
+
+    private static bool IsMatchSafe(Regex regex, string input)
+    {
+        try
+        {
+            return regex.IsMatch(input);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return false;
         }
     }
 

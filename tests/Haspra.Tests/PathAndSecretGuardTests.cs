@@ -279,6 +279,23 @@ public sealed class PathAndSecretGuardTests : IDisposable
     }
 
     [Fact]
+    public void OutputRedactor_ScrubsMuaraCompanionTokenPrefixes()
+    {
+        var redactor = new OutputRedactor();
+        string[] prefixes = ["live", "at", "rt", "sec", "code", "sess", "poll"];
+        var lines = prefixes.Select(p => $"{p}: {string.Concat("mur_", p, "_syntheticTestValue1234567890")}");
+        var raw = string.Join("\n", lines);
+
+        var redacted = redactor.Redact(raw);
+        foreach (var p in prefixes)
+        {
+            Assert.DoesNotContain($"mur_{p}_", redacted, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("[REDACTED]", redacted, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void OutputRedactor_ManyUnclosedPrivateKeyHeaders_RunsLinearTime_AndScrubsAllHeaders()
     {
         var redactor = new OutputRedactor();

@@ -182,6 +182,70 @@ public sealed class NativeVerifyGateAndAntiSlopTests : IDisposable
     }
 
     [Fact]
+    public void DiffAntiSlopScanner_DetectsObjectiveDefectsAndUnsafeTsCast_WithoutBreakingLongLines()
+    {
+        var longCleanLine = "+" + new string('a', 5000);
+        var diff = $"""
+            diff --git a/src/page.svelte b/src/page.svelte
+            --- a/src/page.svelte
+            +++ b/src/page.svelte
+            @@ -1,1 +1,7 @@
+            +Sure, here is the updated component:
+            +// ... existing code ...
+            +<a href="javascript:void(0)">Click</a>
+            +const data = raw as unknown as MyDto;
+            +const other = raw as any as OtherDto;
+            {longCleanLine}
+            diff --git a/docs/guide.md b/docs/guide.md
+            --- a/docs/guide.md
+            +++ b/docs/guide.md
+            @@ -1,1 +1,2 @@
+            +See [broken link]() for details.
+            """;
+
+        var report = DiffAntiSlopScanner.ScanDiffText(diff, isGitRepository: true);
+        Assert.Equal(4, report.ErrorCount);
+        Assert.Equal(2, report.WarningCount);
+        Assert.Contains(report.Findings, f => f.Severity == "ERROR" && f.Rule == "chat-leftover" && f.FilePath == "src/page.svelte");
+        Assert.Contains(report.Findings, f => f.Severity == "ERROR" && f.Rule == "truncation-placeholder" && f.FilePath == "src/page.svelte");
+        Assert.Contains(report.Findings, f => f.Severity == "ERROR" && f.Rule == "broken-empty-link" && f.FilePath == "src/page.svelte");
+        Assert.Contains(report.Findings, f => f.Severity == "ERROR" && f.Rule == "broken-empty-link" && f.FilePath == "docs/guide.md");
+        Assert.Contains(report.Findings, f => f.Severity == "WARNING" && f.Rule == "unsafe-ts-cast" && f.Snippet.Contains("as unknown as", StringComparison.Ordinal));
+        Assert.Contains(report.Findings, f => f.Severity == "WARNING" && f.Rule == "unsafe-ts-cast" && f.Snippet.Contains("as any as", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AtomicEditEngine_PrepareAsync_FlagsAntiSlopDefectsAndRedactsSnippets()
+    {
+        var dataDir = Path.Combine(_tempRoot, "data-ae");
+        var cacheDir = Path.Combine(_tempRoot, "cache-ae");
+        var wsDir = Path.Combine(_tempRoot, "ws-ae");
+        Directory.CreateDirectory(Path.Combine(wsDir, "src"));
+        var targetFile = Path.Combine(wsDir, "src", "Demo.cs");
+        await File.WriteAllTextAsync(targetFile, "public class Demo { }\n", new UTF8Encoding(false));
+
+        var paths = new HaspraPathProvider(dataDir, cacheDir);
+        var pathGuard = new WorkspacePathGuard(paths);
+        var redactor = new OutputRedactor();
+        var opts = Options.Create(new HaspraOptions());
+        var spill = new SpillCacheStore(paths, redactor, opts, NullLogger<SpillCacheStore>.Instance);
+        var engine = new AtomicEditEngine(pathGuard, spill, redactor, NullLogger<AtomicEditEngine>.Instance);
+
+        var badContent = "public class Demo\n{\n    // ... existing code ...\n    // token " + string.Concat("mur_live_", "AbCdEf1234567890") + "\n}\n";
+        var prep = await engine.PrepareAsync(wsDir, [new EditFileOperationSpec("src/Demo.cs", "overwrite", badContent)]);
+
+        Assert.True(prep.IsSuccess, prep.Error?.Message);
+        Assert.True(prep.Value!.ApprovalPayload.HasAntiSlopDefects);
+        Assert.NotNull(prep.Value.ApprovalPayload.AntiSlopFindings);
+        Assert.Contains(prep.Value.ApprovalPayload.AntiSlopFindings!, f => f.Rule == "truncation-placeholder" && f.Severity == "ERROR");
+        Assert.All(prep.Value.ApprovalPayload.AntiSlopFindings!, f => Assert.DoesNotContain("mur_live_", f.Snippet, StringComparison.Ordinal));
+
+        // Scope options must be empty when anti-slop defects exist
+        var scopes = Gate3PolicyEvaluator.BuildApplyEditsScopeOptions("demo", prep.Value, "FollowGlobal");
+        Assert.Empty(scopes);
+    }
+
+    [Fact]
     public async Task NativeVerifyGateRunner_DetectsMultiStack_RespectsGitIgnore_AndBlocksCustomCommands()
     {
         var repoDir = Path.Combine(_tempRoot, "multi-stack-repo");

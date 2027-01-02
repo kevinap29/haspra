@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "packVersion": "1.1.0",
+  "packVersion": "1.1.5",
   "agents": [
     "code-explorer",
     "db-engineer",

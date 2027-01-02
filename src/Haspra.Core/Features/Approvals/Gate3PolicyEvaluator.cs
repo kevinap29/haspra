@@ -188,7 +188,8 @@ public static class Gate3PolicyEvaluator
         }
 
         if (plan.Files.Any(f => string.Equals(f.Op, "delete", StringComparison.OrdinalIgnoreCase)) ||
-            plan.Files.Any(f => IsHighRiskBuildOrManifestFile(f.RelativePath)))
+            plan.Files.Any(f => IsHighRiskBuildOrManifestFile(f.RelativePath)) ||
+            plan.ApprovalPayload.HasAntiSlopDefects)
         {
             return [];
         }

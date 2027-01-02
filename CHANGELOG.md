@@ -5,6 +5,22 @@ All notable changes to **Haspra** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.5] - 2027-01-01
+
+### Added
+- **Clean-Room Anti-Slop Hardening & Pre-Disk Gate 4 Downgrade (`DiffAntiSlopScanner`, `AtomicEditEngine`, `ApplyEditsSlice`, `Gate3PolicyEvaluator`, `ApprovalQueue.svelte`):**
+  - Expanded `DiffAntiSlopScanner` with strict **Objective Defect (`ERROR`)** rules (`chat-leftover`, `truncation-placeholder` evaluated before comment early-return, `broken-empty-link` for empty Markdown links/`href="#"`/`javascript:void(0)`) and **Advisory (`WARNING`)** `unsafe-ts-cast` (`as unknown as`/`as any as`), hardened with `RegexOptions.CultureInvariant`, `4096`-char line caps, and `RegexMatchTimeoutException` fail-safe handling.
+  - Added in-memory write-time Anti-Slop scanning inside `AtomicEditEngine.PrepareAsync` (redacted via `IOutputRedactor`); objective `ERROR` defects automatically downgrade `Auto-Approve (Safe)` and bypass `SessionRule` matching to require manual Gate 4 approval, rendered safely via plain Svelte text interpolation in `:5101` `ApprovalQueue.svelte` (zero `{@html}`).
+  - Added **Visual Anti-Slop Rules** to `assets/sdlc-pack/rules/UI_STANDARDS.md` and `agents/qa-auditor.md`.
+- **Single-Source-of-Truth Version Manifest Parity Guard (`TelemetryAndSchemaV2Tests.cs`):** Added an xUnit guard verifying version parity across `Directory.Build.props`, `HaspraVersion.FallbackVersion`, `server.json`, `admin-ui/package.json`, `website/package.json`, and `assets/sdlc-pack/pack.manifest.json` (**705/705** tests passing).
+
+### Security
+- **Muara Gateway Token (`mur_*`) Redaction Parity (`OutputRedactor.cs`, `PathAndSecretGuardTests.cs`):** Added `MuaraTokenRegex()` scrubbing all 7 Muara token prefixes (`mur_{live,at,rt,sec,code,sess,poll}_*`) alongside `haspra_*` and `vlt_*`.
+
+### Changed
+- **Muara Gateway & 6-Upstream MCP Ecosystem Sync (`assets/sdlc-pack/`, `docs/skills/haspra-workspace-lead.md`, `website/src/content/docs/{en,id}/mcp-clients.md`):** Updated SDLC pack agents, rules, and skills to use capability/gateway-aware MCP detection (preventing false Silent Skip behind `@Muara`), added **Microsoft Learn Docs MCP**, **GitHub Read-Only MCP**, and **Svelte MCP** guidance, fixed legacy plugin path in `webforms-legacy.md`, and documented Muara pairing (`CallTimeoutSec >= 180s` above Gate 4's `75s` timeout + `host.docker.internal` in `AllowedHosts`).
+- **Glama TDQS Tool Description Polish & Windows CI Anti-Flake (`HaspraMcpTools.cs`, `CliDxAndUpdateTests.cs`):** Added explicit sibling-tool routing guidance across all 8 MCP tools, fixed the stale `run_checks` return-field description to match `RunChecksOutput`, and increased the Windows PowerShell syntax/parity test timeout from `20s` to `60s` with `Kill(entireProcessTree: true)`.
+
 ## [1.1.4] - 2026-12-28
 
 ### Added
@@ -215,6 +231,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cross-platform self-contained packaging (`win-x64` AV-clean unpacked bundle with native `WinExe` `haspraw.exe` + `EventWaitHandle` shutdown; `linux-x64`, `osx-arm64`, `osx-x64` single-file binaries) with SHA-256 verified installers and `haspra update`.
 - Bilingual documentation website (`EN` / `ID`) with SEO metadata, OG preview, and responsive mobile Admin UI.
 
+[1.1.5]: https://github.com/kevinap29/haspra/compare/v1.1.4...v1.1.5
 [1.1.4]: https://github.com/kevinap29/haspra/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/kevinap29/haspra/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/kevinap29/haspra/compare/v1.1.1...v1.1.2

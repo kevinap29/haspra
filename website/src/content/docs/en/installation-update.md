@@ -45,11 +45,11 @@ Alongside native host binaries, every release publishes a non-root `--stdio` OCI
 
 ```bash
 # Pull and run the pinned OCI --stdio image directly with persistent named volume
-docker pull ghcr.io/kevinap29/haspra:1.1.4
+docker pull ghcr.io/kevinap29/haspra:1.1.5
 docker run -i --rm \
   -v haspra-data:/home/haspra/.config/haspra \
   -v /path/to/repo:/workspace:ro \
-  ghcr.io/kevinap29/haspra:1.1.4
+  ghcr.io/kevinap29/haspra:1.1.5
 
 # Or build locally from the repository Dockerfile
 docker build -f deploy/glama.Dockerfile -t haspra:local .

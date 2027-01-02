@@ -26,3 +26,8 @@ When editing UI in a repo that clearly uses a third-party UI component library (
 ## 5. AV/EDR-Safe Mock Data (Prototypes & Inline Scripts)
 - **No AV/EDR-Hostile Literals in Inline `<script>` (`[CRITICAL]` in QA):** In `_prototypes/*.html` (and any prototype/demo inline `<script>` blocks), **FORBIDDEN** to embed raw destructive CLI commands, encoded shell execution flags, download-and-execute shell pipes, filesystem path-traversal sequences targeting secret/config files, or dynamic script-execution/ActiveX loader primitives. Such literals trigger endpoint AV/EDR On-Access quarantine on both HTML prototypes and AI `.jsonl` session transcripts.
 - **Sanitized Neutral Placeholders Only:** For security-guardrail demos, audit logs, or terminal simulators, always use descriptive neutral placeholders (e.g., `db-cli-client --action schema-drop`, `[outside-root]/env-secrets`, `git push [force-overwrite] origin main`) instead of live shell or exploit strings.
+
+## 6. Visual Anti-Slop Rules
+- **Intentional Hierarchy Over Generic AI Templates:** Avoid unrequested neon purple/cyan hero gradients, decorative pulsing badges, or generic 3-card filler grids that ignore the repo's existing palette and spacing tokens.
+- **No Dead Controls or Fake Copy:** Every visible button, tab, link, and form control MUST be wired to real behavior or clearly marked disabled; never ship `href="#"`, `href="javascript:void(0)"`, empty Markdown links `[text]()`, or placeholder `Lorem ipsum` copy.
+- **Real Interactive States:** Provide crisp, compact loading, empty, and error states matching the app's design system without cluttering the viewport.

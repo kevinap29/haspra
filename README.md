@@ -83,8 +83,8 @@ haspra clients sync --targets detected --dry-run
 haspra --stdio
 
 # Optional: run the official GHCR OCI --stdio container (Official MCP Registry: io.github.kevinap29/haspra)
-docker pull ghcr.io/kevinap29/haspra:1.1.4
-docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.4
+docker pull ghcr.io/kevinap29/haspra:1.1.5
+docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.5
 ```
 
 Then open **`http://127.0.0.1:5101`** locally (or via `ssh -N -L 5101:127.0.0.1:5101 user@vps`), inspect live **Token Savings (30d)** telemetry, click **`Alerts: OFF` → `Alerts: ON`** to enable native Desktop Approval Notifications, connect Gemini Web, and optionally click **`Copy Skill`** on the **Gemini Web OAuth 2.1 Connector** card to install the bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) skill in Gemini Web.

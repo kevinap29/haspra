@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.1.4';
+export const APP_VERSION = 'v1.1.5';
 
 export const SITE_ORIGIN = 'https://kevinap29.github.io';
 export const SITE_BASE_URL = 'https://kevinap29.github.io/haspra';
@@ -21,7 +21,7 @@ export const EXTERNAL_LINKS = {
 export const INSTALL_CMDS = {
 	win: 'irm https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.ps1 | iex',
 	unix: 'curl -fsSL https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/install.sh | bash',
-	docker: 'docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.4',
+	docker: 'docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.5',
 	stdio: 'haspra --stdio'
 } as const;
 

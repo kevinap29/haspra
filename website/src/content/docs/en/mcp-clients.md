@@ -16,6 +16,9 @@ headings:
   - id: pairing-with-vaultra
     text: Pairing Haspra with Vaultra MCP (Cross-Session Memory)
     level: 2
+  - id: pairing-with-muara
+    text: Pairing Haspra with Muara Gateway (Unified MCP Proxy)
+    level: 2
   - id: rotate-pat
     text: Rotating Static PAT Safely
     level: 2
@@ -95,7 +98,16 @@ Pair **Haspra** (local workspace execution & 5-Gate security) with **[Vaultra MC
 }
 ```
 
-`haspra clients sync --with-mcp-config` merges only `mcpServers.haspra` and leaves your `vaultra` entry untouched. Both servers also redact each other's token prefixes (`haspra_*` and `vlt_*`) automatically.
+`haspra clients sync --with-mcp-config` merges only `mcpServers.haspra` and leaves your `vaultra` entry untouched. Both servers also redact each other's token prefixes (`haspra_*`, `vlt_*`, and `mur_*`) automatically.
+
+## Pairing Haspra with Muara Gateway (Unified MCP Proxy) {#pairing-with-muara}
+
+Haspra works natively as a Streamable HTTP upstream behind **[Muara Gateway](https://github.com/kevinap29/muara)** (`Stateless = true`, PAT Bearer authentication). When routing Haspra through Muara, apply these two operational settings:
+
+- **Raise Muara Upstream `CallTimeoutSec` Above Gate 4 Timeout:** Haspra's default `ApprovalTimeoutSeconds` is `75s`, whereas Muara's default `CallTimeoutSec` is `60s`. In Muara's Admin UI, set the Haspra upstream `CallTimeoutSec` to `180` seconds (or higher) so `apply_edits` and `run_checks` do not hit `UPSTREAM_TIMEOUT` while waiting for manual approval in `:5101`.
+- **Docker Compose Bridge Mode (`AllowedHosts`):** If Muara runs in Docker Compose bridge mode calling `http://host.docker.internal:5100/mcp`, add `host.docker.internal` to Haspra's `AllowedHosts` in `config.json` (default is `127.0.0.1` and `localhost`).
+
+Haspra's `OutputRedactor` automatically scrubs Muara's `mur_{live,at,rt,sec,code,sess,poll}_*` token prefixes, and the Built-In SDLC Pack detects companion tools (Vaultra, GitHub Read-Only, Svelte, Context7, Microsoft Learn Docs) through Muara without false Silent Skip.
 
 ## Rotating Static PAT Safely {#rotate-pat}
 

@@ -3076,12 +3076,32 @@ public sealed class CliDxAndUpdateTests : IDisposable
 
         using var proc = Process.Start(psi);
         Assert.NotNull(proc);
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
-        var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
-        await proc.WaitForExitAsync(cts.Token);
-        var psOut = await stdoutTask;
-        var psErr = await stderrTask;
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        string psOut;
+        string psErr;
+        try
+        {
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
+            await proc.WaitForExitAsync(cts.Token);
+            psOut = await stdoutTask;
+            psErr = await stderrTask;
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!proc.HasExited)
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+            }
+            catch
+            {
+            }
+
+            throw new TimeoutException("PowerShell syntax/parity validation timed out after 60 seconds.");
+        }
 
         Assert.True(proc.ExitCode == 0, $"PowerShell syntax/parity validation failed (exit {proc.ExitCode}): {psErr}\n{psOut}");
         Assert.Contains("PS_PARSE_OK", psOut, StringComparison.Ordinal);

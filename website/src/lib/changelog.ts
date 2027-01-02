@@ -48,11 +48,94 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.1.5',
+		version: 'v1.1.5',
+		date: '2027-01-01',
+		tests: '705/705',
+		badges: ['latest', 'security'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.5`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.4...v1.1.5`,
+		compareLabel: 'v1.1.4...v1.1.5',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.1.5/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Clean-Room Pre-Disk Anti-Slop Gate, Muara 6-MCP Ecosystem Sync, Token Redaction Parity & Glama TDQS Tool Polish',
+			id: 'Gerbang Anti-Slop Pra-Disk Clean-Room, Sinkronisasi Ekosistem 6-MCP Muara, Paritas Redaksi Token & Poles TDQS Glama'
+		},
+		groups: [
+			{
+				category: 'added',
+				items: [
+					{
+						lead: {
+							en: 'Clean-Room Pre-Disk Anti-Slop Gate (`DiffAntiSlopScanner`, `AtomicEditEngine`, `ApplyEditsSlice`, `ApprovalQueue.svelte`):',
+							id: 'Gerbang Anti-Slop Pra-Disk Clean-Room (`DiffAntiSlopScanner`, `AtomicEditEngine`, `ApplyEditsSlice`, `ApprovalQueue.svelte`):'
+						},
+						text: {
+							en: 'Separated strict Objective Defect (`ERROR`: chat leftovers, truncation placeholder comments, broken empty links) from Advisory (`WARNING`: `unsafe-ts-cast`, debug statements, empty catch) rules with `CultureInvariant` ReDoS guards. Objective defects detected during `AtomicEditEngine.PrepareAsync` downgrade `Auto-Approve (Safe)` and skip `SessionRule` to manual Gate 4 approval with safe text-interpolated badges in `:5101`, plus Visual Anti-Slop rules in `UI_STANDARDS.md` & `qa-auditor.md`.',
+							id: 'Memisahkan aturan Cacat Objektif (`ERROR`: sisa chat LLM, komentar placeholder pemotongan, tautan kosong rusak) dari Peringatan (`WARNING`: `unsafe-ts-cast`, debug, catch kosong) dengan proteksi ReDoS `CultureInvariant`. Cacat `ERROR` yang terdeteksi saat `AtomicEditEngine.PrepareAsync` menurunkan `Auto-Approve (Safe)` dan melewati `SessionRule` ke persetujuan manual Gate 4 dengan badge aman di `:5101`, plus aturan Visual Anti-Slop di `UI_STANDARDS.md` & `qa-auditor.md`.'
+						}
+					},
+					{
+						lead: {
+							en: 'Version Manifest Parity Guard (`TelemetryAndSchemaV2Tests.cs`):',
+							id: 'Tes Guard Paritas Manifest Versi (`TelemetryAndSchemaV2Tests.cs`):'
+						},
+						text: {
+							en: 'Added an automated xUnit guard keeping `Directory.Build.props`, `HaspraVersion.FallbackVersion`, `server.json`, `admin-ui/package.json`, `website/package.json`, and `assets/sdlc-pack/pack.manifest.json` locked in sync (`705/705` tests passing).',
+							id: 'Menambahkan tes xUnit otomatis yang mengunci keselarasan versi pada `Directory.Build.props`, `HaspraVersion.FallbackVersion`, `server.json`, `admin-ui/package.json`, `website/package.json`, dan `assets/sdlc-pack/pack.manifest.json` (`705/705` tes lolos).'
+						}
+					}
+				]
+			},
+			{
+				category: 'security',
+				items: [
+					{
+						lead: {
+							en: 'Muara Gateway Token (`mur_*`) Redaction Parity (`OutputRedactor.cs`):',
+							id: 'Paritas Redaksi Token Muara Gateway (`mur_*`) (`OutputRedactor.cs`):'
+						},
+						text: {
+							en: 'Added `MuaraTokenRegex()` scrubbing all 7 Muara token prefixes (`mur_{live,at,rt,sec,code,sess,poll}_*`) alongside `haspra_*` and `vlt_*` across tool outputs, diffs, and logs.',
+							id: 'Menambahkan `MuaraTokenRegex()` yang meredaksi seluruh 7 prefix token Muara (`mur_{live,at,rt,sec,code,sess,poll}_*`) bersama `haspra_*` dan `vlt_*` di seluruh output tool, diff, dan log.'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Muara Gateway & 6-Upstream MCP Ecosystem Sync (`assets/sdlc-pack/`, `haspra-workspace-lead.md`, `mcp-clients.md`):',
+							id: 'Sinkronisasi Ekosistem Muara Gateway & 6 Upstream MCP (`assets/sdlc-pack/`, `haspra-workspace-lead.md`, `mcp-clients.md`):'
+						},
+						text: {
+							en: 'Upgraded Built-In SDLC Pack triggers to capability/gateway-aware detection (preventing false Silent Skip behind `@Muara`), added Microsoft Learn Docs, GitHub Read-Only, and Svelte MCP guidance, fixed the legacy path in `webforms-legacy.md`, and documented Muara `CallTimeoutSec` (>= 180s) & `AllowedHosts` (`host.docker.internal`).',
+							id: 'Memperbarui pemicu Built-In SDLC Pack ke deteksi berbasis kapabilitas/gateway (mencegah salah Silent Skip di balik `@Muara`), menambahkan panduan Microsoft Learn Docs, GitHub Read-Only, dan Svelte MCP, memperbaiki path lama di `webforms-legacy.md`, serta mendokumentasikan `CallTimeoutSec` Muara (>= 180 detik) & `AllowedHosts` (`host.docker.internal`).'
+						}
+					},
+					{
+						lead: {
+							en: 'Glama TDQS Tool Routing Polish & Windows CI Anti-Flake (`HaspraMcpTools.cs`, `CliDxAndUpdateTests.cs`):',
+							id: 'Poles Routing Tool Glama TDQS & Anti-Flake CI Windows (`HaspraMcpTools.cs`, `CliDxAndUpdateTests.cs`):'
+						},
+						text: {
+							en: 'Refined all 8 MCP tool descriptions with sibling-tool routing guidance, fixed the stale `run_checks` return-field text, and raised the Windows PowerShell parity test timeout from `20s` to `60s` with full process-tree cleanup.',
+							id: 'Memperjelas seluruh 8 deskripsi tool MCP dengan panduan pemilihan antar-tool, memperbaiki teks return-field `run_checks` yang basi, serta menaikkan timeout tes paritas PowerShell Windows dari `20s` ke `60s` dengan pembersihan pohon proses penuh.'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.1.4',
 		version: 'v1.1.4',
 		date: '2026-12-28',
 		tests: '700/700',
-		badges: ['latest'],
+		badges: [],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.4`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.3...v1.1.4`,
 		compareLabel: 'v1.1.3...v1.1.4',

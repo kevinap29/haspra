@@ -59,7 +59,7 @@
 		if (hash && CHANGELOG_RELEASES.some((rel) => rel.id === hash)) {
 			return hash;
 		}
-		return CHANGELOG_RELEASES[0]?.id ?? 'v1.1.4';
+		return CHANGELOG_RELEASES[0]?.id ?? 'v1.1.5';
 	});
 
 	let filteredReleases = $derived(

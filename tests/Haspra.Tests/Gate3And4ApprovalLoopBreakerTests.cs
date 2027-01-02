@@ -1358,6 +1358,97 @@ public sealed class Gate3And4ApprovalLoopBreakerTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ApplyEditsHandler_PreDiskAntiSlopDefects_DowngradesSafeBypassesSessionRuleAndFlagsFullAudit()
+    {
+        var srcDir = Path.Combine(_fixture.WorkspaceDir, "src");
+        Directory.CreateDirectory(srcDir);
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "Demo.cs"), "public class Demo { }\n", new UTF8Encoding(false));
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "cast.ts"), "export const v = 1;\n", new UTF8Encoding(false));
+
+        var (sp, _) = BuildServicesWithEvents();
+        using var _ = sp;
+        await sp.GetRequiredService<DbFirstSchemaInitializer>().InitializeAsync();
+
+        var controlState = sp.GetRequiredService<ISystemControlState>();
+        var sessionStore = sp.GetRequiredService<ISessionRuleStore>();
+        var approvalGate = sp.GetRequiredService<IApprovalGateService>();
+        var dbFactory = sp.GetRequiredService<IDbContextFactory<HaspraDbContext>>();
+
+        await sessionStore.AddRuleAsync("apply_edits", "demo", "workspace:*", "Allow workspace");
+        controlState.SetAutoApproveMode("safe");
+
+        // 1. Objective ERROR defect in Safe mode with workspace:* SessionRule MUST bypass SessionRule & require manual Gate 4
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var editTask = med.SendAsync(new ApplyEditsCommand(
+                "demo",
+                false,
+                [new("src/Demo.cs", "overwrite", Content: "public class Demo\n{\n    // ... existing code ...\n}\n")]));
+
+            var card = await WaitForSinglePendingAsync(approvalGate);
+            Assert.True(card.HighRisk);
+            Assert.Equal("High Risk (Anti-Slop Defect) \u2014 Manual Only in Safe Mode", card.HighRiskReason);
+            Assert.Empty(card.SessionScopeOptions);
+            Assert.NotNull(card.EditPayload);
+            Assert.True(card.EditPayload!.HasAntiSlopDefects);
+            Assert.NotNull(card.EditPayload.AntiSlopFindings);
+            Assert.Contains(card.EditPayload.AntiSlopFindings!, f => f.Severity == "ERROR" && f.Rule == "truncation-placeholder");
+
+            var badSession = await approvalGate.ResolveAsync(card.Id, "session", "workspace:*");
+            Assert.True(badSession.IsFailure);
+            Assert.Equal(HaspraErrorCodes.ValidationFailed, badSession.Error!.ErrorCode);
+
+            var okOnce = await approvalGate.ResolveAsync(card.Id, "once");
+            Assert.True(okOnce.IsSuccess);
+
+            var res = await editTask;
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("APPROVED", res.Value!.Decision);
+        }
+
+        // 2. Advisory-only WARNING (unsafe-ts-cast) MUST NOT downgrade Safe mode
+        await sessionStore.ClearAllAsync();
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand(
+                "demo",
+                false,
+                [new("src/cast.ts", "overwrite", Content: "export const v = (1 as unknown as string);\n")]));
+
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("AUTO", res.Value!.Decision);
+        }
+
+        // 3. Objective ERROR defect in Full mode stays AUTO but flags DecisionReason in SQLite audit log
+        controlState.SetAutoApproveMode("full");
+        using (var scope = sp.CreateScope())
+        {
+            var med = scope.ServiceProvider.GetRequiredService<IMediator>();
+            var res = await med.SendAsync(new ApplyEditsCommand(
+                "demo",
+                false,
+                [new("src/Demo.cs", "overwrite", Content: "public class Demo\n{\n    // ... remaining implementation ...\n}\n")]));
+
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            Assert.Equal("AUTO", res.Value!.Decision);
+        }
+
+        await using (var db = await dbFactory.CreateDbContextAsync())
+        {
+            var auditDetails = await db.AuditEntries
+                .Where(a => a.Tool == "apply_edits" && a.Decision == "AUTO")
+                .Select(a => a.DetailsJson)
+                .ToListAsync();
+            Assert.Contains(
+                auditDetails,
+                d => d is not null && d.Contains("Auto-Approve (Full \\u2014 Anti-Slop defect flagged in audit)", StringComparison.Ordinal)
+                     || (d is not null && d.Contains("Auto-Approve (Full \u2014 Anti-Slop defect flagged in audit)", StringComparison.Ordinal)));
+        }
+    }
+
     private static async Task<PendingApprovalDto> WaitForSinglePendingAsync(IApprovalGateService gate)
     {
         var deadline = DateTime.UtcNow.AddSeconds(5);
