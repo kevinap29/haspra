@@ -48,7 +48,9 @@
 		store.state?.host
 			? store.state.host.sdlcGuardrailStatus === 'BuiltIn'
 				? 'Guardrail: Native C# (BuiltIn)'
-				: `Guardrail: sdlc-guardrails.mjs (${store.state.host.sdlcGuardrailStatus || 'Unknown'})`
+				: store.state.host.sdlcGuardrailStatus === 'SilentSkip'
+					? 'Guardrail: SilentSkip (Core Gate 1-5)'
+					: `Guardrail: sdlc-guardrails.mjs (${store.state.host.sdlcGuardrailStatus || 'Unknown'})`
 			: 'Guardrail: Loading...'
 	);
 

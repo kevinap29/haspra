@@ -5,7 +5,7 @@
 - **Arsitektur Backend:** **Vertical Slice Architecture (VSA)** + **Custom CQRS Mediator** (pipeline behaviors), **Typed `Result<T>` / `HaspraError`**, **FluentValidation**, **`Microsoft.Extensions.Logging`** bawaan, dan **Hybrid SQLite (WAL mode) + EF Core / LINQ (DB-First idempotent SQL, tanpa EF Code-First migrations)**.
 - **Transport:** MCP Streamable HTTP (`POST /mcp`, `GET /mcp` SSE, `DELETE /mcp` — kompatibel dengan Remote MCP Connector Gemini Web).
 - **Prinsip Isolasi:** 1 codebase lintas OS, di-install native per mesin (Windows, Linux, macOS) tanpa jembatan eksekusi lintas host.
-- **Integrasi SDLC Opsional:** `antigravity-custom-agents` (`sdlc-guardrails.mjs`, `verify-gate.mjs`, `agents/*.md`, `rules/*.md`, `skills/*/SKILL.md`).
+- **Integrasi SDLC Bawaan & Opsional:** **Built-In Embedded SDLC Pack** aktif secara default pada instalasi baru (`UseBuiltInSdlcPack: true`, tanpa Node.js — 11 agents, 4 rules, 5 skills, `BuiltInSdlcGuardrailEvaluator`, dan `NativeVerifyGateRunner`). Mendukung prioritas **Custom `SdlcBundlePath`** (mis. `sdlc-guardrails.mjs` / `verify-gate.mjs` / `~/.gemini`) `>` **Built-In Pack** `>` **`SilentSkip`**.
 
 ---
 

@@ -1516,7 +1516,7 @@
           </svg>
           <span class="brand-title">Haspra</span>
         </div>
-        <span id="hdr-os-pill" class="pill mono">v1.1.5 · win-x64</span>
+        <span id="hdr-os-pill" class="pill mono">v1.1.6 · win-x64</span>
         <span id="hdr-mcp-pill" class="pill mono">
           <span id="hdr-mcp-dot" class="dot dot-emerald"></span>
           <span id="hdr-mcp-text">MCP :5100 • Ready</span>
@@ -1705,7 +1705,7 @@
               <div class="guardrail-grid">
                 <div class="kv-row">
                   <span style="color:var(--text-secondary);">SDLC Guardrail Bundle</span>
-                  <span id="guardrail-sdlc-status" class="mono">Linked · sdlc-guardrails.mjs (Fail-Closed)</span>
+                  <span id="guardrail-sdlc-status" class="mono">BuiltIn · Native C# Built-In Pack (Zero Node.js)</span>
                 </div>
                 <div class="kv-row">
                   <span style="color:var(--text-secondary);">Admin Port (:5101)</span>
@@ -1828,7 +1828,7 @@
       <div class="bottom-group">
         <span id="status-admin-port">Admin :5101 (Localhost-Only · CSRF Protected)</span>
         <span>·</span>
-        <span id="status-guardrail">Guardrail: sdlc-guardrails.mjs (Linked)</span>
+        <span id="status-guardrail">Guardrail: Native C# (BuiltIn)</span>
         <span>·</span>
         <span id="status-ws-count" class="tabular">2 Workspaces Enabled</span>
         <span>·</span>
@@ -2276,7 +2276,7 @@
           const iso = (offsetMs) => new Date(now + offsetMs).toISOString();
           return {
             host: {
-              version: 'v1.1.5',
+              version: 'v1.1.6',
               osRid: 'win-x64',
               mcpPort: 5100,
               adminPort: 5101,
@@ -2284,8 +2284,8 @@
               allowedHosts: ['127.0.0.1', 'localhost', 'haspra.example.com'],
               processGuardKind: 'WindowsJobObject',
               tokenStorageKind: 'Windows DPAPI (CurrentUser)',
-              sdlcGuardrailStatus: 'Linked',
-              sdlcBundlePath: '~/.gemini'
+              sdlcGuardrailStatus: 'BuiltIn',
+              sdlcBundlePath: null
             },
             mode: {
               autoApproveMode: 'off',
@@ -3794,7 +3794,12 @@
           const enabledWs = st.workspaces.filter((w) => w.enabled).length;
           dom.navWsBadge.textContent = enabledWs + ' active';
 
-          dom.statusGuardrail.textContent = 'Guardrail: sdlc-guardrails.mjs (' + st.host.sdlcGuardrailStatus + ')';
+          dom.statusGuardrail.textContent =
+            st.host.sdlcGuardrailStatus === 'BuiltIn'
+              ? 'Guardrail: Native C# (BuiltIn)'
+              : st.host.sdlcGuardrailStatus === 'SilentSkip'
+                ? 'Guardrail: SilentSkip (Core Gate 1-5)'
+                : 'Guardrail: sdlc-guardrails.mjs (' + st.host.sdlcGuardrailStatus + ')';
           dom.statusWsCount.textContent = enabledWs === 1 ? '1 Workspace Enabled' : enabledWs + ' Workspaces Enabled';
           dom.statusAuditCount.textContent = st.auditLogs.length + ' Audit Events';
           dom.statusActiveProc.hidden = procCount === 0;
@@ -3848,7 +3853,10 @@
               metaChips.push(el('span', {
                 className: 'badge badge-emerald',
                 title: (item.checkPayload.guardrailRulesChecked || []).join('\n'),
-                textContent: 'sdlc-guardrails.mjs: ' + item.checkPayload.guardrailStatus
+                textContent:
+                  (st.host.sdlcGuardrailStatus === 'BuiltIn'
+                    ? 'Guardrail (Native C#): '
+                    : 'sdlc-guardrails.mjs: ') + item.checkPayload.guardrailStatus
               }));
             } else if (item.tool === 'oauth_authorize') {
               metaChips.push(el('span', { className: 'badge badge-rose', textContent: 'Manual Approval Required — Never Auto-Approved' }));
@@ -4281,7 +4289,12 @@
           dom.guardrailDenylist.replaceChildren(
             ...(st.hardGuardrails || []).map((pat) => el('span', { className: 'badge badge-rose mono', textContent: pat }))
           );
-          dom.guardrailSdlcStatus.textContent = st.host.sdlcGuardrailStatus + ' · sdlc-guardrails.mjs (Fail-Closed)';
+          dom.guardrailSdlcStatus.textContent =
+            st.host.sdlcGuardrailStatus === 'BuiltIn'
+              ? 'BuiltIn · Native C# Built-In Pack (Zero Node.js)'
+              : st.host.sdlcGuardrailStatus === 'SilentSkip'
+                ? 'SilentSkip · Core Gate 1-5 (No SDLC Bundle)'
+                : st.host.sdlcGuardrailStatus + ' · sdlc-guardrails.mjs (Fail-Closed)';
           dom.guardrailAllowedHosts.replaceChildren(
             ...(st.host.allowedHosts || []).map((h) => el('span', { className: 'badge badge-neutral mono', textContent: h }))
           );

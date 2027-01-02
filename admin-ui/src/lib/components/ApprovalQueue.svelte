@@ -272,7 +272,9 @@
 								class={BADGE_EMERALD}
 								title={(item.checkPayload.guardrailRulesChecked ?? []).join('\n')}
 							>
-								sdlc-guardrails.mjs: {item.checkPayload.guardrailStatus || 'PASS'}
+								{store.state?.host?.sdlcGuardrailStatus === 'BuiltIn'
+									? `Guardrail (Native C#): ${item.checkPayload.guardrailStatus || 'PASS'}`
+									: `sdlc-guardrails.mjs: ${item.checkPayload.guardrailStatus || 'PASS'}`}
 							</span>
 						{:else if item.tool === 'oauth_authorize'}
 							<span class={BADGE_ROSE}>Manual Approval Required &mdash; Never Auto-Approved</span>

@@ -59,9 +59,10 @@ The wizard guides you through:
    - **`[2] Cloudflare Quick Tunnel`** → quick testing without a custom domain (`cloudflared tunnel --url http://127.0.0.1:5100`).
    - **`[3] Caddy / Nginx / Reverse Proxy`** → sets `trustCloudflareHeaders: false` (see complete proxy templates in [README.md](../../README.md#public-https-exposure-5100-only)).
 3. **Initial workspace (optional):** Register a logical alias + local path (validated immediately by Gate 2 `IWorkspacePathGuard`).
-4. **SDLC Guardrail Bundle (100% optional, local & cross-OS):** If unconfigured (`none`), Haspra runs normally in `SilentSkip` mode with all 5 built-in security gates active. To enable optional CLI guardrails (`sdlc-guardrails.mjs`), `verify_gate`, and `load_sdlc_context`, you can either:
-   - Use the companion repo [antigravity-custom-agents](https://github.com/kevinap29/antigravity-custom-agents) (auto-detected if installed at `~/.gemini`, or point `sdlcBundlePath` to a local clone), **or**
-   - Use your own custom repo/folder following the contract layout (`hooks/sdlc-guardrails.mjs`, `scripts/verify-gate.mjs`, and/or `agents/*.md`, `rules/*.md`, `skills/*/SKILL.md`).
+4. **SDLC Guardrail Bundle (`--sdlc-bundle builtin|none|<path>`):** Fresh installs (`haspra init` / `haspra setup`) enable the **Built-In Embedded SDLC Pack** by default (**zero Node.js** — 11 agents, 4 rules, 5 skills, native C# `BuiltInSdlcGuardrailEvaluator`, and native `verify_gate`). Resolution priority is `Custom SdlcBundlePath > Built-In Pack > SilentSkip`:
+   - **Built-In Pack (`--sdlc-bundle builtin`, default on fresh installs):** Active immediately with zero external repos or Node.js required.
+   - **Custom Local Bundle (`--sdlc-bundle <path>`):** Point to any custom directory (including `"~/.gemini"`) following the contract layout (`hooks/sdlc-guardrails.mjs`, `scripts/verify-gate.mjs`, and/or `agents/*.md`, `rules/*.md`, `skills/*/SKILL.md`).
+   - **SilentSkip (`--sdlc-bundle none`):** Disables SDLC hooks/context loading while keeping all 5 core security gates active.
    *(Security note: `~/.gemini` is safe as `sdlcBundlePath`, but never register `~/.gemini` as a regular workspace.)*
 5. **Credential Bootstrap (`secrets.dat`):** Prints 3 one-time secrets (**`OAuth Client ID`**, **`OAuth Client Secret`**, **`Static Bearer PAT`**) on first initialization.
 

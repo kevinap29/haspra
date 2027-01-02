@@ -48,11 +48,79 @@ export const CHANGELOG_CATEGORY_STYLES: Record<
 
 export const CHANGELOG_RELEASES: ChangelogRelease[] = [
 	{
+		id: 'v1.1.6',
+		version: 'v1.1.6',
+		date: '2027-01-02',
+		tests: '706/706',
+		badges: ['latest'],
+		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.6`,
+		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.5...v1.1.6`,
+		compareLabel: 'v1.1.5...v1.1.6',
+		shaUrl: `${EXTERNAL_LINKS.github}/releases/download/v1.1.6/SHA256SUMS.txt`,
+		hasUpgradeBlock: true,
+		summary: {
+			en: 'Dual-Mode Built-In SDLC Pack, Memory/Changelog Gates, Admin UI Copy & Bilingual Docs Sync',
+			id: 'SDLC Pack Bawaan Dual-Mode, Gerbang Memory/Changelog, Copy Admin UI & Sinkronisasi Docs Bilingual'
+		},
+		groups: [
+			{
+				category: 'added',
+				items: [
+					{
+						lead: {
+							en: 'Memory Resolution & Phase 5 Changelog Gates (`assets/sdlc-pack/`, `docs/skills/haspra-workspace-lead.md`, `AGENTS.md`):',
+							id: 'Gerbang Resolusi Memory & Changelog Fase 5 (`assets/sdlc-pack/`, `docs/skills/haspra-workspace-lead.md`, `AGENTS.md`):'
+						},
+						text: {
+							en: 'Added canonical `repo_name` resolution (`AGENTS.md` first), `min_score: 0.60` / `memory_list` anti-miss rule, and a proactive Phase 5 `CHANGELOG.md` / versioning gate (including `pack.manifest.json` `packVersion`) across `assets/sdlc-pack/`, `docs/skills/haspra-workspace-lead.md`, and `AGENTS.md`.',
+							id: 'Menambahkan resolusi kanonikal `repo_name` (prioritas `AGENTS.md`), aturan anti-miss `min_score: 0.60` / `memory_list`, serta gerbang proaktif Fase 5 `CHANGELOG.md` / versioning (termasuk `packVersion` pada `pack.manifest.json`) di `assets/sdlc-pack/`, `docs/skills/haspra-workspace-lead.md`, dan `AGENTS.md`.'
+						}
+					},
+					{
+						lead: {
+							en: 'Built-In SDLC Pack & Dual-Mode Regression Tests (`EmbeddedSdlcPackAndGuardrailTests.cs`):',
+							id: 'Tes Regresi Built-In SDLC Pack & Dual-Mode (`EmbeddedSdlcPackAndGuardrailTests.cs`):'
+						},
+						text: {
+							en: 'Added P1–P7 & dual-mode regression coverage for the embedded SDLC pack and guardrails (`706/706` Release tests passing).',
+							id: 'Menambahkan cakupan tes regresi P1–P7 & dual-mode untuk SDLC pack tertanam dan guardrail (`706/706` tes Release lolos).'
+						}
+					}
+				]
+			},
+			{
+				category: 'changed',
+				items: [
+					{
+						lead: {
+							en: 'Dual-Mode Built-In SDLC Pack Cleanup (`assets/sdlc-pack/`):',
+							id: 'Pembersihan Built-In SDLC Pack Dual-Mode (`assets/sdlc-pack/`):'
+						},
+						text: {
+							en: 'Cleaned up `qa-auditor.md`, `ui-prototyper.md`, `team-lead.md` (`### Memory MCP Sync`), `TEAM_LEAD_OPTIONAL_GATES.md`, `ENGINEERING_RULES.md` (`production` branch), `frontend-mobile-patterns/SKILL.md` (Microsoft Learn Docs MCP parity), and 9 plugin-path files (`haspra-sdlc` + `load_sdlc_context`, keeping `agy-fast`/`rtk` optional).',
+							id: 'Membersihkan `qa-auditor.md`, `ui-prototyper.md`, `team-lead.md` (`### Memory MCP Sync`), `TEAM_LEAD_OPTIONAL_GATES.md`, `ENGINEERING_RULES.md` (branch `production`), `frontend-mobile-patterns/SKILL.md` (paritas Microsoft Learn Docs MCP), serta 9 file path plugin (`haspra-sdlc` + `load_sdlc_context`, menjaga `agy-fast`/`rtk` tetap opsional).'
+						}
+					},
+					{
+						lead: {
+							en: 'Admin UI Copy, Website Docs & Demo Sync (`admin-ui/`, `website/`, `docs/`, `README*.md`):',
+							id: 'Sinkronisasi Copy Admin UI, Docs Website & Demo (`admin-ui/`, `website/`, `docs/`, `README*.md`):'
+						},
+						text: {
+							en: 'Updated Admin UI (`ApprovalQueue.svelte`, `App.svelte`, `SdlcBundleModal.svelte` — zero DTO changes), `website/` EN/ID Gate 2 cards, `cli-troubleshooting.md` `config.json` example, `admin-dashboard.md` keywords, removed unused `EXTERNAL_LINKS.companionAgents`, flipped `demo.html` to `BuiltIn`/`v1.1.6`, added the archival banner in `docs/Haspra Prototype Documentation.md`, and synced `README*.md`, `docs/Haspra Specification.md`, and `docs/{en,id}/installation-and-usage.md`.',
+							id: 'Memperbarui Admin UI (`ApprovalQueue.svelte`, `App.svelte`, `SdlcBundleModal.svelte` — tanpa perubahan DTO), kartu Gate 2 EN/ID `website/`, contoh `config.json` `cli-troubleshooting.md`, kata kunci `admin-dashboard.md`, menghapus `EXTERNAL_LINKS.companionAgents` yang tidak terpakai, mengubah `demo.html` ke `BuiltIn`/`v1.1.6`, menambahkan banner arsip di `docs/Haspra Prototype Documentation.md`, serta menyelaraskan `README*.md`, `docs/Haspra Specification.md`, dan `docs/{en,id}/installation-and-usage.md`.'
+						}
+					}
+				]
+			}
+		]
+	},
+	{
 		id: 'v1.1.5',
 		version: 'v1.1.5',
 		date: '2027-01-01',
 		tests: '705/705',
-		badges: ['latest', 'security'],
+		badges: ['security'],
 		releaseUrl: `${EXTERNAL_LINKS.github}/releases/tag/v1.1.5`,
 		compareUrl: `${EXTERNAL_LINKS.github}/compare/v1.1.4...v1.1.5`,
 		compareLabel: 'v1.1.4...v1.1.5',

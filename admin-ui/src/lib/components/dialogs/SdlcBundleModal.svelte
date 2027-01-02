@@ -178,10 +178,10 @@
 
 			<div class={DLG_BODY}>
 				<div class={HINT_TEXT}>
-					Choose between Haspra&rsquo;s zero-Node built-in SDLC pack, a custom local
-					<code class="font-mono">antigravity-custom-agents</code> /
-					<code class="font-mono">~/.gemini</code> path, or <code class="font-mono">SilentSkip</code>.
-					Changes apply live and persist to <code class="font-mono">config.json</code>.
+					Choose between Haspra&rsquo;s zero-Node built-in SDLC pack, a custom local SDLC bundle
+					directory / <code class="font-mono">~/.gemini</code> path, or
+					<code class="font-mono">SilentSkip</code>. Changes apply live and persist to
+					<code class="font-mono">config.json</code>.
 				</div>
 
 				{#if formError}
@@ -262,7 +262,7 @@
 							id="sdlc-bundle-path"
 							type="text"
 							class="{INPUT_BASE} w-full font-mono"
-							placeholder="e.g. C:\dev\antigravity-custom-agents or ~/.gemini"
+							placeholder="e.g. C:\dev\my-sdlc-bundle or ~/.gemini"
 							value={pathValue}
 							oninput={(e) => {
 								pathValue = e.currentTarget.value;

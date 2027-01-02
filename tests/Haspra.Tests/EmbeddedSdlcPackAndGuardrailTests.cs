@@ -496,4 +496,84 @@ public sealed class EmbeddedSdlcPackAndGuardrailTests : IDisposable
             Assert.True(desc!.Length >= 80, $"Tool '{toolName}' description is too short for Glama TDQS ({desc.Length} chars).");
         }
     }
+
+    [Fact]
+    public void EmbeddedSdlcPack_V116_AlignsDualModeMemorySyncProtectedBranchesAndReleaseParity()
+    {
+        var pack = new EmbeddedSdlcPackProvider();
+        Assert.Equal("1.1.6", pack.PackVersion);
+
+        Assert.True(pack.TryGetArtifact("agent", "qa-auditor", out _, out var qaAuditor));
+        Assert.True(pack.TryGetArtifact("agent", "ui-prototyper", out _, out var uiPrototyper));
+        Assert.True(pack.TryGetArtifact("agent", "team-lead", out _, out var teamLead));
+        Assert.True(pack.TryGetArtifact("agent", "frontend-mobile", out _, out var frontendMobile));
+        Assert.True(pack.TryGetArtifact("agent", "devops-release", out _, out var devopsRelease));
+        Assert.True(pack.TryGetArtifact("agent", "webforms-legacy", out _, out var webformsLegacy));
+        Assert.True(pack.TryGetArtifact("agent", "fullstack-engineer", out _, out var fullstackEngineer));
+        Assert.True(pack.TryGetArtifact("rule", "TEAM_LEAD_OPTIONAL_GATES", out _, out var optionalGates));
+        Assert.True(pack.TryGetArtifact("rule", "ENGINEERING_RULES", out _, out var engineeringRules));
+        Assert.True(pack.TryGetArtifact("skill", "frontend-mobile-patterns", out _, out var frontendSkill));
+
+        // P1: qa-auditor forbids agy-fast apply_edits/run_checks while permitting Haspra MCP run_checks(preset: "verify_gate")
+        Assert.Contains("Calling `agy-fast` `apply_edits` or `agy-fast` `run_checks`", qaAuditor, StringComparison.Ordinal);
+        Assert.Contains("run_checks(preset: \"verify_gate\")` IS permitted", qaAuditor, StringComparison.Ordinal);
+
+        // P2: ui-prototyper removes remote npx download and uses dual-mode UI_STANDARDS
+        Assert.DoesNotContain("npx -y modern-web-guidance@latest", uiPrototyper, StringComparison.Ordinal);
+        Assert.Contains("haspra-sdlc", uiPrototyper, StringComparison.Ordinal);
+        Assert.Contains("load_sdlc_context", uiPrototyper, StringComparison.Ordinal);
+
+        // P3: team-lead renames Central Memory Sync heading to Memory MCP Sync
+        Assert.Contains("### Memory MCP Sync", teamLead, StringComparison.Ordinal);
+        Assert.DoesNotContain("### Central Memory Sync", teamLead, StringComparison.Ordinal);
+
+        // P4: TEAM_LEAD_OPTIONAL_GATES no longer prescribes legacy add-on updater script
+        Assert.DoesNotContain(@".\update.ps1 -AddStacks", optionalGates, StringComparison.Ordinal);
+        Assert.DoesNotContain("bash update.sh --add-stacks", optionalGates, StringComparison.Ordinal);
+        Assert.Contains("haspra clients sync", optionalGates, StringComparison.Ordinal);
+
+        // P5: ENGINEERING_RULES protects production; MAUI/Blazor Docs section includes Microsoft Learn Docs MCP parity
+        Assert.Contains("`production`", engineeringRules, StringComparison.Ordinal);
+        var mauiSectionIdx = frontendSkill.IndexOf("## 2. .NET MAUI Hybrid Blazor", StringComparison.Ordinal);
+        var uiSectionIdx = frontendSkill.IndexOf("## 3. UI Standards", StringComparison.Ordinal);
+        Assert.True(mauiSectionIdx >= 0 && uiSectionIdx > mauiSectionIdx);
+        var mauiSection = frontendSkill[mauiSectionIdx..uiSectionIdx];
+        Assert.Contains("microsoft_docs_search", mauiSection, StringComparison.Ordinal);
+        Assert.Contains("microsoft_docs_fetch", mauiSection, StringComparison.Ordinal);
+        Assert.Contains("microsoft_code_sample_search", mauiSection, StringComparison.Ordinal);
+
+        // P6: Canonical repo_name precedence and semantic anti-miss rule in team-lead and TEAM_LEAD_OPTIONAL_GATES
+        foreach (var doc in new[] { teamLead, optionalGates })
+        {
+            Assert.Contains("min_score: 0.60", doc, StringComparison.Ordinal);
+            Assert.Contains("memory_list", doc, StringComparison.Ordinal);
+            Assert.Contains("Vaultra Memory", doc, StringComparison.Ordinal);
+            Assert.Contains("repo_name", doc, StringComparison.Ordinal);
+        }
+
+        // P7: Release version & changelog parity checks in team-lead and qa-auditor
+        foreach (var doc in new[] { teamLead, qaAuditor })
+        {
+            Assert.Contains("CHANGELOG.md", doc, StringComparison.Ordinal);
+            Assert.Contains("packVersion", doc, StringComparison.Ordinal);
+        }
+
+        // Dual-mode: all 9 pack docs referencing haspra-sdlc also document load_sdlc_context
+        foreach (var (name, content) in new[]
+        {
+            ("team-lead", teamLead),
+            ("qa-auditor", qaAuditor),
+            ("frontend-mobile", frontendMobile),
+            ("devops-release", devopsRelease),
+            ("ui-prototyper", uiPrototyper),
+            ("webforms-legacy", webformsLegacy),
+            ("fullstack-engineer", fullstackEngineer),
+            ("TEAM_LEAD_OPTIONAL_GATES", optionalGates),
+            ("frontend-mobile-patterns", frontendSkill)
+        })
+        {
+            Assert.True(content.Contains("haspra-sdlc", StringComparison.Ordinal), $"{name} should reference haspra-sdlc.");
+            Assert.True(content.Contains("load_sdlc_context", StringComparison.Ordinal), $"{name} should reference load_sdlc_context.");
+        }
+    }
 }

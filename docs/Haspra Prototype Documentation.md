@@ -1,5 +1,7 @@
 # Spesifikasi Prototype UI/UX: Haspra Local Admin Dashboard (`127.0.0.1:5101`)
 
+> **Status Arsip (Migrasi Produksi):** Dokumen ini mendeskripsikan prototype awal era `v1.0.0` (single-file HTML / native ES modules tanpa build step). UI produksi Haspra `:5101` sekarang bersumber di `admin-ui/` (**Vite 6 + Svelte 5 Runes + Tailwind CSS v4 + TypeScript**) dan dikompilasi menjadi 3 aset `.gitignore`d tertanam di `src/Haspra.Host/wwwroot/` (`index.html`, `css/app.css`, `js/app.js`). Pertahankan dokumen ini hanya sebagai arsip referensi historis desain.
+
 Prototype ini dirancang sebagai **satu file HTML mandiri (`_prototypes/haspra-dashboard-v2.html`)** yang interaktif penuh menggunakan mock event engine, sekaligus menjadi acuan implementasi UI produksi tertanam (`src/Haspra.Host/wwwroot/index.html` + modular `css/*.css` & native ES modules `js/**/*.js`) di `.NET 10` tanpa *build step* Node/Vite dan tanpa ketergantungan jaringan eksternal.
 
 > **Referensi Arsitektur & Kontrak API:** Seluruh tipe DTO (`camelCase`), rute `/admin/api/*`, dan aturan 5 Gerbang Keamanan pada dokumen ini tersinkronisasi 1:1 dengan [Haspra Specification.md](Haspra%20Specification.md).

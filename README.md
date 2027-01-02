@@ -56,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/kevinap29/haspra/main/scripts/insta
 ```bash
 haspra setup
 ```
-Configures your public HTTPS domain (`PublicMcpUrl`, `AllowedHosts`), proxy/tunnel mode (auto-detects `~/.cloudflared/<uuid>.json` and generates `~/.cloudflared/config.yml`), optional initial workspace, optional local SDLC Guardrail Bundle (supports the companion [antigravity-custom-agents](https://github.com/kevinap29/antigravity-custom-agents) repo via auto-detected `"~/.gemini"`, a custom clone/folder via `--sdlc-bundle`, or `SilentSkip`), and prints your one-time `OAuth Client ID`, `OAuth Client Secret`, and `Static Bearer PAT`.
+Configures your public HTTPS domain (`PublicMcpUrl`, `AllowedHosts`), proxy/tunnel mode (auto-detects `~/.cloudflared/<uuid>.json` and generates `~/.cloudflared/config.yml`), optional initial workspace, SDLC Guardrail Bundle (**fresh installs default to the Built-In Embedded SDLC Pack — zero Node.js, 11 agents / 4 rules / 5 skills + native C# guardrails & `verify_gate`**; configurable via `--sdlc-bundle builtin|none|<path>` for a custom local bundle or `SilentSkip`), and prints your one-time `OAuth Client ID`, `OAuth Client Secret`, and `Static Bearer PAT`.
 
 ### 3. Start as Background Service
 
@@ -83,8 +83,8 @@ haspra clients sync --targets detected --dry-run
 haspra --stdio
 
 # Optional: run the official GHCR OCI --stdio container (Official MCP Registry: io.github.kevinap29/haspra)
-docker pull ghcr.io/kevinap29/haspra:1.1.5
-docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.5
+docker pull ghcr.io/kevinap29/haspra:1.1.6
+docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.6
 ```
 
 Then open **`http://127.0.0.1:5101`** locally (or via `ssh -N -L 5101:127.0.0.1:5101 user@vps`), inspect live **Token Savings (30d)** telemetry, click **`Alerts: OFF` → `Alerts: ON`** to enable native Desktop Approval Notifications, connect Gemini Web, and optionally click **`Copy Skill`** on the **Gemini Web OAuth 2.1 Connector** card to install the bundle-agnostic [`haspra-workspace-lead.md`](docs/skills/haspra-workspace-lead.md) skill in Gemini Web.

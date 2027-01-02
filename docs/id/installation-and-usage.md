@@ -59,9 +59,10 @@ Wizard interaktif ini menuntun Anda mengisi:
    - **`[2] Cloudflare Quick Tunnel`** → untuk testing cepat tanpa domain (`cloudflared tunnel --url http://127.0.0.1:5100`).
    - **`[3] Caddy / Nginx / Reverse Proxy`** → mengatur `trustCloudflareHeaders: false` (lihat contoh config lengkap di [README.id.md](../../README.id.md#eksposur-https-publik-hanya-5100)).
 3. **Workspace pertama (opsional):** Daftarkan alias + path lokal (divalidasi langsung oleh Gate 2 `IWorkspacePathGuard`).
-4. **SDLC Guardrail Bundle (100% opsional, lokal & lintas OS):** Jika dikosongkan (`none`), Haspra tetap berjalan normal dalam mode `SilentSkip` dengan seluruh 5 gerbang keamanan inti aktif. Untuk mengaktifkan guardrail CLI tambahan (`sdlc-guardrails.mjs`), preset `verify_gate`, dan tool `load_sdlc_context`, Anda dapat:
-   - Memakai repo pendamping [antigravity-custom-agents](https://github.com/kevinap29/antigravity-custom-agents) (otomatis terdeteksi jika terpasang di `"~/.gemini"`, atau arahkan `sdlcBundlePath` ke clone lokal), **atau**
-   - Memakai repo/folder custom sendiri yang menyediakan struktur kontrak opsional (`hooks/sdlc-guardrails.mjs`, `scripts/verify-gate.mjs`, dan/atau `agents/*.md`, `rules/*.md`, `skills/*/SKILL.md`).
+4. **SDLC Guardrail Bundle (`--sdlc-bundle builtin|none|<path>`):** Instalasi baru (`haspra init` / `haspra setup`) mengaktifkan **Built-In Embedded SDLC Pack** secara default (**tanpa Node.js** — 11 agents, 4 rules, 5 skills, `BuiltInSdlcGuardrailEvaluator` C# native, dan `verify_gate` native). Prioritas resolusi adalah `Custom SdlcBundlePath > Built-In Pack > SilentSkip`:
+   - **Built-In Pack (`--sdlc-bundle builtin`, default instalasi baru):** Langsung aktif tanpa repo eksternal maupun Node.js.
+   - **Bundel Lokal Kustom (`--sdlc-bundle <path>`):** Arahkan ke folder kustom mana pun (termasuk `"~/.gemini"`) yang menyediakan struktur kontrak (`hooks/sdlc-guardrails.mjs`, `scripts/verify-gate.mjs`, dan/atau `agents/*.md`, `rules/*.md`, `skills/*/SKILL.md`).
+   - **SilentSkip (`--sdlc-bundle none`):** Menonaktifkan hook/konteks SDLC sambil mempertahankan seluruh 5 gerbang keamanan inti.
    *(Catatan keamanan: `~/.gemini` aman dipakai sebagai `sdlcBundlePath`, tetapi jangan pernah daftarkan `~/.gemini` sebagai workspace biasa.)*
 5. **Inisialisasi Kredensial (`secrets.dat`):** Mencetak 3 kredensial sekali tampil (**`OAuth Client ID`**, **`OAuth Client Secret`**, **`Static Bearer PAT`**) bila baru pertama kali dibuat.
 
