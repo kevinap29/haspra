@@ -46,12 +46,13 @@ Every mutating `apply_edits`, CLI `run_checks`, or OAuth 2.1 consent call pauses
 - **Desktop Alerts:** Click **Alerts: OFF** → **Alerts: ON** in the top bar to enable native browser notifications and `(N)` unread tab badges whenever a new approval arrives.
 - **Keyboard Shortcuts (top approval card):** Press `A` for **Approve Once**, `S` for **Approve for Session** (when eligible), or `R` to **Reject** with any optional correction guidance you typed.
 - **Active Processes & Force-Stop:** Running CLI checks stream live output tails and elapsed timers on the right panel with a one-click **Force-Stop** button (`WindowsJobObject` / POSIX process group kill).
+- **Pre-Disk Anti-Slop Badges:** Before disk writes, `AtomicEditEngine.PrepareAsync` scans added lines in memory (with redacted snippets) and surfaces `ERROR` defects (`chat-leftover`, `truncation-placeholder`, `broken-empty-link`, `local-file-uri`) or `WARNING` advisories directly inside the approval card without `{@html}`.
 - **Token Savings (30d) Telemetry (`GET /admin/api/telemetry`):** Backed by SQLite schema v2 (`raw_bytes` vs `returned_bytes`), the live SSE **Token Savings** card tracks total calls, spill counts, bytes saved, and estimated tokens saved across bounded tools (`batch_search`, `quick_outline`, `read_slices`, `git_status_diff`, `load_sdlc_context`, `run_checks`).
 
 ## Auto-Approve Modes, High-Risk Manifests & Kill Switch {#auto-approve-controls}
 
 - **Global Auto-Approve (`OFF` / `Safe` / `Full`):** Keep `OFF` for full manual control, use `Safe` to auto-approve routine code edits and standard checks, or `Full` for Gate 2-validated automation (with live **Auto-OFF TTL countdown**, default `30m`, and Loop Breaker protection: `> 10` mutations/60s or `3` consecutive failures automatically reset to `OFF` and clear active Session Rules).
-- **High-Risk Manifest Protection:** Even when `Safe` mode or Session Rules are active, edits targeting build/security manifests (`*.csproj`, `*.props`, `*.targets`, `package.json`, `nuget.config`, `global.json`, `dotnet-tools.json`, `.antigravity-sdlc.json`) and file deletions (`DELETE`) always stay manual at Gate 4.
+- **High-Risk Manifest & Anti-Slop Protection:** Even when `Safe` mode or Session Rules are active, edits targeting build/security manifests (`*.csproj`, `*.props`, `*.targets`, `package.json`, `nuget.config`, `global.json`, `dotnet-tools.json`, `.antigravity-sdlc.json`), file deletions (`DELETE`), and diffs flagged with objective Anti-Slop `ERROR` defects always stay manual at Gate 4.
 - **Global Kill Switch:** Click **Pause All Calls** in the header to immediately block all incoming MCP requests at Gate 1 (`HASPRA_PAUSED`) until resumed.
 
 ## Workspace Policies & Optional SDLC Guardrail Bundle {#workspace-controls}
