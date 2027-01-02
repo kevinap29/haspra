@@ -424,6 +424,31 @@ public sealed class TelemetryAndSchemaV2Tests : IDisposable
         Assert.Contains("github/codeql-action/init@", codeqlText, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void VersionManifests_AcrossBuildPropsAdminUiWebsiteAndSdlcPack_MatchFallbackVersion()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var expected = HaspraVersion.FallbackVersion;
+
+        var buildProps = File.ReadAllText(Path.Combine(repoRoot, "Directory.Build.props"));
+        Assert.Contains($">{expected}</Version>", buildProps, StringComparison.Ordinal);
+
+        using (var adminPkg = JsonDocument.Parse(File.ReadAllText(Path.Combine(repoRoot, "admin-ui", "package.json"))))
+        {
+            Assert.Equal(expected, adminPkg.RootElement.GetProperty("version").GetString());
+        }
+
+        using (var webPkg = JsonDocument.Parse(File.ReadAllText(Path.Combine(repoRoot, "website", "package.json"))))
+        {
+            Assert.Equal(expected, webPkg.RootElement.GetProperty("version").GetString());
+        }
+
+        using (var packManifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(repoRoot, "assets", "sdlc-pack", "pack.manifest.json"))))
+        {
+            Assert.Equal(expected, packManifest.RootElement.GetProperty("packVersion").GetString());
+        }
+    }
+
     private sealed class SimpleDbContextFactory(DbContextOptions<HaspraDbContext> options) : IDbContextFactory<HaspraDbContext>
     {
         public HaspraDbContext CreateDbContext() => new(options);

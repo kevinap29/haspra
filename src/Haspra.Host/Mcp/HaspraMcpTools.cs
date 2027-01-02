@@ -93,8 +93,7 @@ public sealed class HaspraMcpTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(ListWorkspacesOutput))]
     [Description(
-        "Read-only workspace inventory with no side effects. Lists enabled local workspaces with logical alias, policy ('AskApprove' or 'ReadOnly'), autoApproveOverride, current Git branch, and isOnProtectedBranch flag. " +
-        "Returns JSON { workspaces: [{ alias, policy, autoApproveOverride, currentBranch, isOnProtectedBranch }] } (never exposes host filesystem paths; errors return { errorCode, gate, message, retryable } with IsError=true).")]
+        "Read-only workspace inventory (call this first in any session before other tools). Lists allowlisted workspace aliases, policies ('AskApprove' or 'ReadOnly'), autoApproveOverride, current Git branch, and isOnProtectedBranch without exposing host paths. Use this before batch_search, read_slices, or apply_edits.")]
     public Task<CallToolResult> ListWorkspacesAsync(CancellationToken ct = default) =>
         ExecuteToolAsync(
             "list_workspaces",
@@ -110,8 +109,7 @@ public sealed class HaspraMcpTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(BatchSearchOutput))]
     [Description(
-        "Read-only code search with no side effects. Runs 1..20 text, regex, or glob queries across a registered workspace while respecting nested .gitignore rules and Gate 2 Hard Secret Denylist within an 8.8 KB UTF-8 budget. " +
-        "Returns JSON { results: [{ queryIndex, matches, matchCount }], truncated, spillId, totalLines, totalBytes, hint } (paginate truncated outputs with read_slices(spillId); errors return { errorCode, gate, message, retryable } with IsError=true).")]
+        "Read-only batch code search (1..20 text, regex, or glob queries) respecting nested .gitignore and Gate 2 Hard Secret Denylist within an 8.8 KB UTF-8 budget. Use first to locate files or symbols before calling quick_outline or read_slices; paginate truncated outputs with read_slices(spillId).")]
     public Task<CallToolResult> BatchSearchAsync(
         [MinLength(1), MaxLength(128)]
         [Description("Registered workspace alias.")] string workspace,
@@ -145,8 +143,7 @@ public sealed class HaspraMcpTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(QuickOutlineOutput))]
     [Description(
-        "Read-only outline extractor with no side effects. Extracts lightweight symbol outlines [startLine, endLine] for 1..30 workspace files (C#, TS/JS, Python, SQL, JSON, YAML, markup) within an 8.8 KB UTF-8 budget. " +
-        "Returns JSON { files: [{ path, language, symbols: [{ name, kind, startLine, endLine }] }], truncated, spillId, totalLines, totalBytes, hint } (errors return { errorCode, gate, message, retryable } with IsError=true).")]
+        "Read-only symbol outline extractor for 1..30 workspace files (C#, TS/JS, Python, SQL, JSON, YAML, markup) within an 8.8 KB UTF-8 budget. Prefer this over read_slices on unfamiliar or large files to discover [startLine, endLine] ranges first, after confirming file paths with batch_search.")]
     public Task<CallToolResult> QuickOutlineAsync(
         [MinLength(1), MaxLength(128)]
         [Description("Registered workspace alias.")] string workspace,
@@ -167,8 +164,7 @@ public sealed class HaspraMcpTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(ReadSlicesOutput))]
     [Description(
-        "Read-only file slice reader with no side effects. Reads specific 1-based line ranges from 1..20 workspace files OR paginates an existing spillId within an 8.8 KB UTF-8 budget (slices XOR spillId), enforcing Gate 2 Hard Secret Denylist and secret redaction. " +
-        "Returns JSON { chunks: [{ source, startLine, endLine, totalLines, content }], truncated, spillId, totalLines, totalBytes, hint } (errors return { errorCode, gate, message, retryable } with IsError=true).")]
+        "Read-only bounded file reader (1..20 line-range slices) OR spillId paginator (slices XOR spillId) within an 8.8 KB UTF-8 budget, enforcing Gate 2 Hard Secret Denylist and secret redaction. Use after batch_search/quick_outline to inspect exact lines before apply_edits, or to paginate any truncated spillId.")]
     public Task<CallToolResult> ReadSlicesAsync(
         [MinLength(1), MaxLength(128)]
         [Description("Registered workspace alias (required when reading file slices).")] string? workspace = null,
@@ -201,8 +197,7 @@ public sealed class HaspraMcpTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(GitStatusDiffOutput))]
     [Description(
-        "Read-only Git inspector with no side effects. Runs safe read-only git status or diff ('status', 'diff_unstaged', 'diff_staged', 'diff_stat') on a registered workspace with secret redaction and 8.8 KB UTF-8 spill pagination. " +
-        "Returns JSON { branch, isOnProtectedBranch, output, truncated, spillId, totalLines, totalBytes, hint } (errors return { errorCode, gate, message, retryable } with IsError=true).")]
+        "Read-only Git status and diff inspector ('status', 'diff_unstaged', 'diff_staged', 'diff_stat') with secret redaction and 8.8 KB spill pagination. Always prefer this over run_checks(executable='git') for inspecting working tree changes or diffs before and after apply_edits.")]
     public Task<CallToolResult> GitStatusDiffAsync(
         [MinLength(1), MaxLength(128)]
         [Description("Registered workspace alias.")] string workspace,
@@ -224,8 +219,7 @@ public sealed class HaspraMcpTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(LoadSdlcContextOutput))]
     [Description(
-        "Read-only SDLC context loader with no side effects. Inspects available SDLC artifacts (category='catalog') or loads a specific 'agent', 'rule', or 'skill' markdown from custom SdlcBundlePath or the built-in embedded SDLC pack (returns status='silent_skip' when neither is active). " +
-        "Returns JSON { status, source, resolvedRelativePath, content, agents, rules, skills, hasVerifyGate, skillTriggers, truncated, spillId, hint } (errors return { errorCode, gate, message, retryable } with IsError=true).")]
+        "Read-only SDLC context loader. Call with category='catalog' first to list active agents, rules, skills, hasVerifyGate, and skillTriggers from custom SdlcBundlePath or the built-in pack, then load specific markdown artifacts by name. If status='silent_skip', read repo docs (AGENTS.md/README.md) with read_slices instead.")]
     public Task<CallToolResult> LoadSdlcContextAsync(
         [AllowedValues("catalog", "agent", "rule", "skill")]
         [Description("SDLC category: 'catalog' (list available artifacts), 'agent', 'rule', or 'skill'.")] string category,
@@ -246,8 +240,7 @@ public sealed class HaspraMcpTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(ApplyEditsOutput))]
     [Description(
-        "Mutating workspace edit tool governed by Gate 1-5 security policies. Atomically applies 1..50 file operations ('edit', 'create', 'overwrite', 'delete') with TOCTOU SHA-256 verification, protected-branch locks, High-Risk manifest checks, and Gate 3-4 human approval (dryRun=true previews unified diff without writing disk). " +
-        "Returns JSON { applied, dryRun, decision, files: [{ path, op, additions, deletions, newFileHash }], diffPreview } (errors return { errorCode, gate, message, retryable } with IsError=true).")]
+        "Mutating atomic file editor (1..50 'edit', 'create', 'overwrite', or 'delete' ops) governed by Gate 1-5 policies: TOCTOU SHA-256 check, protected-branch lock, High-Risk manifest & pre-disk anti-slop defect checks, and Gate 3-4 approval. Read target lines with read_slices first; use dryRun=true to preview diffs without writing disk, then verify with run_checks.")]
     public Task<CallToolResult> ApplyEditsAsync(
         [MinLength(1), MaxLength(128)]
         [Description("Registered workspace alias.")] string workspace,
@@ -289,8 +282,7 @@ public sealed class HaspraMcpTools(
         UseStructuredContent = true,
         OutputSchemaType = typeof(RunChecksOutput))]
     [Description(
-        "Controlled verification runner governed by Gate 1-5 security policies. Runs an allowlisted build/test command ('dotnet', 'npm', 'node', 'python', or read-only 'git') or preset 'verify_gate' through SdlcGuardrailBridge, Gate 3-4 approval, and per-process OS resource guards. " +
-        "Returns JSON { exitCode, durationMs, commandSummary, output, truncated, spillId, hint } (errors return { errorCode, gate, message, retryable } with IsError=true).")]
+        "Controlled build/test verification runner governed by Gate 1-5 policies. Runs allowlisted commands ('dotnet', 'npm', 'node', 'python', or read-only metadata 'git') or preset 'verify_gate' with per-process OS guards and Head+Tail stdout truncation (returns exitCode, timedOut, killedByUser, durationMs, stdout, stderr, truncated, spillId). Use git_status_diff for Git status/diffs.")]
     public Task<CallToolResult> RunChecksAsync(
         [MinLength(1), MaxLength(128)]
         [Description("Registered workspace alias.")] string workspace,

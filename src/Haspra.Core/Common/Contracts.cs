@@ -391,12 +391,21 @@ public sealed record PreparedEditFileDto(
     IReadOnlyList<EditDiffLineDto>? DiffLines = null,
     IReadOnlyList<string>? DeletePreviewLines = null);
 
+public sealed record AntiSlopFindingDto(
+    string Severity,
+    string Rule,
+    string FilePath,
+    int? LineNumber,
+    string Snippet);
+
 public sealed record EditApprovalPayloadDto(
     string DominantOp,
     int TotalAdditions,
     int TotalDeletions,
     bool AtomicPreCheckOk,
-    IReadOnlyList<PreparedEditFileDto> Files);
+    IReadOnlyList<PreparedEditFileDto> Files,
+    IReadOnlyList<AntiSlopFindingDto>? AntiSlopFindings = null,
+    bool HasAntiSlopDefects = false);
 
 public sealed record PreparedEditFilePlan(
     string RelativePath,

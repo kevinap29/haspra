@@ -194,7 +194,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Semantic Versioning releases, security hardening patches, and cross-platform packaging updates for the local workspace MCP daemon.',
 		changelogGithubReleases: 'GitHub Releases',
-		changelogTestsPassing: '700/700 Tests Passing',
+		changelogTestsPassing: '705/705 Tests Passing',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'All',
 		changelogCatSecurity: 'Security',
@@ -309,7 +309,7 @@ export const I18N: Record<Lang, UiStrings> = {
 		changelogSub:
 			'Rilis Semantic Versioning, patch penguatan keamanan, serta pembaruan paket lintas platform untuk daemon MCP workspace lokal.',
 		changelogGithubReleases: 'Rilis GitHub',
-		changelogTestsPassing: '700/700 Tes Lolos',
+		changelogTestsPassing: '705/705 Tes Lolos',
 		changelogSearchPlaceholder: 'Filter (ReDoS, Git, OAuth, UTF-8)...',
 		changelogFilterAll: 'Semua',
 		changelogCatSecurity: 'Keamanan',

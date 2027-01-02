@@ -80,12 +80,22 @@ export interface PreparedEditFileDto {
 	deletePreviewLines?: string[] | null;
 }
 
+export interface AntiSlopFindingDto {
+	severity: 'ERROR' | 'WARNING' | string;
+	rule: string;
+	filePath: string;
+	lineNumber: number | null;
+	snippet: string;
+}
+
 export interface EditApprovalPayloadDto {
 	dominantOp: string;
 	totalAdditions: number;
 	totalDeletions: number;
 	atomicPreCheckOk: boolean;
 	files: PreparedEditFileDto[];
+	antiSlopFindings?: AntiSlopFindingDto[] | null;
+	hasAntiSlopDefects?: boolean;
 }
 
 export interface CheckApprovalPayloadDto {

@@ -45,11 +45,11 @@ Selain binary native host, setiap rilis menerbitkan image OCI `--stdio` non-root
 
 ```bash
 # Tarik dan jalankan image OCI --stdio terpin dengan named volume persisten
-docker pull ghcr.io/kevinap29/haspra:1.1.4
+docker pull ghcr.io/kevinap29/haspra:1.1.5
 docker run -i --rm \
   -v haspra-data:/home/haspra/.config/haspra \
   -v /path/to/repo:/workspace:ro \
-  ghcr.io/kevinap29/haspra:1.1.4
+  ghcr.io/kevinap29/haspra:1.1.5
 
 # Atau build lokal dari Dockerfile repositori
 docker build -f deploy/glama.Dockerfile -t haspra:local .

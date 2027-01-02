@@ -188,15 +188,16 @@ public sealed class ApplyEditsHandler(
 
         var containsDelete = plan.Files.Any(f => string.Equals(f.Op, "delete", StringComparison.OrdinalIgnoreCase));
         var containsHighRiskManifest = Gate3PolicyEvaluator.ContainsHighRiskBuildOrManifestFile(touchedFiles);
-        var isHighRisk = containsDelete || containsHighRiskManifest;
+        var hasAntiSlopDefects = plan.ApprovalPayload.HasAntiSlopDefects;
+        var isHighRisk = containsDelete || containsHighRiskManifest || hasAntiSlopDefects;
         var isLoopBreakerTriggered = loopBreaker.GetStatus().Triggered;
         var isAlwaysAskWorkspace = string.Equals(workspace.AutoApproveOverride, "AlwaysAsk", StringComparison.OrdinalIgnoreCase);
 
-        // Gate 3 Precedence: Workspace AlwaysAsk > SessionRule > Workspace Safe Override > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
+        // Gate 3 Precedence: Workspace AlwaysAsk > SessionRule (skipped on Anti-Slop ERROR) > Workspace Safe Override > Global AutoApproveMode (Safe / Full) > Gate 4 Manual
         string decision;
         string decisionReason;
 
-        var matchedRule = isLoopBreakerTriggered || isAlwaysAskWorkspace
+        var matchedRule = isLoopBreakerTriggered || isAlwaysAskWorkspace || hasAntiSlopDefects
             ? null
             : sessionRuleStore.TryMatchApplyEdits(workspace.Alias, touchedFiles, containsDelete);
         if (matchedRule is not null)
@@ -213,7 +214,9 @@ public sealed class ApplyEditsHandler(
             if (effectiveMode == "full")
             {
                 decision = "AUTO";
-                decisionReason = "Auto-Approve (Full)";
+                decisionReason = hasAntiSlopDefects
+                    ? "Auto-Approve (Full — Anti-Slop defect flagged in audit)"
+                    : "Auto-Approve (Full)";
             }
             else if (effectiveMode == "safe" && !isHighRisk)
             {
@@ -227,13 +230,13 @@ public sealed class ApplyEditsHandler(
                     workspace.Alias,
                     plan,
                     workspace.AutoApproveOverride);
-                var highRiskReason = (containsDelete, containsHighRiskManifest) switch
-                {
-                    (true, true) => "High Risk (Delete + Build/Manifest File) — Manual Only in Safe Mode",
-                    (true, false) => "High Risk — Manual Only in Safe Mode",
-                    (false, true) => "High Risk (Build/Manifest File) — Manual Only in Safe Mode",
-                    _ => null
-                };
+                var highRiskTags = new List<string>(3);
+                if (containsDelete) highRiskTags.Add("Delete");
+                if (containsHighRiskManifest) highRiskTags.Add("Build/Manifest File");
+                if (hasAntiSlopDefects) highRiskTags.Add("Anti-Slop Defect");
+                var highRiskReason = highRiskTags.Count > 0
+                    ? $"High Risk ({string.Join(" + ", highRiskTags)}) — Manual Only in Safe Mode"
+                    : null;
                 var approvalSpec = new ApprovalRequestSpec(
                     RequestId: requestContext.RequestId,
                     Tool: "apply_edits",

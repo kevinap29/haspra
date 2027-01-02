@@ -85,6 +85,6 @@ haspra clients sync --targets detected --dry-run
 haspra --stdio
 
 # Atau jalankan langsung image OCI GHCR resmi (tanpa perlu instal lokal)
-docker pull ghcr.io/kevinap29/haspra:1.1.4
-docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.4
+docker pull ghcr.io/kevinap29/haspra:1.1.5
+docker run -i --rm -v haspra-data:/home/haspra/.config/haspra ghcr.io/kevinap29/haspra:1.1.5
 ```

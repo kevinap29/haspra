@@ -142,14 +142,32 @@ public sealed class AtomicEditEngine(
         var dominantOp = ComputeDominantOp(preparedFiles);
         var totalAdditions = preparedFiles.Sum(f => f.Additions);
         var totalDeletions = preparedFiles.Sum(f => f.Deletions);
-        var diffPreview = spillCacheStore.TruncateInline(outputRedactor.Redact(combinedDiff.ToString()));
+        var rawCombinedDiff = combinedDiff.ToString();
+        var diffPreview = spillCacheStore.TruncateInline(outputRedactor.Redact(rawCombinedDiff));
+
+        // Write-time pre-disk Anti-Slop scan (in-memory, zero LLM calls, redacted snippets)
+        var antiSlopReport = DiffAntiSlopScanner.ScanDiffText(rawCombinedDiff, isGitRepository: true);
+        IReadOnlyList<AntiSlopFindingDto>? antiSlopFindings = antiSlopReport.Findings.Count > 0
+            ? antiSlopReport.Findings
+                .Take(25)
+                .Select(f => new AntiSlopFindingDto(
+                    Severity: f.Severity,
+                    Rule: f.Rule,
+                    FilePath: f.FilePath,
+                    LineNumber: f.LineNumber,
+                    Snippet: outputRedactor.Redact(f.Snippet)))
+                .ToList()
+            : null;
+        var hasAntiSlopDefects = antiSlopReport.ErrorCount > 0;
 
         var approvalPayload = new EditApprovalPayloadDto(
             DominantOp: dominantOp,
             TotalAdditions: totalAdditions,
             TotalDeletions: totalDeletions,
             AtomicPreCheckOk: true,
-            Files: payloadFiles);
+            Files: payloadFiles,
+            AntiSlopFindings: antiSlopFindings,
+            HasAntiSlopDefects: hasAntiSlopDefects);
 
         return Result<PreparedEditPlan>.Success(new PreparedEditPlan(
             ApprovalPayload: approvalPayload,

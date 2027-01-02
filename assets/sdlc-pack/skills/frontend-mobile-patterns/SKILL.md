@@ -11,7 +11,7 @@ description: Implementation patterns for SvelteKit (Svelte 4 vs 5, routing, SSR/
   - **Svelte 4:** Use `export let`, `$:`, `onMount`/`onDestroy`.
   - **FORBIDDEN:** Mixing Svelte 4 and Svelte 5 syntax within a single component.
 - **Routing & Server Scope:** Handle `.svelte`, `+layout.svelte`, `+page.ts`, `+page.server.ts`, `+server.ts`, matching the adapter in `vite.config.*` (SvelteKit 3+) or legacy `svelte.config.*` (SvelteKit v2; always confirm via glob before reading).
-- **Docs & Autofixer:** Use `svelte` MCP (`list-sections`, `get-documentation`, `svelte-autofixer`), `context7` / `context7_context7` (`resolve-library-id` & `query-docs`), `modern-web-guidance` skill for modern HTML/CSS/DOM APIs, and optional `mobbin` / `mobbin_mobbin` when redesigning/matching UI screens (Silent Skip if absent).
+- **Docs & Autofixer (Capability/Gateway-Aware):** Use Svelte MCP tools (`list-sections`, `get-documentation`, `svelte-autofixer`, direct or via `muara` gateway including `*__svelte-autofixer`), Context7 (`resolve-library-id` & `query-docs`, direct or via `muara`), Microsoft Learn Docs MCP (`microsoft_docs_search` for MAUI/Blazor), `modern-web-guidance` skill for modern HTML/CSS/DOM APIs, and optional `mobbin` when redesigning/matching UI screens (Silent Skip if absent).
 
 ## 2. .NET MAUI Hybrid Blazor (Android / Desktop)
 - **Components & Host Scope:** Handle `.razor`, `@code`/code-behind, `EditForm` validation, `MauiProgram.cs`, `BlazorWebView`, local DI services, JS Interop, and Android/Desktop safe areas.

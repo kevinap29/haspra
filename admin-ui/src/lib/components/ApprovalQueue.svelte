@@ -302,6 +302,37 @@
 
 				{#if item.tool === 'apply_edits' && item.editPayload}
 					{const files = $derived(item.editPayload.files ?? [])}
+					{const antiSlopFindings = $derived(item.editPayload.antiSlopFindings ?? [])}
+					{#if antiSlopFindings.length > 0}
+						<div
+							class={item.editPayload.hasAntiSlopDefects
+								? 'border-t border-rose-600/35 bg-rose-50 px-3.5 py-2 text-xs text-rose-900 dark:border-rose-500/30 dark:bg-rose-950/25 dark:text-rose-200'
+								: 'border-t border-amber-500/35 bg-amber-50 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/25 dark:text-amber-200'}
+						>
+							<div class="mb-1 flex flex-wrap items-center gap-1.5 font-medium">
+								<span class={item.editPayload.hasAntiSlopDefects ? BADGE_ROSE : BADGE_AMBER}>
+									{item.editPayload.hasAntiSlopDefects ? 'Anti-Slop Defect' : 'Anti-Slop Advisory'}
+								</span>
+								<span class="font-mono text-[11px] text-slate-600 dark:text-zinc-300">
+									{antiSlopFindings.length} finding(s) detected before disk write
+								</span>
+							</div>
+							<ul class="space-y-1 font-mono text-[11px]">
+								{#each antiSlopFindings as finding, fIdx (`${finding.filePath}:${finding.lineNumber ?? 0}:${finding.rule}:${fIdx}`)}
+									<li class="flex flex-wrap items-baseline gap-1.5 text-slate-800 dark:text-zinc-200">
+										<span class={finding.severity === 'ERROR' ? BADGE_ROSE : BADGE_AMBER}>
+											{finding.severity}
+										</span>
+										<span class="text-sky-700 dark:text-sky-300">{finding.rule}</span>
+										<span class="text-slate-500 dark:text-zinc-400">
+											{finding.filePath}{finding.lineNumber != null ? `:${finding.lineNumber}` : ''}
+										</span>
+										<span class="truncate text-slate-700 dark:text-zinc-300">{finding.snippet}</span>
+									</li>
+								{/each}
+							</ul>
+						</div>
+					{/if}
 					{#if files.length === 0}
 						<div
 							class="border-y border-zinc-800 bg-obsidian-canvas px-3.5 py-3 text-xs text-zinc-400"
